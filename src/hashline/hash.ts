@@ -9,7 +9,7 @@
  */
 import { splitLines } from "../utils.js";
 import { loadHashStore, type HashStore } from "../hash-store.js";
-import { contentChecksum, initHasher, HASH_RE } from "./hash-assign.js";
+import { anchorSeedForPath, contentChecksum, initHasher, HASH_RE } from "./hash-assign.js";
 import {
   canonDigest,
   lineHashesAligned,
@@ -17,6 +17,7 @@ import {
   mapStableHashes,
   rawDigest,
 } from "./hash-assign.js";
+import { canonicalAsync } from "../canonical-path.js";
 import { pairLineage, type LineageLine } from "../snapshot-store/pairing.js";
 import type { LineageRow } from "../snapshot-store/lineage-store.js";
 
@@ -82,6 +83,14 @@ export function isValidHashList(value: unknown): value is string[] {
   return true;
 }
 
+/**
+ * The seed for one file: the `xxh32` of its canonical (symlink-resolved) absolute path. This is
+ * the only entry that binds anchors to a file, so it goes through the path seam and never through
+ * a caller-supplied string.
+ */
+export async function fileAnchorSeed(absolutePath: string): Promise<number> {
+  return anchorSeedForPath(await canonicalAsync(absolutePath));
+}
 export interface LineageAlignment {
   hashes: string[];
   /** Prior anchors the alignment retired: the line they named paired with nothing in `content`. */
@@ -104,6 +113,7 @@ export function alignToLatestLineage(
   reservedHashes: ReadonlySet<string> = new Set(),
   reservedCount?: number,
   servedCount?: number,
+  seed?: number,
 ): LineageAlignment {
   const lines = splitLines(content);
   const prev: LineageLine[] = latest.map((row) => ({
@@ -149,7 +159,7 @@ export function alignToLatestLineage(
   }
 
   return {
-    hashes: lineHashesAligned(content, carried, blocked, reservedCount, servedCount),
+    hashes: lineHashesAligned(content, carried, blocked, reservedCount, servedCount, seed),
     retired,
   };
 }
@@ -194,6 +204,7 @@ export async function lineHashes(
 ): Promise<string[]> {
   await initHasher();
   if (!path) return lineHashesPure(content, reservedHashes);
+  const seed = await fileAnchorSeed(path);
 
   const io: HashSnapshotIO | undefined =
     ioOrStore && "getSnapshot" in ioOrStore
@@ -209,6 +220,7 @@ export async function lineHashes(
       reservedHashes,
       retiredHashes.size,
       previous.hashes.length,
+      seed,
     );
     if (persist !== false && io) {
       try {
@@ -238,12 +250,12 @@ export async function lineHashes(
   const aligned =
     latest === undefined
       ? undefined
-      : alignToLatestLineage(content, latest, reservedHashes, retiredHashes.size, 0);
+      : alignToLatestLineage(content, latest, reservedHashes, retiredHashes.size, 0, seed);
   if (aligned !== undefined && alignment?.retired !== undefined) {
     for (const hash of aligned.retired) alignment.retired.add(hash);
   }
   const newHashes =
-    aligned?.hashes ?? lineHashesPure(content, reservedHashes, retiredHashes.size, 0);
+    aligned?.hashes ?? lineHashesPure(content, reservedHashes, retiredHashes.size, 0, seed);
   if (persist !== false && io) {
     try {
       await io.upsert(

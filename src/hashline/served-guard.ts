@@ -12,7 +12,7 @@
  */
 
 import { formatWarning } from "../domain-errors.js";
-import { HASH_CLASS, HASH_SEP, canon } from "./hash-assign.js";
+import { ANCHOR_LEN, HASH_CLASS, HASH_SEP, canon } from "./hash-assign.js";
 
 interface ServedPrefixMismatch {
   /** SAFETY: 1-based candidate index within the submitted lines. */
@@ -58,11 +58,11 @@ function anchorShapeFromLine(line: string): { anchor: string; tail: string } | u
   if (text.length > 0 && (text[0] === "+" || text[0] === "-" || text[0] === " ")) {
     text = text.slice(1);
   }
-  if (text.length < 4) return undefined;
-  if (text[3] !== HASH_SEP) return undefined;
-  const anchor = text.slice(0, 3);
+  if (text.length < ANCHOR_LEN + HASH_SEP.length) return undefined;
+  if (text[ANCHOR_LEN] !== HASH_SEP) return undefined;
+  const anchor = text.slice(0, ANCHOR_LEN);
   if (!ANCHOR_SHAPE_RE.test(anchor)) return undefined;
-  return { anchor, tail: text.slice(4) };
+  return { anchor, tail: text.slice(ANCHOR_LEN + HASH_SEP.length) };
 }
 
 /**
@@ -178,7 +178,7 @@ interface NeverServedAnchorShape {
  * refusal gate and the served prefix mismatch tier.
  *
  * A candidate reports here when it opens with an anchor-shaped prefix
- * (3 alphanumerics plus the separator, after one optional leading diff marker)
+ * (ANCHOR_LEN alphanumerics plus the separator, after one optional leading diff marker)
  * whose anchor was never served for this session and file. Shape-only by design:
  * the hint never blocks and never rewrites, so evidence gating does not apply.
  * Served anchors are excluded (the gate and the mismatch tier own them).

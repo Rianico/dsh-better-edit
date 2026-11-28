@@ -1,8 +1,15 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { readFile } from "node:fs/promises";
 
-import { getText, setupIntegrationTest, useTestHome, withTempFile } from "../support/fixtures.js";
-import { applyEdit, canon, lineHashes, resEdit, type HTEdit } from "../../src/hashline/index.js";
+import { getText, setupIntegrationTest, withTempFile } from "../support/fixtures.js";
+import { seededHashes } from "../support/anchors.js";
+import {
+  applyEdit,
+  canon,
+  lineHashesPure,
+  resEdit,
+  type HTEdit,
+} from "../../src/hashline/index.js";
 import { initHasher } from "../../src/hashline/hash-assign.js";
 import {
   ANCHOR_PREFIX_REMEDY,
@@ -23,7 +30,6 @@ import {
  * aggregation, and the registry cells pin both format bodies literally.
  */
 
-const home = useTestHome();
 beforeAll(async () => {
   await initHasher();
 });
@@ -52,30 +58,30 @@ function applyTool(toolEdit: HTEdit, precomputedHashes?: string[], mode?: "liter
 
 describe("FU-5 — never-served shape tier on the applied write-through", () => {
   it("carries the offending count as data — no rendered hint at the apply level (upstream apply.ts:399-431)", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const result = applyTool(
-      { anchor_from: hashes[0]!, anchor_to: hashes[0]!, replace_with: "ZZZ│one\nreal\nZZP│two" },
+      { anchor_from: hashes[0]!, anchor_to: hashes[0]!, replace_with: "ZZZZ│one\nreal\nZZZP│two" },
       hashes,
     );
-    expect(result.content).toBe("ZZZ│one\nreal\nZZP│two\nbeta\ngamma\ndelta");
+    expect(result.content).toBe("ZZZZ│one\nreal\nZZZP│two\nbeta\ngamma\ndelta");
     expect(result.neverServedCount).toBe(2);
     expect((result.warnings ?? []).filter(isRenderedHint)).toHaveLength(0);
   });
 
   it("fires regardless of the literal declaration (upstream apply.ts:399-402)", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const result = applyTool(
-      { anchor_from: hashes[0]!, anchor_to: hashes[0]!, replace_with: "abc│text" },
+      { anchor_from: hashes[0]!, anchor_to: hashes[0]!, replace_with: "abcx│text" },
       hashes,
       "literal",
     );
-    expect(result.content).toBe("abc│text\nbeta\ngamma\ndelta");
+    expect(result.content).toBe("abcx│text\nbeta\ngamma\ndelta");
     expect(result.neverServedCount).toBe(1);
     expect((result.warnings ?? []).filter(isRenderedHint)).toHaveLength(0);
   });
 
   it("stays silent when the replacement carries no anchor shape", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const result = applyTool(
       { anchor_from: hashes[0]!, anchor_to: hashes[0]!, replace_with: "+ abc│def\nplain" },
       hashes,
@@ -88,8 +94,8 @@ describe("FU-5 — never-served shape tier on the applied write-through", () => 
 describe("FU-5 — served prefix mismatch tier (evidence-gated middle tier)", () => {
   function staleServe(replacement: string, servedCanonAtOld: string) {
     return async () => {
-      const hashes = await lineHashes(file, home.testPath);
-      const served = [hashes[0]!, "OLD", null, null];
+      const hashes = lineHashesPure(file);
+      const served = [hashes[0]!, "OLDX", null, null];
       const servedCanons = [canon("alpha"), canon(servedCanonAtOld), null, null];
       const result = applyEdit(
         file,
@@ -105,23 +111,23 @@ describe("FU-5 — served prefix mismatch tier (evidence-gated middle tier)", ()
   }
 
   it("notes a served anchor whose remainder differs from the serve", async () => {
-    const result = await staleServe("OLD│newtext", "beta-old")();
-    expect(result.content).toBe("OLD│newtext\nbeta\ngamma\ndelta");
+    const result = await staleServe("OLDX│newtext", "beta-old")();
+    expect(result.content).toBe("OLDX│newtext\nbeta\ngamma\ndelta");
     expect(result.warnings ?? []).toEqual([
-      buildServedEditPrefixNote({ k: 1, anchor: "OLD", servedLine: 2 }),
+      buildServedEditPrefixNote({ k: 1, anchor: "OLDX", servedLine: 2 }),
     ]);
   });
 
   it("excludes exact reproductions — the gate owns them, no hint fires", async () => {
-    const result = await staleServe("OLD│beta", "beta")();
-    expect(result.content).toBe("OLD│beta\nbeta\ngamma\ndelta");
+    const result = await staleServe("OLDX│beta", "beta")();
+    expect(result.content).toBe("OLDX│beta\nbeta\ngamma\ndelta");
     expect(result.warnings ?? []).toEqual([]);
   });
 });
 
 describe("FU-5 — the remedy clause is byte-identical across both builders", () => {
   it("both applied-hint builders carry ANCHOR_PREFIX_REMEDY verbatim", () => {
-    const note = buildServedEditPrefixNote({ k: 1, anchor: "aB3", servedLine: 2 });
+    const note = buildServedEditPrefixNote({ k: 1, anchor: "aB3X", servedLine: 2 });
     const hint = buildNeverServedEditHint({ count: 1 });
     expect(note.endsWith(ANCHOR_PREFIX_REMEDY)).toBe(true);
     expect(hint.endsWith(ANCHOR_PREFIX_REMEDY)).toBe(true);
@@ -147,8 +153,8 @@ describe("FU-R — both warn-format bodies are pinned literally", () => {
   });
 
   it("servedPrefixMismatchFormat renders the k/anchor/servedLine body verbatim", () => {
-    expect(buildServedEditPrefixNote({ k: 3, anchor: "aB3", servedLine: 7 })).toBe(
-      "[MODEL] [W_SERVED_PREFIX_MISMATCH] Line 3 begins with the exact aB3│ anchor " +
+    expect(buildServedEditPrefixNote({ k: 3, anchor: "aB3X", servedLine: 7 })).toBe(
+      "[MODEL] [W_SERVED_PREFIX_MISMATCH] Line 3 begins with the exact aB3X│ anchor " +
         "served for this session and file for line 7, " +
         "but its content differs from what was served. Applied verbatim. " +
         ANCHOR_PREFIX_REMEDY,
@@ -160,10 +166,10 @@ describe("FU-R — the batch engine renders ONE counted hint per call (upstream 
   it("reports success with one counted hint and keeps file bytes verbatim", async () => {
     await withTempFile("sample.txt", "one\ntwo\nthree\n", async ({ cwd, path }) => {
       const { readTool, editTool } = setupIntegrationTest(cwd);
-      const hashes = await lineHashes("one\ntwo\nthree\n", home.testPath);
+      const hashes = await seededHashes("one\ntwo\nthree\n", path);
       await readTool.execute("r1", { path });
-      expect(hashes).not.toContain("ZZZ");
-      const submitted = "ZZZ│alpha";
+      expect(hashes).not.toContain("ZZZZ");
+      const submitted = "ZZZZ│alpha";
       const result = await editTool.execute("e1", {
         path,
         edits: [[hashes[1]!, hashes[1]!, submitted]],
@@ -183,12 +189,12 @@ describe("FU-R — the batch engine renders ONE counted hint per call (upstream 
   it("emits exactly one hint for the whole call when 2 batch items offend", async () => {
     await withTempFile("sample.txt", "one\ntwo\nthree\nfour\n", async ({ cwd, path }) => {
       const { readTool, editTool } = setupIntegrationTest(cwd);
-      const hashes = await lineHashes("one\ntwo\nthree\nfour\n", home.testPath);
+      const hashes = await seededHashes("one\ntwo\nthree\nfour\n", path);
       await readTool.execute("r1", { path });
-      expect(hashes).not.toContain("ZZZ");
-      expect(hashes).not.toContain("QQQ");
-      const first = "ZZZ│alpha";
-      const second = "QQQ│beta";
+      expect(hashes).not.toContain("ZZZZ");
+      expect(hashes).not.toContain("QQQX");
+      const first = "ZZZZ│alpha";
+      const second = "QQQX│beta";
       const result = await editTool.execute("e1", {
         path,
         edits: [

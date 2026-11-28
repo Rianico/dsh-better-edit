@@ -85,3 +85,12 @@ naming/matching rules for review and for the next guard author.
  * kept** (producers contain them), so `maskStrings` exists for callers that need
  * to brace-match code only.
 ```
+
+## Guards that use this record
+
+The section above records the scanner's method, not a roster. These guards consume it:
+
+- Registry and oracle scans — `test/arch/registry-scan-controls.test.ts` drives the scanner's own negative controls, and `test/arch/unverified-anchor-hints.test.ts` applies the same text-over-regex method to the banned hint templates in `src/` on its own reader.
+- Anchor width owner — `test/arch/anchor-width-owner.test.ts` reads `src/` and pins `HASH_LEN`/`ANCHOR_LEN` to their single declaration, with `package.json` the one whitelisted `N-char` literal.
+- Anchor digit reservation — `test/arch/anchor-digit-reservation.test.ts` pins the reserved set to the all-digit spellings and pins the one occupancy initializer every allocation path starts from.
+- Anchor oracle discipline — `test/arch/anchor-oracle-discipline.test.ts` pins `test/support/anchors.ts` to the canonical-absolute-path derivation and names each declared content-only exception.

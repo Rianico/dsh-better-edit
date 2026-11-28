@@ -13,16 +13,12 @@ import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { loadHashStore } from "../../src/hash-store.js";
 import { contentChecksum } from "../../src/hashline/hash-assign.js";
-import {
-  ANCHOR_GENERATION,
-  CANON_VERSION,
-  initHasher,
-  lineHashesPure,
-} from "../../src/hashline/index.js";
+import { ANCHOR_GENERATION, CANON_VERSION, initHasher } from "../../src/hashline/index.js";
 import { snapshotHashFor } from "../../src/snapshot-store/lineage-store.js";
 import { hashStorePath } from "../../src/store-tenancy.js";
 import { splitLines } from "../../src/utils.js";
 import { getText, setupIntegrationTest, withTempFile } from "../support/fixtures.js";
+import { seededHashes } from "../support/anchors.js";
 
 const PRE = "aaa\nbbb\nccc\n";
 const POST = "aaa\nBBB\nccc\n";
@@ -46,7 +42,7 @@ async function plantPinnedUndo(
   options: { materializePre?: boolean } = {},
 ): Promise<void> {
   const store = await loadHashStore(cwd);
-  const hashes = lineHashesPure(PRE);
+  const hashes = await seededHashes(PRE, abs);
   if (options.materializePre) {
     store.upsertSnapshot(abs, contentChecksum(PRE), splitLines(PRE).length, hashes, PRE);
   }
@@ -54,7 +50,7 @@ async function plantPinnedUndo(
     abs,
     contentChecksum(POST),
     splitLines(POST).length,
-    lineHashesPure(POST),
+    await seededHashes(POST, abs),
     POST,
   );
   store.writeUndo(abs, {

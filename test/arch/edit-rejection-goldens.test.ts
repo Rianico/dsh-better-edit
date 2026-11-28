@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { initHasher } from "../../src/hashline/hash-assign.js";
-import { lineHashesPure } from "../../src/hashline/index.js";
+import { seededHashes } from "../support/anchors.js";
 import { _resetConfigCache } from "../../src/store-config.js";
 import { getText, setupIntegrationTest, withTempFile } from "../support/fixtures.js";
 
@@ -19,6 +19,9 @@ beforeAll(async () => {
  * formatters — the verdict (`batchAbortFormat`), the list entry (`batchAbortItem`), the range
  * headings (`staleRangeFormat`, `noopLoopFormat`), the row renderer (`fmtServedRows`) and the two
  * serve dispositions (`ROWS_SERVED_NOTE`/`ROWS_NOT_SERVED_NOTE` in `src/mutation/batch-rejection.ts`)
+ *
+ * The seed is file-scoped, so an anchor served for one file is not among the target file's derived
+ * anchors: a pasted cross-file anchor now reads as stale in the target, not as foreign.
  */
 
 const verdict = (failed: number, total: number): string =>
@@ -65,9 +68,9 @@ async function capture(run: () => Promise<unknown>): Promise<string> {
 describe("edit rejection goldens (#218)", () => {
   it("s1-stale-range: one row-carrying bullet for the stale span, in a 2-item batch", async () => {
     const content = "left\nmiddle\nright\n";
-    const served = lineHashesPure(content.trimEnd());
     const disk = "left\nexternal\nright\n";
     await withTempFile("s1.txt", content, async ({ cwd, path }) => {
+      const served = await seededHashes(content.trimEnd(), path);
       const harness = setupIntegrationTest(cwd);
       const anchors = await anchorsOf(harness.readTool.execute("read", { path: "s1.txt" }));
       expect(anchors).toEqual(served);
@@ -81,7 +84,7 @@ describe("edit rejection goldens (#218)", () => {
           ],
         }),
       );
-      const hashes = lineHashesPure(disk.trimEnd());
+      const hashes = await seededHashes(disk.trimEnd(), path);
       const lines = disk.split("\n").slice(0, -1);
       expect(message).toBe(
         [
@@ -101,8 +104,8 @@ describe("edit rejection goldens (#218)", () => {
 
   it("s2-strict-rowless: the strict span refusal is one rowless bullet", async () => {
     const content = "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\n";
-    const hashes = lineHashesPure(content.trimEnd());
-    await withTempFile("s2.txt", content, async ({ cwd }) => {
+    await withTempFile("s2.txt", content, async ({ cwd, path }) => {
+      const hashes = await seededHashes(content.trimEnd(), path);
       const harness = setupIntegrationTest(cwd);
       const window1 = await anchorsOf(
         harness.readTool.execute("read", { path: "s2.txt", offset: 1, limit: 3 }),
@@ -143,7 +146,7 @@ describe("edit rejection goldens (#218)", () => {
     });
   });
 
-  it("s3-foreign: an anchor served only for another file is one rowless bullet", async () => {
+  it("s3-cross-file: an anchor served for another file is stale in the target", async () => {
     await withTempFile("a3.txt", "shared\nleft\n", async ({ cwd }) => {
       await writeFile(join(cwd, "b3.txt"), "shared\nright\n", "utf-8");
       const harness = setupIntegrationTest(cwd);
@@ -166,19 +169,20 @@ describe("edit rejection goldens (#218)", () => {
           bullet(
             1,
             "b3.txt",
-            "E_FOREIGN_ANCHOR",
-            `the anchor "${a[0]!}" is inconsistent with b3.txt; served for ` +
-              `${join(cwd, "a3.txt")}; nothing was written.`,
+            "E_STALE_ANCHOR",
+            `1 stale anchor in b3.txt: "${a[0]!}". Re-read for fresh anchors.`,
           ),
         ].join("\n"),
       );
+      expect(await readFile(join(cwd, "a3.txt"), "utf-8")).toBe("shared\nleft\n");
+      expect(await readFile(join(cwd, "b3.txt"), "utf-8")).toBe("shared\nright\n");
     });
   });
 
   it("s4-malformed-anchor-item: a shape-invalid anchor is one bullet naming the fault", async () => {
     const content = "one\ntwo\n";
-    const hashes = lineHashesPure(content.trimEnd());
-    await withTempFile("s4.txt", content, async ({ cwd }) => {
+    await withTempFile("s4.txt", content, async ({ cwd, path }) => {
+      const hashes = await seededHashes(content.trimEnd(), path);
       const harness = setupIntegrationTest(cwd);
       const anchors = await anchorsOf(harness.readTool.execute("read", { path: "s4.txt" }));
       expect(anchors).toEqual(hashes);
@@ -198,7 +202,7 @@ describe("edit rejection goldens (#218)", () => {
             1,
             "s4.txt",
             "E_MALFORMED_ANCHOR",
-            'Invalid anchor "zz": Expected a 3-char alphanumeric anchor (e.g. "aB3").',
+            'Invalid anchor "zz": Expected a 4-char alphanumeric anchor (e.g. "aB3c").',
           ),
         ].join("\n"),
       );
@@ -207,9 +211,9 @@ describe("edit rejection goldens (#218)", () => {
 
   it("s5-noop-loop: the rejected repeat carries the on-disk range and its serve note", async () => {
     const content = "one\ntwo\nthree\nfour\n";
-    const hashes = lineHashesPure(content.trimEnd());
-    const lines = content.split("\n").slice(0, -1);
-    await withTempFile("s5.txt", content, async ({ cwd }) => {
+    await withTempFile("s5.txt", content, async ({ cwd, path }) => {
+      const hashes = await seededHashes(content.trimEnd(), path);
+      const lines = content.split("\n").slice(0, -1);
       const harness = setupIntegrationTest(cwd);
       const first = await anchorsOf(
         harness.readTool.execute("read", { path: "s5.txt", offset: 1, limit: 1 }),
@@ -251,7 +255,7 @@ describe("edit rejection goldens (#218)", () => {
     await withTempFile("s6.txt", content, async ({ cwd, path }) => {
       const harness = setupIntegrationTest(cwd);
       const anchors = await anchorsOf(harness.readTool.execute("read", { path: "s6.txt" }));
-      expect(anchors).toEqual(lineHashesPure(content.trimEnd()));
+      expect(anchors).toEqual(await seededHashes(content.trimEnd(), path));
       await writeFile(path, disk, "utf-8");
       const message = await capture(() =>
         harness.editTool.execute("s6", {
@@ -259,7 +263,7 @@ describe("edit rejection goldens (#218)", () => {
           edits: [{ anchor_from: anchors[0]!, anchor_to: anchors[2]!, replace_with: "X" }],
         }),
       );
-      const hashes = lineHashesPure(disk.trimEnd());
+      const hashes = await seededHashes(disk.trimEnd(), path);
       const lines = disk.split("\n").slice(0, -1);
       expect(message).toBe(
         `[TO MODEL] [E_STALE_RANGE] line 2 in s6.txt no longer resolves to the line identity ` +
@@ -270,9 +274,9 @@ describe("edit rejection goldens (#218)", () => {
 
   it("s7-two-failures: two bullets render in item order, each with its own region", async () => {
     const content = "alpha\nbeta\ngamma\ndelta\nepsilon\nzeta\n";
-    const served = lineHashesPure(content.trimEnd());
     const disk = "alpha\nBETA\ngamma\ndelta\nEPSILON\nzeta\n";
     await withTempFile("s7.txt", content, async ({ cwd, path }) => {
+      const served = await seededHashes(content.trimEnd(), path);
       const harness = setupIntegrationTest(cwd);
       const anchors = await anchorsOf(harness.readTool.execute("read", { path: "s7.txt" }));
       expect(anchors).toEqual(served);
@@ -286,7 +290,7 @@ describe("edit rejection goldens (#218)", () => {
           ],
         }),
       );
-      const hashes = lineHashesPure(disk.trimEnd());
+      const hashes = await seededHashes(disk.trimEnd(), path);
       const lines = disk.split("\n").slice(0, -1);
       expect(message).toBe(
         [
@@ -312,9 +316,9 @@ describe("edit rejection goldens (#218)", () => {
 
   it("s8-rowless-stale-anchor: a one-item stale anchor renders the bare rowless refusal", async () => {
     const content = "one\ntwo\nthree\nfour\n";
-    const served = lineHashesPure(content.trimEnd());
     const disk = "ONE\nTWO\nTHREE\nFOUR\n";
     await withTempFile("s8.txt", content, async ({ cwd, path }) => {
+      const served = await seededHashes(content.trimEnd(), path);
       const harness = setupIntegrationTest(cwd);
       const anchors = await anchorsOf(harness.readTool.execute("read", { path: "s8.txt" }));
       expect(anchors).toEqual(served);
@@ -335,8 +339,8 @@ describe("edit rejection goldens (#218)", () => {
 
   it("s9-changed-buffer: a failure behind a changed buffer is rowless and names the read", async () => {
     const content = "alpha\nbeta\ngamma\ndelta\n";
-    const served = lineHashesPure(content.trimEnd());
-    await withTempFile("s9.txt", content, async ({ cwd }) => {
+    await withTempFile("s9.txt", content, async ({ cwd, path }) => {
+      const served = await seededHashes(content.trimEnd(), path);
       const harness = setupIntegrationTest(cwd);
       const anchors = await anchorsOf(harness.readTool.execute("read", { path: "s9.txt" }));
       expect(anchors).toEqual(served);
@@ -370,7 +374,7 @@ describe("edit rejection goldens (#218)", () => {
     await withTempFile("s10.txt", content, async ({ cwd, path }) => {
       const harness = setupIntegrationTest(cwd);
       const anchors = await anchorsOf(harness.readTool.execute("read", { path: "s10.txt" }));
-      expect(anchors).toEqual(lineHashesPure(content.trimEnd()));
+      expect(anchors).toEqual(await seededHashes(content.trimEnd(), path));
       const text = getText(
         await harness.editTool.execute("s10", {
           file: "s10.txt",

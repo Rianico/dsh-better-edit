@@ -62,10 +62,12 @@ describe("edit dry_run — disclosure acceptance", () => {
     const content = "one\ntwo\nthree\nfour\nfive\n";
     let previewText = "";
     let previewRows: DiffRow[] = [];
+    let servedByContent = new Map<string, string>();
 
     await withTempFile("t.txt", content, async ({ cwd, path }) => {
       const harness = setupIntegrationTest(cwd);
       const served = await servedRows(harness, "t.txt");
+      servedByContent = new Map(served.map((row) => [row.content, row.hash]));
       const before = await stat(path);
 
       const result = await harness.editTool.execute("e1", {
@@ -98,12 +100,10 @@ describe("edit dry_run — disclosure acceptance", () => {
 
     let liveText = "";
     let liveRows: DiffRow[] = [];
-    let servedByContent = new Map<string, string>();
 
     await withTempFile("t.txt", content, async ({ cwd, path }) => {
       const harness = setupIntegrationTest(cwd);
       const served = await servedRows(harness, "t.txt");
-      servedByContent = new Map(served.map((row) => [row.content, row.hash]));
 
       const result = await harness.editTool.execute("e1", {
         file: "t.txt",
@@ -159,40 +159,46 @@ describe("edit dry_run — disclosure acceptance", () => {
   it("refuses a stale anchor in both modes, names the code, and shows no partial diff", async () => {
     const content = "a\nb\nc\n";
 
-    const run = async (dryRun: boolean): Promise<{ message: string; bytes: string }> => {
-      let out: { message: string; bytes: string } | undefined;
-      await withTempFile("t.txt", content, async ({ cwd, path }) => {
-        const harness = setupIntegrationTest(cwd);
-        const served = await servedRows(harness, "t.txt");
-        await writeFile(path, "a\nDRIFTED\nc\n", "utf-8");
+    const run = async (
+      cwd: string,
+      path: string,
+      dryRun: boolean,
+    ): Promise<{ message: string; bytes: string }> => {
+      const harness = setupIntegrationTest(cwd);
+      const served = await servedRows(harness, "t.txt");
+      await writeFile(path, "a\nDRIFTED\nc\n", "utf-8");
 
-        let failure: unknown;
-        try {
-          await harness.editTool.execute("e1", {
-            file: "t.txt",
-            dry_run: dryRun,
-            edits: [
-              { anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, replace_with: "BB" },
-            ],
-          });
-        } catch (error) {
-          failure = error;
-        }
-        out = {
-          message:
-            failure === undefined
-              ? "success"
-              : (failure instanceof Error ? failure.message : String(failure))
-                  .split(cwd)
-                  .join("<cwd>"),
-          bytes: await readFile(path, "utf-8"),
-        };
-      });
-      return out!;
+      let failure: unknown;
+      try {
+        await harness.editTool.execute("e1", {
+          file: "t.txt",
+          dry_run: dryRun,
+          edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, replace_with: "BB" }],
+        });
+      } catch (error) {
+        failure = error;
+      }
+      return {
+        message:
+          failure === undefined
+            ? "success"
+            : (failure instanceof Error ? failure.message : String(failure))
+                .split(cwd)
+                .join("<cwd>"),
+        bytes: await readFile(path, "utf-8"),
+      };
     };
 
-    const dry = await run(true);
-    const live = await run(false);
+    let dry: { message: string; bytes: string } | undefined;
+    let live: { message: string; bytes: string } | undefined;
+    await withTempFile("t.txt", content, async ({ cwd, path }) => {
+      dry = await run(cwd, path, true);
+      await writeFile(path, content, "utf-8");
+      live = await run(cwd, path, false);
+    });
+    if (dry === undefined || live === undefined) {
+      throw new Error("dry-run parity scenario did not run");
+    }
 
     expect
       .soft(dry.message, "a stale anchor is refused, not previewed")

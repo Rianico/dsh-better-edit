@@ -32,10 +32,10 @@ const SERVED = 'value="a b"\nconst plain=1;\n';
 const REWRITTEN_LINE = 'value="ab"';
 const REWRITTEN = `${REWRITTEN_LINE}\nconst plain=1;\n`;
 const SERVED_LINES = SERVED.split("\n");
-const REWRITTEN_HASHES = ["CCC", "DDD"];
+const REWRITTEN_HASHES = ["CCCC", "DDDD"];
 const PLANTED_LINE_ID = 7;
-const PLANTED_ANCHOR = "AAA";
-const PLANTED_ANCHOR_2 = "BBB";
+const PLANTED_ANCHOR = "AAAA";
+const PLANTED_ANCHOR_2 = "BBBB";
 
 const PRIOR_CANON = CANON_VERSION - 1;
 

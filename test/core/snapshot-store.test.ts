@@ -41,7 +41,7 @@ describe("snapshot-store — v7 snapshot get / upsert", () => {
     await withTempHome(async () => {
       const store = await loadHashStore();
       const content = "hello\nworld\n";
-      const hashes = ["aB3", "xY7"];
+      const hashes = ["aB3X", "xY7X"];
       await put(store, "/path/to/file.ts", content, hashes);
 
       expect(store.getSnapshot("/path/to/file.ts", content)).toEqual(hashes);
@@ -51,9 +51,9 @@ describe("snapshot-store — v7 snapshot get / upsert", () => {
   it("returns undefined when content changed (checksum mismatch)", async () => {
     await withTempHome(async () => {
       const store = await loadHashStore();
-      await put(store, "/p.ts", "aaa\nbbb\n", ["aB3", "xY7"]);
+      await put(store, "/p.ts", "aaa\nbbb\n", ["aB3X", "xY7X"]);
 
-      expect(store.getSnapshot("/p.ts", "aaa\nbbb\n")).toEqual(["aB3", "xY7"]);
+      expect(store.getSnapshot("/p.ts", "aaa\nbbb\n")).toEqual(["aB3X", "xY7X"]);
       expect(store.getSnapshot("/p.ts", "aaa\nBBB\n")).toBeUndefined();
     });
   });
@@ -61,11 +61,11 @@ describe("snapshot-store — v7 snapshot get / upsert", () => {
   it("keeps both versions of a path (the v7 family is a version cache, not last-write-wins)", async () => {
     await withTempHome(async () => {
       const store = await loadHashStore();
-      await put(store, "/p.ts", "old\n", ["OPQ"]);
-      await put(store, "/p.ts", "new\n", ["NOP"]);
+      await put(store, "/p.ts", "old\n", ["OPQX"]);
+      await put(store, "/p.ts", "new\n", ["NOPX"]);
 
-      expect(store.getSnapshot("/p.ts", "old\n")).toEqual(["OPQ"]);
-      expect(store.getSnapshot("/p.ts", "new\n")).toEqual(["NOP"]);
+      expect(store.getSnapshot("/p.ts", "old\n")).toEqual(["OPQX"]);
+      expect(store.getSnapshot("/p.ts", "new\n")).toEqual(["NOPX"]);
     });
   });
 
@@ -73,12 +73,12 @@ describe("snapshot-store — v7 snapshot get / upsert", () => {
     await withTempHome(async () => {
       const store = await loadHashStore();
       const aContent = "a\nb\nc\nd\ne\n".repeat(50);
-      const aHashes = splitLines(aContent).map((_, i) => i.toString(16).padStart(3, "0"));
+      const aHashes = splitLines(aContent).map((_, i) => i.toString(16).padStart(4, "0"));
       await put(store, "/big.ts", aContent, aHashes);
-      await put(store, "/small.ts", "x\n", ["XYZ"]);
+      await put(store, "/small.ts", "x\n", ["XYZX"]);
 
       expect(store.getSnapshot("/big.ts", aContent)).toEqual(aHashes);
-      expect(store.getSnapshot("/small.ts", "x\n")).toEqual(["XYZ"]);
+      expect(store.getSnapshot("/small.ts", "x\n")).toEqual(["XYZX"]);
     });
   });
 });
@@ -87,7 +87,7 @@ describe("snapshot-store — pruneMissing", () => {
   it("removes snapshots for files that no longer exist", async () => {
     await withTempHome(async () => {
       const store = await loadHashStore();
-      await put(store, "/gone.ts", "old\n", ["ZZZ"]);
+      await put(store, "/gone.ts", "old\n", ["ZZZX"]);
       await store.pruneMissing();
       expect(store.getSnapshot("/gone.ts", "old\n")).toBeUndefined();
     });
@@ -100,7 +100,7 @@ describe("snapshot-store — pruneMissing", () => {
         content: "old",
         bom: "",
         originalEnding: "\n",
-        hashes: ["ZZZ"],
+        hashes: ["ZZZX"],
         resultContent: "new",
       });
       await store.pruneMissing();
@@ -118,7 +118,7 @@ describe("snapshot-store — pruneMissing", () => {
         content: "old",
         bom: "",
         originalEnding: "\n",
-        hashes: ["KEP"],
+        hashes: ["KEPX"],
         resultContent: "new",
       });
       await store.pruneMissing();
@@ -132,11 +132,11 @@ describe("snapshot-store — pruneMissing", () => {
       await writeFile(existing, "keep\n", "utf-8");
 
       const store = await loadHashStore();
-      await put(store, existing, "keep\n", ["KEP"]);
-      await put(store, "/gone.ts", "gone\n", ["GON"]);
+      await put(store, existing, "keep\n", ["KEPX"]);
+      await put(store, "/gone.ts", "gone\n", ["GONX"]);
       await store.pruneMissing();
 
-      expect(store.getSnapshot(existing, "keep\n")).toEqual(["KEP"]);
+      expect(store.getSnapshot(existing, "keep\n")).toEqual(["KEPX"]);
       expect(store.getSnapshot("/gone.ts", "gone\n")).toBeUndefined();
     });
   });
@@ -149,13 +149,13 @@ describe("snapshot-store — pruneMissing", () => {
       await writeFile(grown, "grow\n", "utf-8");
 
       const store = await loadHashStore();
-      await put(store, keep, "keep\n", ["KEP"]);
-      await put(store, "/gone.ts", "gone\n", ["GON"]);
-      await put(store, grown, "grow\n", ["GRW"]);
+      await put(store, keep, "keep\n", ["KEPX"]);
+      await put(store, "/gone.ts", "gone\n", ["GONX"]);
+      await put(store, grown, "grow\n", ["GRWX"]);
       await store.pruneMissing();
 
-      expect(store.getSnapshot(keep, "keep\n")).toEqual(["KEP"]);
-      expect(store.getSnapshot(grown, "grow\n")).toEqual(["GRW"]);
+      expect(store.getSnapshot(keep, "keep\n")).toEqual(["KEPX"]);
+      expect(store.getSnapshot(grown, "grow\n")).toEqual(["GRWX"]);
       expect(store.getSnapshot("/gone.ts", "gone\n")).toBeUndefined();
     });
   });
@@ -167,12 +167,12 @@ describe("snapshot-store — pruneMissing", () => {
       for (let i = 0; i < 70; i++) {
         const path = join(home, `keep-${i}.ts`);
         await writeFile(path, "keep\n", "utf-8");
-        const hash = `K${String(i).padStart(2, "0")}`;
+        const hash = `K${String(i).padStart(3, "0")}`;
         await put(store, path, "keep\n", [hash]);
         existing.push({ path, hash });
       }
       for (let i = 0; i < 70; i++) {
-        await put(store, `/gone-${i}.ts`, "gone\n", [`G${String(i).padStart(2, "0")}`]);
+        await put(store, `/gone-${i}.ts`, "gone\n", [`G${String(i).padStart(3, "0")}`]);
       }
       await store.pruneMissing();
       for (const entry of existing) {

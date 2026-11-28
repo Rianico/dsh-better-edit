@@ -12,8 +12,8 @@ describe("coverage: anchor-pipeline parseHashRef / diagRef branches", () => {
   it("rejects empty and numeric anchors", () => {
     expect(() => parseHashRef("")).toThrow(/E_MALFORMED_ANCHOR.*Invalid anchor/);
     expect(() => parseHashRef("123abc")).toThrow(/no line numbers/);
-    expect(() => parseHashRef("ab")).toThrow(/Expected a 3-char/);
-    expect(() => parseHashRef("toolong!")).toThrow(/Expected a 3-char/);
+    expect(() => parseHashRef("ab")).toThrow(/Expected a 4-char/);
+    expect(() => parseHashRef("toolong!")).toThrow(/Expected a 4-char/);
   });
   it("rejects anchors with pipe", () => {
     expect(() => parseHashRef("abc│content")).toThrow(/remove everything from/);
@@ -29,13 +29,13 @@ describe("coverage: anchor-pipeline parseHashRef / diagRef branches", () => {
     expect(message).toContain("[E_MALFORMED_ANCHOR]");
     expect(message).not.toContain("wUp");
     expect(message).not.toContain("AU6");
-    expect(message).not.toMatch(/"[A-Za-z0-9]{3}"/);
-    expect(() => parseHashRef("x\ny")).toThrow(/Expected a 3-char/);
+    expect(message).not.toMatch(/"[A-Za-z0-9]{4}"/);
+    expect(() => parseHashRef("x\ny")).toThrow(/Expected a 4-char/);
   });
-  it("parses valid 3-char alphanumeric", () => {
+  it("parses valid 4-char alphanumeric", () => {
     const hashes = lineHashesPure("a\nb\nc");
     expect(parseHashRef(hashes[0]!).hash).toBe(hashes[0]!);
-    expect(parseHashRef("aB3").hash).toBe("aB3");
+    expect(parseHashRef("aB33").hash).toBe("aB33");
   });
 });
 
@@ -53,17 +53,17 @@ describe("coverage: anchor-pipeline resEdit warnings", () => {
   it("rejects diff markers +/- in anchors with E_MALFORMED_ANCHOR", () => {
     const w1: string[] = [];
     expect(() =>
-      resEdit({ anchor_from: "+abc│x", anchor_to: "abc", replace_with: "y" } as any, w1),
+      resEdit({ anchor_from: "+abcd│x", anchor_to: "abcd", replace_with: "y" } as any, w1),
     ).toThrow(/\[E_MALFORMED_ANCHOR\]/);
     expect(() =>
-      resEdit({ anchor_from: "+abc│x", anchor_to: "abc", replace_with: "y" } as any, w1),
+      resEdit({ anchor_from: "+abcd│x", anchor_to: "abcd", replace_with: "y" } as any, w1),
     ).toThrow(/diff-preview/);
     const w2: string[] = [];
     expect(() =>
-      resEdit({ anchor_from: "-abc│x", anchor_to: "abc", replace_with: "y" } as any, w2),
+      resEdit({ anchor_from: "-abcd│x", anchor_to: "abcd", replace_with: "y" } as any, w2),
     ).toThrow(/\[E_MALFORMED_ANCHOR\]/);
     expect(() =>
-      resEdit({ anchor_from: "-abc│x", anchor_to: "abc", replace_with: "y" } as any, w2),
+      resEdit({ anchor_from: "-abcd│x", anchor_to: "abcd", replace_with: "y" } as any, w2),
     ).toThrow(/leading "-"/);
   });
   it("rejects multiline anchor block with E_MALFORMED_ANCHOR", () => {
@@ -77,11 +77,11 @@ describe("coverage: anchor-pipeline resEdit warnings", () => {
     } catch (error) {
       message = String((error as Error).message);
     }
-    expect(message).toMatch(/must be a single bare 3-char hash/);
+    expect(message).toMatch(/must be a single bare 4-char hash/);
     expect(message).toMatch(/3-line block/);
     expect(message).not.toMatch(/extracted first hash/);
     expect(message).not.toMatch(/use bare/);
-    expect(message).not.toMatch(/"[A-Za-z0-9]{3}"/);
+    expect(message).not.toMatch(/"[A-Za-z0-9]{4}"/);
   });
   it("rejects missing fields", () => {
     expect(() =>

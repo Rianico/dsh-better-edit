@@ -429,7 +429,7 @@ describe("post-write auto-read records the fs observation (#109)", () => {
       const autoRead = (decision.content ?? [])
         .map((block) => (block as { text?: string }).text ?? "")
         .join("\n");
-      const anchor = /^([A-Za-z0-9]{3})│/m.exec(autoRead)?.[1];
+      const anchor = /^([A-Za-z0-9]{4})│/m.exec(autoRead)?.[1];
       expect(anchor).toBeTruthy();
 
       const { editTool } = setupIntegrationTest(cwd, io);

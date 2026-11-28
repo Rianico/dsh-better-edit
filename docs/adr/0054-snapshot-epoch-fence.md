@@ -21,7 +21,7 @@ Upstream `pi-better-edit@7e9c982` (`fix(canon): fence stored canon evidence by s
 ## Decision
 
 - **One owner of the epoch shape.** `src/snapshot-store/epoch.ts` exports `parseSnapshotEpoch`, `snapshotEpochKey`, `snapshotEpochPrefix`, `isCurrentSnapshotEpoch` and `isCurrentRawAnchorGeneration`, and imports only `../hashline/hash-assign.js`. `snapshotHashFor`, `cacheKey` and the `meta` stamp all derive from it, so the key and its predicates cannot drift apart.
-- **Two predicates, because there are two kinds of evidence.** Raw anchors are a function of the raw bytes, so anchor reuse asks the generation alone (`isCurrentRawAnchorGeneration`). Stored canon evidence is only comparable under the canon that wrote it, so every seam that reuses it asks the full epoch (`isCurrentSnapshotEpoch`).
+- **Two predicates, because there are two kinds of evidence.** Raw anchors are a function of the raw bytes and the file's canonical path seed, so anchor reuse asks the generation alone (`isCurrentRawAnchorGeneration`) — both ride that axis. Stored canon evidence is only comparable under the canon that wrote it, so every seam that reuses it asks the full epoch (`isCurrentSnapshotEpoch`). Generation 3 rode this fence unchanged (2026-11-28, #243): only the generation component moved, so the live key prefix is `4:3:`.
 - **Fence the three reuse seams.** `latestSnapshotStmt` gains `AND snapshot_hash LIKE ?`, bound to `${snapshotEpochPrefix()}%` — one SQL change fences S_latest pairing, the read-path alignment and the identity-position fallback. The lease source returns `undefined` for a lease whose `served_snapshot_hash` is not the current epoch, instead of resolving it.
 - **Undo re-derives rather than adopting.** Downstream has no pin-adoption seam: `undo_last_edit` re-materializes the pre-image through `upsertSnapshot`/`commitSnapshot`, which recompute the key on the current epoch. The pin is therefore only a validity gate, and the gate asks the raw-anchor axis. A pin from another generation is still deleted; a canon-only-foreign pin is kept, its stored anchors are reused, and its restored lease names today's epoch — so the next edit needs no intermediate read.
 - **Retention is not validity.** `sweepForeignAnchorGeneration` keeps its full-epoch stamp and miss semantics. A row that survives the sweep (one written after it) is still refused at every reuse seam.
@@ -46,7 +46,7 @@ Upstream `pi-better-edit@7e9c982` (`fix(canon): fence stored canon evidence by s
 
 - #221 — this change.
 - [ADR-0041](0041-anchor-identity-from-raw-bytes.md) — the two axes and the raw-byte anchor identity this decision keeps.
-- [ADR-0013](0013-anchor-identity-derives-from-raw-bytes.md) — upstream's referent for the same split.
+- upstream `pi-better-edit` ADR-0013 (`docs/adr/0013-anchor-identity-derives-from-raw-bytes.md`) — upstream's referent for the same split.
 - upstream `pi-better-edit@7e9c982` (`fix(canon): fence stored canon evidence by snapshot epoch`, PR #340) — the implementing source.
 - `test/core/snapshot-epoch-isolation-221.test.ts`, `test/integration/undo-canon-epoch.test.ts`, `test/core/undo-generation-gate.test.ts` — the fence, the restore and the retention-versus-validity arms.
 

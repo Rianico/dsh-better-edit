@@ -6,6 +6,7 @@
  */
 
 import { formatUnservedSpanMessage } from "./unserved-span-message.js";
+import { HASH_LEN } from "./hashline/geometry.js";
 
 /**
  * Message channel: `formatError` prefixes every rendered error with
@@ -15,7 +16,7 @@ import { formatUnservedSpanMessage } from "./unserved-span-message.js";
 export type Audience = "MODEL" | "USER";
 
 /**
- * One served row — position is 0-based, hash is the 3-char anchor. Declared
+ * One served row — position is 0-based, hash is the runtime-width anchor. Declared
  * here (not in anchor-pipeline) so the registry stays zero-dependency and the
  * pipeline imports it from here.
  */
@@ -282,7 +283,7 @@ export interface CodeSpec<P> {
   remedy?: string;
 }
 
-const ANCHOR_WIDTH = 3;
+const ANCHOR_WIDTH = HASH_LEN;
 
 function suspiciousSubmission(count: number | undefined): string {
   if (count === undefined) return "";
@@ -407,7 +408,7 @@ export function numericAnchorNote(anchors: string[]): string {
   const resemblance = numeric.length === 1 ? "resembles a line number" : "resemble line numbers";
   return (
     ` Note: ${noun} ${verb} only of digits and ${resemblance}. ` +
-    `Edit anchors are 3-character alphanumeric content hashes (e.g. "aB3") served by the read tool, not line numbers.`
+    `Edit anchors are ${HASH_LEN}-character alphanumeric content hashes (e.g. "aB3c") served by the read tool, not line numbers.`
   );
 }
 
@@ -552,7 +553,7 @@ export const ERROR_REGISTRY: { [K in DomainErrorCode]: CodeSpec<ErrorPayloadMap[
   E_MALFORMED_ANCHOR: {
     audience: "MODEL",
     format: ({ rawAnchor, reason }) => `Invalid anchor "${rawAnchor}": ${reason}.`,
-    remedy: "Pass the bare 3-char anchor and retry.",
+    remedy: `Pass the bare ${HASH_LEN}-char anchor and retry.`,
   },
   E_SUSPICIOUS_TEXT: {
     audience: "MODEL",

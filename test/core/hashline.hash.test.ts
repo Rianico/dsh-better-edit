@@ -52,9 +52,9 @@ describe("perfect hashing", () => {
   it("returns one hash per line, indexed 0-based by line number", async () => {
     const hashes = await lineHashes("alpha\nbeta\ngamma", home.testPath);
     expect(hashes).toHaveLength(3);
-    expect(hashes[0]).toMatch(/^[A-Za-z0-9]{3}$/);
-    expect(hashes[1]).toMatch(/^[A-Za-z0-9]{3}$/);
-    expect(hashes[2]).toMatch(/^[A-Za-z0-9]{3}$/);
+    expect(hashes[0]).toMatch(/^[A-Za-z0-9]{4}$/);
+    expect(hashes[1]).toMatch(/^[A-Za-z0-9]{4}$/);
+    expect(hashes[2]).toMatch(/^[A-Za-z0-9]{4}$/);
   });
 
   it("assigns different hashes to identical content at different positions", async () => {
@@ -79,7 +79,7 @@ describe("perfect hashing", () => {
 
   it("lets the edit tool target a specific occurrence when content is duplicated", async () => {
     const file = ["const x = 1;", "const y = 2;", "const x = 1;"].join("\n");
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const result = applyEdit(file, {
       hash_bounds: [{ hash: hashes[2]! }, { hash: hashes[2]! }],
       content_lines: ["const x = 999;"],
@@ -106,7 +106,7 @@ describe("perfect hashing", () => {
 
   it("rejects an ambiguous hash with [E_STALE_ANCHOR] (synthetic collision)", async () => {
     const file = "alpha\nbeta\ngamma\ndelta";
-    const realHashes = await lineHashes(file, home.testPath);
+    const realHashes = lineHashesPure(file);
     const forgedHashes = [...realHashes];
     forgedHashes[2] = realHashes[0]!;
 

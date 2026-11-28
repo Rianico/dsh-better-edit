@@ -30,7 +30,7 @@ import {
 } from "../support/fixtures.js";
 
 const MIXED_CLAUSE = "the pre-edit mixture is not restored.";
-const ANCHOR_ROW = /^([A-Za-z0-9]{3})│(.*)$/;
+const ANCHOR_ROW = /^([A-Za-z0-9]{4})│(.*)$/;
 
 beforeAll(async () => {
   await initHasher();
@@ -201,7 +201,7 @@ describe("storage — both rows round-trip the new columns", () => {
         content: "a\nb\n",
         bom: "",
         originalEnding: "\n",
-        hashes: ["AAA", "BBB"],
+        hashes: ["AAAA", "BBBB"],
         resultContent: "A\nb\n",
         effectiveEnding: "\r\n",
         preImageMixed: true,
@@ -215,7 +215,7 @@ describe("storage — both rows round-trip the new columns", () => {
         content: "c\nd\n",
         bom: "",
         originalEnding: "\r",
-        hashes: ["CCC", "DDD"],
+        hashes: ["CCCC", "DDDD"],
         resultContent: "C\nd\n",
       });
 
@@ -252,7 +252,7 @@ describe("corruption — a bad new column heals the row", () => {
         content,
         bom: "",
         ending: "\n",
-        hashes: ["AAA", "BBB"],
+        hashes: ["AAAA", "BBBB"],
         resultContent,
       };
       const store = await loadHashStore();
@@ -290,7 +290,7 @@ describe("upgrade — an old store gains the pair on BOTH tables", () => {
         content,
         bom: "",
         ending: "\r\n",
-        hashes: ["AAA", "BBB"],
+        hashes: ["AAAA", "BBBB"],
         resultContent: "A\nb\n",
       };
       const store = await loadHashStore();

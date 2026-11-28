@@ -26,7 +26,11 @@ import { scanDrift, loadServed, loadServedCanons, loadRetiredAnchors } from "../
 import { applyEdit, resEdit, type HEdit, type NEdit } from "../hashline/anchor-pipeline.js";
 import type { LeaseSpanSource } from "../hashline/served-evidence.js";
 import { lineHashes } from "../hashline/hash.js";
-import { HASH_SPACE, isPromotableAnchorSpaceExhaustion } from "../hashline/hash-assign.js";
+import {
+  isPromotableAnchorSpaceExhaustion,
+  MAX_HASH_LINES,
+  SERVED_MAX_LINES,
+} from "../hashline/hash-assign.js";
 import { buildNeverServedEditHint } from "../hashline/served-guard.js";
 import { encodingHintAtVersion } from "../file-encoding-state.js";
 import { loadConfig } from "../store-config.js";
@@ -34,7 +38,7 @@ import type { SpanMode } from "../span-mode.js";
 import { throwBatchRejection, type BatchFailure } from "./batch-rejection.js";
 
 function promotionWarning(retiredSize: number, servedLen: number): string {
-  return `Anchor space exhausted (retired ${retiredSize} + served ${servedLen} of ${HASH_SPACE}); promotion cleared retired — re-read recommended, stale-anchor checks degraded until next full read.`;
+  return `Anchor space exhausted (retired ${retiredSize} + served ${servedLen} of ${MAX_HASH_LINES}); promotion cleared retired — re-read recommended, stale-anchor checks degraded until next full read.`;
 }
 
 async function clearRetiredForPromotion(
@@ -84,11 +88,10 @@ async function retryLineHashesWithPromotion(
     return await fn(recomputed, new Set<string>());
   } catch (e2: unknown) {
     if (isPromotableAnchorSpaceExhaustion(e2))
-      throw new DomainError("E_LARGE_FILE", { limitKind: "hash-space", limit: HASH_SPACE });
+      throw new DomainError("E_LARGE_FILE", { limitKind: "hash-space", limit: MAX_HASH_LINES });
     throw e2;
   }
 }
-import { MAX_HASH_LINES } from "../hashline/hash-assign.js";
 import { AnchorMismatchError } from "../hashline/anchor-pipeline.js";
 import {
   ServedRejectionError,
@@ -799,7 +802,7 @@ export async function runFileEdits(
     rawText,
     displayPath: first.file,
     signal: opts.signal,
-    maxLines: MAX_HASH_LINES,
+    maxLines: SERVED_MAX_LINES,
     reservedHashes,
     noPersist: opts.dryRun === true,
     retiredHashes: perSessionRetired,

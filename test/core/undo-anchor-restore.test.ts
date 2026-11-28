@@ -22,7 +22,7 @@ import {
  * stays retired.
  */
 
-const ANCHOR_ROW = /^\+([A-Za-z0-9]{3})│(.*)$/;
+const ANCHOR_ROW = /^\+([A-Za-z0-9]{4})│(.*)$/;
 
 beforeAll(async () => {
   await initHasher();

@@ -1,6 +1,6 @@
 # dsh-better-edit
 
-Hash-anchored read/edit/undo_last_edit tools for DeepSeek Harness (dsh). Every line carries a stable 3-char hash; edits anchor on hashes and verify every line against what the model was shown.
+Hash-anchored read/edit/undo_last_edit tools for DeepSeek Harness (dsh). Every line carries a stable 4-char hash derived from its bytes and the file's canonical absolute path; edits anchor on hashes and verify every line against what the model was shown.
 
 ## Language
 
@@ -20,10 +20,18 @@ The tool never names a coordinate (anchor, line, path) it has not verified again
 _Avoid_: —
 
 **anchor philosophy**:
-The project's core contract: per-line anchors are content-derived from the line's raw materialized bytes (never the canon), stable for unchanged lines, position-independent, and unique per file via probing; edge-whitespace formatter tolerance comes from the canon-keyed lease/pairing, not from the anchor digest, so a re-indent keeps a held anchor valid while its spelling rotates; interior whitespace is significant, including inside literals; an unresolvable anchor is rejected, never fuzzy-matched (ADR-0002 amended by ADR-0040 and ADR-0041).
+The project's core contract: per-line anchors derive from the line's raw materialized bytes seeded by the file's canonical absolute path — `xxh32(rawLine, xxh32(canonicalAbsolutePath))` — never from the canon; they are 4 characters wide over a 62-character alphabet (`62⁴ = 14,776,336` spellings, of which the 10,000 all-digit ones are reserved), stable for unchanged lines in the same file, position-independent, and unique per file via probing; `ANCHOR_GENERATION = 3` names that axis. Edge-whitespace formatter tolerance comes from the canon-keyed lease/pairing, not from the anchor digest, so a re-indent keeps a held anchor valid while its spelling rotates; interior whitespace is significant, including inside literals; an unresolvable anchor is rejected, never fuzzy-matched (ADR-0002 amended by ADR-0040 and ADR-0041, and by ADR-0058).
+
+**anchor seed**:
+`xxh32` of the file's canonical absolute path (`anchorSeedForPath`) that keys every base index in that file — `lineBaseIndex` is `xxh32(rawLine, seed) % HASH_SPACE`. Because the seed is the path, identical bytes in two files derive different anchors, a rename re-serves fresh anchors, and a symlink shares its target's anchors. The seedless `(xxh32(line) >>> 14) % HASH_SPACE` form is the pathless fallback for a caller that names no file — direct unit use, never a tool seam.
+_Avoid_: file hash, path hash (the seed is not the whole-file `contentChecksum`)
+
+**anchor generation**:
+`ANCHOR_GENERATION = 3` — the axis that invalidates stored anchor evidence when anchor identity changes: the path seed, the width/alphabet/space, the all-digit reservation and the probe stride. It rides the epoch key `${CANON_VERSION}:${ANCHOR_GENERATION}:${checksum}` (live prefix `4:3:`), so a foreign-prefix row is swept at store open, while the schema version does not move (ADR-0041, amended by ADR-0058).
+_Avoid_: canon version (that is the alignment axis), schema version
 
 **canon**:
-The line with one leading and one trailing run of the frozen 28-code-point whitespace class removed — the ALIGNMENT and verification form, never the anchor's derivation base. Two lines with the same canon are "the same line after a reformat"; their anchors may still differ, because the bytes differ (ADR-0002, amended by ADR-0040 and ADR-0041).
+The line with one leading and one trailing run of the frozen 28-code-point whitespace class removed — the ALIGNMENT and verification form, never the anchor's derivation base. Two lines with the same canon are "the same line after a reformat"; their anchors may still differ, because the bytes differ (ADR-0002, amended by ADR-0040 and ADR-0041, and by ADR-0058).
 _Avoid_: canonical text, normalized line, whitespace-insensitive line (it is not the identity)
 
 **canon digest**:
@@ -31,7 +39,7 @@ _Avoid_: canonical text, normalized line, whitespace-insensitive line (it is not
 _Avoid_: content hash (that is the whole-file `contentChecksum`), anchor hash
 
 **anchor staleness**:
-An anchor (one line, `remove_from` or `remove_to`) that no longer resolves against the current file because the line's content changed since it was served (`hash`/`canon`/`retired` miss). The model must re-`read` for fresh anchors.
+An anchor (one line, `remove_from` or `remove_to`) that no longer resolves against the current file because the line's content changed since it was served (`hash`/`canon`/`retired` miss), or because it was served for another file: anchors are file-scoped, so a pasted anchor usually derives nothing here. The model must re-`read` for fresh anchors. `E_FOREIGN_ANCHOR` is the narrow surviving case — the anchor does resolve in the target file, yet its lease belongs to another path.
 _Avoid_: boundary staleness (use `anchor` for one line, `served range` for span)
 
 **interior**:
@@ -168,7 +176,7 @@ The serve event that creates an orphan: re-serving the same hash at a new positi
 _Avoid_: duplicate serve (conflates duplicated content with relocated-line-keeps-hash)
 
 **relocated line keeps its hash**:
-The file condition where a line's content survives an external write and, because no probe collision occurs at its new spot, the same hash is reproduced by a fresh hashing pass. Distinct from "duplicated content" (same text at two positions in one file gets two different hashes via probing).
+The file condition where, within one file, a line's content survives an external write and, because no probe collision occurs at its new spot, the same hash is reproduced by a fresh hashing pass. The seed is the file's path, so a relocation across files — or a rename — re-derives different anchors. Distinct from "duplicated content" (same text at two positions in one file gets two different hashes via probing).
 _Avoid_: duplicate content (implies same hash, which perfect hashing prevents)
 
 **retired anchor** (replaces `tombstone` — ADR-0013 term, DB column `served_session_meta.retired`; the v6 `served` shell keeps its shape but v7 never reads or writes it, ADR-0016/ADR-0055; code var `tombstone` is now `retired`):
@@ -185,7 +193,7 @@ _Avoid_: coverage epoch as single counter (too coarse)
 
 **anchor epoch**:
 The generation bound to `snapshotId` of the last full read that produced the current `served`+`retired` generation (Q8a — no separate counter; epoch is `snapshotId`). Promotion on hash-space exhaustion bumps epoch by `clear retired` + loud degraded warning, not by clearing `served`.
-_Avoid_: epoch counter (only needed if HASH_LEN 3→4 widens)
+_Avoid_: epoch counter, generation counter (the seed/width/space/digit-reservation/stride axis is `anchor generation`, not the epoch)
 
 **read_skill**:
 To read a file's content as plain text — no hash prefixes, no served rows, but maintaining `file encoding state` for round-trip. The model's tool for loading skill content (SKILL.md or any file in its directory) to invoke and consume; `read` remains the hashed read for edit targets. `read_skill` follows the same `BOM → strict UTF-8 → autoGuess` capture path as `read`, records `file encoding state` (so a later `write` can round-trip), but never records `served state` — it cannot authorize `edit` anchors.
@@ -220,7 +228,7 @@ A fixed three-position JSON array `[remove_from, remove_to, replacement_text]` �
 _Avoid_: patch language, array shorthand
 
 **served hash echo**:
-A candidate line that begins with the exact `HASH│` anchor served for the same session, canonical path, and line — tool output mistaken for file content. For `write` the check is absolute line `i` vs `served[i]`; for `edit` it is range-relative line `k` vs `served[startLine + k]` (AA: E1). Detected before dispatch/write, file stays byte-identical. Not a generic `^[A-Za-z0-9]{3}│` strip.
+A candidate line that begins with the exact `HASH│` anchor served for the same session, canonical path, and line — tool output mistaken for file content. For `write` the check is absolute line `i` vs `served[i]`; for `edit` it is range-relative line `k` vs `served[startLine + k]` (AA: E1). Detected before dispatch/write, file stays byte-identical. Not a generic `^[A-Za-z0-9]{4}│` strip.
 _Avoid_: hash echo (without served qualification), anchor echo
 
 **E_SUSPICIOUS_TEXT**:

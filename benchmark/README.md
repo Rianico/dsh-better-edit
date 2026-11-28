@@ -6,7 +6,7 @@ with the same 12 replacements**:
 |                    | hashline (this plugin)                               | str_replace (traditional)          | @oh-my-pi/hashline (patch)                           |
 | ------------------ | ---------------------------------------------------- | ---------------------------------- | ---------------------------------------------------- |
 | request            | `{ path, remove_from, remove_to, replacement_text }` | `{ path, old_string, new_string }` | `[PATH#TAG]` + `PUT N.=M:` + `+TEXT` rows            |
-| old text echoed?   | **never** — 2×3-char anchors                         | **verbatim** (`old_string`)        | **never** — the range deletes, body is final content |
+| old text echoed?   | **never** — 2×4-char anchors                         | **verbatim** (`old_string`)        | **never** — the range deletes, body is final content |
 | lines addressed by | content hash                                         | text match                         | **number** + full-file content-hash tag              |
 
 An edit that replaces `L` lines sends `O(L)` fewer tokens than `str_replace` for every arm that
@@ -89,7 +89,7 @@ fixed 4-hex placeholder (`a1b2`), because any 4-hex value tokenizes identically.
 Saved vs `str_replace`: hashline **313 (31%)** · oh-my-pi per-edit **425 (42%)** · oh-my-pi batch
 **535 (53%)**.
 
-- **hashline vs str_replace** — 5% on single lines (the two 3-char anchors plus key-name overhead
+- **hashline vs str_replace** — 5% on single lines (the two 4-char anchors plus key-name overhead
   roughly cancel a one-line `old_string`), 29–47% on multi-line ranges. Savings scale with the size
   of the replaced text.
 - **oh-my-pi vs str_replace** — 26% on single lines (no JSON envelope), 40–53% on multi-line

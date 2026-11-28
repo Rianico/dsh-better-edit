@@ -3,8 +3,11 @@ import {
   lineHashesPure,
   lineHashes,
   HASH_SPACE,
+  USABLE_HASH_SPACE,
   MAX_HASH_LINES,
+  SERVED_MAX_LINES,
 } from "../../src/hashline/index.js";
+import { findFreeSlot, markSlot, occupancyFrom } from "../../src/hashline/anchor-space.js";
 import {
   AnchorSpaceExhaustedError,
   isAnchorSpaceExhaustion,
@@ -21,29 +24,50 @@ const home = useTestHome();
 
 describe("hashline limits", () => {
   it("derives the hash space from the alphabet and hash length", () => {
-    expect(HASH_SPACE).toBe(62 ** 3);
-    expect(MAX_HASH_LINES).toBe(HASH_SPACE);
+    expect(HASH_SPACE).toBe(62 ** 4);
+    expect(USABLE_HASH_SPACE).toBe(62 ** 4 - 10 ** 4);
+    expect(MAX_HASH_LINES).toBe(USABLE_HASH_SPACE);
+    expect(SERVED_MAX_LINES).toBe(200_000);
+    expect(MAX_HASH_LINES).toBeLessThan(HASH_SPACE);
   });
 
-  it("hashes exactly MAX_HASH_LINES lines with unique anchors", () => {
-    const content = Array.from({ length: MAX_HASH_LINES }, (_, i) => `line ${i}`).join("\n");
+  it("classifies allocator exhaustion as E_LARGE_FILE over the usable space", () => {
+    const error = new AnchorSpaceExhaustedError(1_000, 2_000);
+    expect(error.code).toBe("E_LARGE_FILE");
+    expect(error.payload).toEqual({ limitKind: "hash-space", limit: MAX_HASH_LINES });
+    expect(MAX_HASH_LINES).toBe(USABLE_HASH_SPACE);
+    expect(String(error)).toContain(`${MAX_HASH_LINES}`);
+    expect(String(error)).toContain("4-char hashline anchors");
+  });
+
+  it("hashes exactly SERVED_MAX_LINES lines with unique anchors", () => {
+    const content = Array.from({ length: SERVED_MAX_LINES }, (_, i) => `line ${i}`).join("\n");
     const hashes = lineHashesPure(content);
-    expect(hashes).toHaveLength(MAX_HASH_LINES);
-    expect(new Set(hashes).size).toBe(MAX_HASH_LINES);
+    expect(hashes).toHaveLength(SERVED_MAX_LINES);
+    expect(new Set(hashes).size).toBe(SERVED_MAX_LINES);
   }, 300_000);
 
-  it("throws a clear E_LARGE_FILE error above the limit", () => {
-    const content = Array.from({ length: MAX_HASH_LINES + 1 }, () => "x").join("\n");
-    expect(() => lineHashesPure(content)).toThrow(
-      "[TO MODEL] [E_LARGE_FILE] Cannot allocate a unique hash anchor",
-    );
-  }, 300_000);
+  it("exhausts a synthetic anchor space once every slot is used", () => {
+    const space = 12;
+    const stride = 5;
+    const bits = occupancyFrom(space, []);
+    const picked: number[] = [];
+    let slot = findFreeSlot(space, stride, bits, 0);
+    while (slot !== undefined) {
+      markSlot(bits, slot);
+      picked.push(slot);
+      slot = findFreeSlot(space, stride, bits, slot + 1);
+    }
+    expect(picked).toHaveLength(space);
+    expect(new Set(picked).size).toBe(space);
+    expect(findFreeSlot(space, stride, bits, 0)).toBeUndefined();
+  });
 
   it("preserves unique hashes at the boundary through the store path", async () => {
-    const content = Array.from({ length: MAX_HASH_LINES }, (_, i) => `x${i}`).join("\n");
+    const content = Array.from({ length: SERVED_MAX_LINES }, (_, i) => `x${i}`).join("\n");
     const hashes = await lineHashes(content, home.testPath);
-    expect(hashes).toHaveLength(MAX_HASH_LINES);
-    expect(new Set(hashes).size).toBe(MAX_HASH_LINES);
+    expect(hashes).toHaveLength(SERVED_MAX_LINES);
+    expect(new Set(hashes).size).toBe(SERVED_MAX_LINES);
   }, 300_000);
 });
 
@@ -55,7 +79,7 @@ describe("anchor-space-exhaustion predicates (exhaustion vs. promotion)", () => 
   const HASH_SPACE_HEADLINE = new Error(
     `[TO MODEL] [E_LARGE_FILE] Cannot allocate a unique hash anchor: the file exceeds the ${HASH_SPACE}-line limit`,
   );
-  const LINE_CAP = new Error(eLargeFileMsg("huge.ts", MAX_HASH_LINES + 1, MAX_HASH_LINES));
+  const LINE_CAP = new Error(eLargeFileMsg("huge.ts", SERVED_MAX_LINES + 1, SERVED_MAX_LINES));
 
   it.each([
     ["the typed error", TYPED, true, true],
@@ -78,17 +102,23 @@ describe("anchor-space-exhaustion predicates (exhaustion vs. promotion)", () => 
 
 describe("read tool line cap", () => {
   it("rejects oversized files with E_LARGE_FILE before hashing", async () => {
-    const content = Array.from({ length: MAX_HASH_LINES + 1 }, () => "x").join("\n");
+    const content = Array.from({ length: SERVED_MAX_LINES + 1 }, () => "x").join("\n");
     await withTempFile("huge.ts", content, async ({ cwd }) => {
       const { readTool, ctx } = setupReadTest(cwd);
-      await expect(
-        readTool.execute("r1", { path: "huge.ts" }, undefined, undefined, ctx),
-      ).rejects.toThrow("E_LARGE_FILE");
+      const message = await readTool
+        .execute("r1", { path: "huge.ts" }, undefined, undefined, ctx)
+        .then(
+          () => expect.unreachable("an oversized read must refuse"),
+          (error: unknown) => String((error as Error).message),
+        );
+      expect(message).toContain("[E_LARGE_FILE]");
+      expect(message).toContain("huge.ts has 200001 lines, exceeding the 200000-line edit limit");
+      expect(message).not.toContain("Cannot allocate a unique hash anchor");
     });
   });
 
   it("reads a file at the limit without hashing errors", async () => {
-    const content = Array.from({ length: MAX_HASH_LINES }, (_, i) => `x${i}`).join("\n");
+    const content = Array.from({ length: SERVED_MAX_LINES }, (_, i) => `x${i}`).join("\n");
     await withTempFile("big.ts", content, async ({ cwd }) => {
       const { readTool, ctx } = setupReadTest(cwd);
       const result = await readTool.execute("r1", { path: "big.ts" }, undefined, undefined, ctx);
@@ -99,7 +129,7 @@ describe("read tool line cap", () => {
   }, 300_000);
 
   it("clears no hazard state on the uncurable line-cap refusal", async () => {
-    const content = Array.from({ length: MAX_HASH_LINES + 1 }, () => "x").join("\n");
+    const content = Array.from({ length: SERVED_MAX_LINES + 1 }, () => "x").join("\n");
     await withTempFile("huge.txt", content, async ({ cwd, path }) => {
       const sessionKey = sessionKeyFor("arch-t8-line-cap-no-clear");
       const store = (await loadHashStore()) as InternalHashStore;
@@ -107,7 +137,7 @@ describe("read tool line cap", () => {
       store.upsertRetiredAnchors(
         sessionKey,
         path,
-        JSON.stringify([{ hash: "ZZZ", deathPos: null }]),
+        JSON.stringify([{ hash: "ZZZZ", deathPos: null }]),
       );
       store.clearCards(sessionKey, path);
       store.upsertCards(sessionKey, path, JSON.stringify([7]));
@@ -125,7 +155,9 @@ describe("read tool line cap", () => {
 
       expect(clearRetired).not.toHaveBeenCalled();
       expect(clearCards).not.toHaveBeenCalled();
-      expect(store.getRetiredEntries(sessionKey, path).map((entry) => entry.hash)).toEqual(["ZZZ"]);
+      expect(store.getRetiredEntries(sessionKey, path).map((entry) => entry.hash)).toEqual([
+        "ZZZZ",
+      ]);
       expect([...store.getCards(sessionKey, path)]).toEqual([7]);
       clearRetired.mockRestore();
       clearCards.mockRestore();

@@ -3,27 +3,29 @@ import { parseText, parseHashRef } from "../../src/hashline/index.js";
 
 describe("parseHashRef", () => {
   it("parses a hash anchor without # prefix", () => {
-    const ref = parseHashRef("aB3");
-    expect(ref).toEqual({ hash: "aB3" });
+    const ref = parseHashRef("aB3X");
+    expect(ref).toEqual({ hash: "aB3X" });
   });
 
   it("rejects trailing content after the anchor", () => {
-    expect(() => parseHashRef("aB3:const x = 1;")).toThrow(/Expected a 3-char alphanumeric anchor/);
+    expect(() => parseHashRef("aB3X:const x = 1;")).toThrow(
+      /Expected a 4-char alphanumeric anchor/,
+    );
   });
 
   it("rejects a full HASH│content line copied into anchor_from/anchor_to", () => {
-    expect(() => parseHashRef("aB3│const x = 1;")).toThrow(
-      /anchor_from and anchor_to must contain the 3-char hash only/,
+    expect(() => parseHashRef("aB3X│const x = 1;")).toThrow(
+      /anchor_from and anchor_to must contain the 4-char hash only/,
     );
   });
   it("rejects leading >>> markers (strict mode: no marker stripping)", () => {
-    expect(() => parseHashRef(">>> aB3")).toThrow(/E_MALFORMED_ANCHOR/);
+    expect(() => parseHashRef(">>> aB3X")).toThrow(/E_MALFORMED_ANCHOR/);
   });
 
   it("rejects + and - diff markers (strict mode: anchor only)", () => {
-    expect(() => parseHashRef("+aB3")).toThrow(/E_MALFORMED_ANCHOR/);
-    expect(() => parseHashRef("-aB3")).toThrow(/E_MALFORMED_ANCHOR/);
-    expect(() => parseHashRef("-#aB3")).toThrow(/E_MALFORMED_ANCHOR/);
+    expect(() => parseHashRef("+aB3X")).toThrow(/E_MALFORMED_ANCHOR/);
+    expect(() => parseHashRef("-aB3X")).toThrow(/E_MALFORMED_ANCHOR/);
+    expect(() => parseHashRef("-#aB3X")).toThrow(/E_MALFORMED_ANCHOR/);
   });
 
   it("rejects - and _ anywhere in the anchor (not in the alphabet)", () => {
@@ -44,13 +46,13 @@ describe("parseHashRef", () => {
   });
 
   it("rejects legacy LINE#HASH format", () => {
-    expect(() => parseHashRef("5aB3")).toThrow(/Use the hash alone/);
+    expect(() => parseHashRef("5aB3X")).toThrow(/Use the hash alone/);
   });
 
   it("rejects wrong-length anchors", () => {
     expect(() => parseHashRef("aB")).toThrow(/E_MALFORMED_ANCHOR/);
-    expect(() => parseHashRef("aB3x")).toThrow(/E_MALFORMED_ANCHOR/);
-    expect(() => parseHashRef("#aB3x")).toThrow(/E_MALFORMED_ANCHOR/);
+    expect(() => parseHashRef("aB3Xx")).toThrow(/E_MALFORMED_ANCHOR/);
+    expect(() => parseHashRef("#aB3Xx")).toThrow(/E_MALFORMED_ANCHOR/);
   });
 
   it("rejects anchors with invalid alphabet", () => {

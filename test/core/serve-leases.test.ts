@@ -1,4 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, beforeAll } from "vitest";
 import { readAndServe } from "../../src/read-and-serve.js";
 import { localIO } from "../../src/fs-bridge.js";
@@ -7,14 +8,11 @@ import { loadHashStore, upsertSnapshotFor, type InternalHashStore } from "../../
 import { sessionKeyFor, withWorkspace } from "../../src/workspace-context.js";
 import { extractHash, getText, setupIntegrationTest, withTempFile } from "../support/fixtures.js";
 import { initHasher } from "../../src/hashline/hash-assign.js";
-import {
-  canon,
-  canonDigest,
-  contentChecksum,
-  lineHashesPure,
-} from "../../src/hashline/hash-assign.js";
+import { seededHashes } from "../support/anchors.js";
+import { canon, canonDigest, contentChecksum } from "../../src/hashline/hash-assign.js";
 import { splitLines } from "../../src/utils.js";
 import { snapshotHashFor } from "../../src/snapshot-store/lineage-store.js";
+import { hashStorePath } from "../../src/store-tenancy.js";
 
 beforeAll(async () => {
   await initHasher();
@@ -35,7 +33,7 @@ describe("serve leases — read (full read through readAndServe)", () => {
       const view = await readAndServe(localIO(), "serve-read.txt", cwd, { sessionKey });
       expect(view.served).toHaveLength(3);
       const anchor = view.served[1]!.hash;
-      expect(anchor).toMatch(/^[A-Za-z0-9]{3}$/);
+      expect(anchor).toMatch(/^[A-Za-z0-9]{4}$/);
       const store = await internalStore();
       const lease = store.leaseFor(sessionKey, path, anchor);
       expect(lease).toBeDefined();
@@ -55,7 +53,7 @@ describe("serve leases — diff (edit-response result through recordServedTrunca
     await withTempFile("serve-diff.txt", "one\ntwo\nthree", async ({ path }) => {
       const sessionKey = sessionKeyFor("serve-diff");
       const content = "one\nTWO\nthree";
-      const hashes = lineHashesPure(content);
+      const hashes = await seededHashes(content, path);
       const store = await internalStore();
       await recordServedTruncated(
         sessionKey,
@@ -85,7 +83,7 @@ describe("serve leases — truncated (served span only)", () => {
     await withTempFile("serve-trunc.txt", "a\nb\nc\nd", async ({ path }) => {
       const sessionKey = sessionKeyFor("serve-trunc");
       const content = "a\nb\nc\nd";
-      const hashes = lineHashesPure(content);
+      const hashes = await seededHashes(content, path);
       const store = await internalStore();
       await recordServedTruncated(
         sessionKey,
@@ -113,7 +111,7 @@ describe("serve leases — undo (tool-undo plumbing directly)", () => {
     await withTempFile("serve-undo.txt", "alpha\nbeta", async ({ path }) => {
       const sessionKey = sessionKeyFor("serve-undo");
       const undoContent = "alpha\nbeta";
-      const restoredHashes = lineHashesPure(undoContent);
+      const restoredHashes = await seededHashes(undoContent, path);
       const store = await internalStore();
       await upsertSnapshotFor(
         path,
@@ -149,8 +147,8 @@ describe("serve leases — bind to the named snapshot, never latest", () => {
       const store = await internalStore();
       const v1 = "alpha\nbeta\ngamma";
       const v2 = "alpha\nBETA\ngamma";
-      const v1hashes = lineHashesPure(v1);
-      const v2hashes = lineHashesPure(v2);
+      const v1hashes = await seededHashes(v1, path);
+      const v2hashes = await seededHashes(v2, path);
       expect(v2hashes[1]).not.toBe(v1hashes[1]);
       await recordServed(sessionKey, path, fullRows(v1hashes), 3, {
         hashes: v1hashes,
@@ -256,10 +254,14 @@ interface ScenarioRun {
   /** The served anchor the attempt targets. */
   targetAnchor: string;
   read2Anchors: string[];
+  /** The served line bodies of the fresh read — anchors are path-scoped, bodies are not. */
+  read2Lines: string[];
   servedBefore: (string | null)[];
   servedAfterReject: (string | null)[];
   leasesBefore: LeaseDump;
   leasesAfterReject: LeaseDump;
+  /** Every anchor with a lease row right after the attempt(s), before the fresh read. */
+  leasedAfterReject: string[];
   rejected: boolean;
   message: string;
   /** One entry per attempted rejection: true = it rejected. */
@@ -272,10 +274,20 @@ interface ScenarioRun {
 function rowAnchors(readText: string): string[] {
   const anchors: string[] = [];
   for (const line of readText.split("\n")) {
-    const match = /^([A-Za-z0-9]{3})│/.exec(line);
+    const match = /^([A-Za-z0-9]{4})│/.exec(line);
     if (match) anchors.push(match[1]!);
   }
   return anchors;
+}
+
+/** Parse the same rows into their served line bodies — the path-independent identity of a row. */
+function rowLines(readText: string): string[] {
+  const lines: string[] = [];
+  for (const line of readText.split("\n")) {
+    const match = /^[A-Za-z0-9]{4}│(.*)$/.exec(line);
+    if (match) lines.push(match[1]!);
+  }
+  return lines;
 }
 
 function duplicateAnchors(anchors: string[]): string[] {
@@ -357,12 +369,28 @@ async function leasesAt(
   });
 }
 
+/**
+ * Every anchor holding a lease row for the path. Path-scoped seeds make an anchor meaningful only
+ * inside its own file, so "no rejection granted a lease" is asked as an enumeration of the rows.
+ */
+function leasedAnchors(cwd: string, sessionKey: string, absolutePath: string): string[] {
+  const db = new DatabaseSync(hashStorePath(cwd));
+  try {
+    return db
+      .prepare(
+        "SELECT anchor FROM served_leases WHERE session_id = ? AND file_path = ? ORDER BY anchor",
+      )
+      .all(sessionKey, absolutePath)
+      .map((row) => String((row as { anchor: unknown }).anchor));
+  } finally {
+    db.close();
+  }
+}
+
 /** One scenario run through the tool path. `withRejectedEdit` = TREATMENT. */
 async function runScenario(
   scenario: Scenario,
   withRejectedEdit: boolean,
-  /** Extra anchors to probe in the pre-READ2 lease dump (learned from a prior run). */
-  leaseProbeAnchors: string[] = [],
   /** How many identical rejections to attempt (0 = control, default 1 for a treatment). */
   rejectionCount?: number,
 ): Promise<ScenarioRun> {
@@ -393,10 +421,7 @@ async function runScenario(
     }
     const anchor = extractHash(anchorRow);
     const servedBefore = await servedAt(cwd, fullKey, path);
-    const leasesBefore = await leasesAt(cwd, fullKey, path, [
-      ...read1Anchors,
-      ...leaseProbeAnchors,
-    ]);
+    const leasesBefore = await leasesAt(cwd, fullKey, path, read1Anchors);
 
     await writeFile(path, scenario.external, "utf-8");
 
@@ -421,21 +446,21 @@ async function runScenario(
     const rejected = rejections.includes(true);
     const message = messages.find((text) => text !== "") ?? "";
     const servedAfterReject = await servedAt(cwd, fullKey, path);
-    const leasesAfterReject = await leasesAt(cwd, fullKey, path, [
-      ...read1Anchors,
-      ...leaseProbeAnchors,
-    ]);
-    const read2Anchors = rowAnchors(
-      getText(await readTool.execute("read", { path: "scenario.txt" })),
-    );
+    const leasesAfterReject = await leasesAt(cwd, fullKey, path, read1Anchors);
+    const leasedAfterReject = leasedAnchors(cwd, fullKey, path);
+    const read2Text = getText(await readTool.execute("read", { path: "scenario.txt" }));
+    const read2Anchors = rowAnchors(read2Text);
+    const read2Lines = rowLines(read2Text);
     run = {
       read1Anchors,
       targetAnchor: anchor,
       read2Anchors,
+      read2Lines,
       servedBefore,
       servedAfterReject,
       leasesBefore,
       leasesAfterReject,
+      leasedAfterReject,
       rejected,
       message,
       rejections,
@@ -452,6 +477,7 @@ const NOOP_LOOP_EXTERNAL = "one\ntwo\nthree\n";
 interface NoopLoopRun {
   read1Anchors: string[];
   read2Anchors: string[];
+  read2Lines: string[];
   /** The payload anchor the guard refused (the echoed row's anchor). */
   anchor: string;
   servedBefore: (string | null)[];
@@ -467,15 +493,8 @@ interface NoopLoopRun {
  * Two applied no-op submissions, an out-of-band insert below the payload's range,
  * then the submission that trips `E_NOOP_LOOP`. `withThirdSubmission` false is the
  * control (same external change, no rejection).
- *
- * `leaseProbeAnchors` widens the pre-READ2 lease dump; the payload's own range is
- * already covered by `read1Anchors`, so this only matters for proving that no
- * *other* anchor gained a lease.
  */
-async function runNoopLoop(
-  withThirdSubmission: boolean,
-  leaseProbeAnchors: string[] = [],
-): Promise<NoopLoopRun> {
+async function runNoopLoop(withThirdSubmission: boolean): Promise<NoopLoopRun> {
   let run: NoopLoopRun | undefined;
   await withTempFile("noop-loop.txt", NOOP_LOOP_FILE, async ({ cwd, path }) => {
     const { readTool, editTool, sessionKey } = setupIntegrationTest(cwd);
@@ -499,10 +518,7 @@ async function runNoopLoop(
     await writeFile(path, NOOP_LOOP_EXTERNAL, "utf-8");
 
     const servedBefore = await servedAt(cwd, fullKey, path);
-    const leasesBefore = await leasesAt(cwd, fullKey, path, [
-      ...read1Anchors,
-      ...leaseProbeAnchors,
-    ]);
+    const leasesBefore = await leasesAt(cwd, fullKey, path, read1Anchors);
 
     let rejected = false;
     let message = "";
@@ -515,16 +531,14 @@ async function runNoopLoop(
       }
     }
     const servedAfterReject = await servedAt(cwd, fullKey, path);
-    const leasesAfterReject = await leasesAt(cwd, fullKey, path, [
-      ...read1Anchors,
-      ...leaseProbeAnchors,
-    ]);
-    const read2Anchors = rowAnchors(
-      getText(await readTool.execute("read", { path: "noop-loop.txt" })),
-    );
+    const leasesAfterReject = await leasesAt(cwd, fullKey, path, read1Anchors);
+    const read2Text = getText(await readTool.execute("read", { path: "noop-loop.txt" }));
+    const read2Anchors = rowAnchors(read2Text);
+    const read2Lines = rowLines(read2Text);
     run = {
       read1Anchors,
       read2Anchors,
+      read2Lines,
       anchor,
       servedBefore,
       servedAfterReject,
@@ -544,6 +558,7 @@ const BATCH_EXTERNAL = "alpha\nbetA\ngamma\ndelta\n";
 
 interface BatchAbortRun {
   read2Anchors: string[];
+  read2Lines: string[];
   /** Every anchor the first read served. */
   read1Anchors: string[];
   /** The served anchor item 0 targets. */
@@ -601,10 +616,13 @@ async function runBatchAbort(withBatch: boolean): Promise<BatchAbortRun> {
     }
     const servedAfterAbort = await servedAt(cwd, fullKey, path);
     const leasesAfterAbort = await leasesAt(cwd, fullKey, path, read1Anchors);
-    const read2Anchors = rowAnchors(getText(await readTool.execute("read", { path: "batch.txt" })));
+    const read2Text = getText(await readTool.execute("read", { path: "batch.txt" }));
+    const read2Anchors = rowAnchors(read2Text);
+    const read2Lines = rowLines(read2Text);
     run = {
       targetAnchor: beta,
       read2Anchors,
+      read2Lines,
       servedBefore,
       servedAfterAbort,
       leasesBefore,
@@ -627,9 +645,7 @@ describe("serve leases — a rejected edit is a no-op for the next read", () => 
   });
 
   it("twin rejection grants nothing — no grant field changes, no new lease appears", async () => {
-    const probe = await runScenario(TWIN_SCENARIO, true);
-    const run = await runScenario(TWIN_SCENARIO, true, probe.read2Anchors);
-    expect(run.read2Anchors).toEqual(probe.read2Anchors);
+    const run = await runScenario(TWIN_SCENARIO, true);
     expect(run.rejected).toBe(true);
     expect(Object.keys(run.leasesBefore).length).toBeGreaterThan(0);
     for (const anchor of run.read1Anchors) {
@@ -642,10 +658,10 @@ describe("serve leases — a rejected edit is a no-op for the next read", () => 
       expect(after).not.toBeNull();
       expect(grantOf(after!)).toEqual(grantOf(before));
     }
-    for (const anchor of run.read2Anchors) {
-      if (run.read1Anchors.includes(anchor)) continue;
-      expect(run.leasesAfterReject[anchor] ?? null).toBeNull();
-    }
+    expect(run.leasedAfterReject.length).toBeGreaterThan(0);
+    expect(run.leasedAfterReject.filter((anchor) => !run.read1Anchors.includes(anchor))).toEqual(
+      [],
+    );
   });
 
   it("twin rejection → fresh read ≡ control (0 duplicates, no shifted labels)", async () => {
@@ -654,7 +670,7 @@ describe("serve leases — a rejected edit is a no-op for the next read", () => 
     expect(treatment.rejected).toBe(true);
     expect(duplicateAnchors(control.read2Anchors)).toEqual([]);
     expect(duplicateAnchors(treatment.read2Anchors)).toEqual([]);
-    expect(treatment.read2Anchors).toEqual(control.read2Anchors);
+    expect(treatment.read2Lines).toEqual(control.read2Lines);
   });
 
   it("non-twin exterior rewrite of the served line → rejection → fresh read ≡ control", async () => {
@@ -663,7 +679,7 @@ describe("serve leases — a rejected edit is a no-op for the next read", () => 
     expect(treatment.rejected).toBe(true);
     expect(duplicateAnchors(control.read2Anchors)).toEqual([]);
     expect(duplicateAnchors(treatment.read2Anchors)).toEqual([]);
-    expect(treatment.read2Anchors).toEqual(control.read2Anchors);
+    expect(treatment.read2Lines).toEqual(control.read2Lines);
     expectGrantsUnchangedExceptRetirement(
       treatment.leasesBefore,
       treatment.leasesAfterReject,
@@ -681,13 +697,13 @@ describe("serve leases — a rejected edit is a no-op for the next read", () => 
 
   it("noop-loop rejection re-serves the echoed row against the current snapshot, next read ≡ control", async () => {
     const control = await runNoopLoop(false);
-    const treatment = await runNoopLoop(true, control.read2Anchors);
+    const treatment = await runNoopLoop(true);
     expect(treatment.rejected).toBe(true);
     expect(treatment.message).toMatch(/E_NOOP_LOOP/);
     expect(treatment.message).toMatch(/^\[TO MODEL\] \[E_NOOP_LOOP\] identical edit/m);
     expect(treatment.message).not.toContain("- edits[");
     expect(treatment.fileAfter).toBe(NOOP_LOOP_EXTERNAL);
-    expect(treatment.read2Anchors).toEqual(control.read2Anchors);
+    expect(treatment.read2Lines).toEqual(control.read2Lines);
     expect(treatment.servedAfterReject).toEqual(treatment.servedBefore);
     const echoed = treatment.leasesAfterReject[treatment.anchor];
     expect(echoed?.snapshotHash).toBe(snapshotHashFor(NOOP_LOOP_EXTERNAL));
@@ -700,9 +716,9 @@ describe("serve leases — a rejected edit is a no-op for the next read", () => 
   });
   it("consecutive rejections compose — an exterior rewrite rejected twice leaves served rows and grants byte-identical", async () => {
     const control = await runScenario(INSERT_SCENARIO, false);
-    const treatment = await runScenario(INSERT_SCENARIO, true, control.read2Anchors, 2);
+    const treatment = await runScenario(INSERT_SCENARIO, true, 2);
     expect(treatment.rejections).toEqual([true, true]);
-    expect(treatment.read2Anchors).toEqual(control.read2Anchors);
+    expect(treatment.read2Lines).toEqual(control.read2Lines);
     expect(treatment.servedAfterReject).toEqual(treatment.servedBefore);
     expectGrantsUnchangedExceptRetirement(
       treatment.leasesBefore,
@@ -718,7 +734,7 @@ describe("serve leases — a rejected edit is a no-op for the next read", () => 
     const treatment = await runBatchAbort(true);
     expect(treatment.aborted).toBe(true);
     expect(treatment.message).toMatch(/E_BATCH_ABORT/);
-    expect(treatment.read2Anchors).toEqual(control.read2Anchors);
+    expect(treatment.read2Lines).toEqual(control.read2Lines);
     expect(treatment.servedAfterAbort).toEqual(treatment.servedBefore);
     expectGrantsUnchangedExceptRetirement(
       treatment.leasesBefore,

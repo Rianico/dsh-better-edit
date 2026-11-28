@@ -14,7 +14,7 @@ describe("undo-store", () => {
       content: "hello\nworld",
       bom: "",
       originalEnding: "\n",
-      hashes: ["abc", "def"],
+      hashes: ["abca", "defa"],
       resultContent: "hello\nworld!",
     });
     const entry = await getUndo(home.testPath);
@@ -22,7 +22,7 @@ describe("undo-store", () => {
     expect(entry!.content).toBe("hello\nworld");
     expect(entry!.bom).toBe("");
     expect(entry!.originalEnding).toBe("\n");
-    expect(entry!.hashes).toEqual(["abc", "def"]);
+    expect(entry!.hashes).toEqual(["abca", "defa"]);
     expect(entry!.resultContent).toBe("hello\nworld!");
   });
 
@@ -35,21 +35,21 @@ describe("undo-store", () => {
       content: "first",
       bom: "",
       originalEnding: "\n",
-      hashes: ["aB3"],
+      hashes: ["aB3X"],
       resultContent: "first!",
     });
     await saveUndo(home.testPath, {
       content: "second",
       bom: "\uFEFF",
       originalEnding: "\r\n",
-      hashes: ["bC4"],
+      hashes: ["bC4X"],
       resultContent: "second!",
     });
     const entry = await getUndo(home.testPath);
     expect(entry!.content).toBe("second");
     expect(entry!.bom).toBe("\uFEFF");
     expect(entry!.originalEnding).toBe("\r\n");
-    expect(entry!.hashes).toEqual(["bC4"]);
+    expect(entry!.hashes).toEqual(["bC4X"]);
   });
 
   it("clearUndo removes the entry", async () => {
@@ -57,7 +57,7 @@ describe("undo-store", () => {
       content: "data",
       bom: "",
       originalEnding: "\n",
-      hashes: ["xY7"],
+      hashes: ["xY7X"],
       resultContent: "data!",
     });
     expect(await getUndo(home.testPath)).toBeDefined();
@@ -67,24 +67,24 @@ describe("undo-store", () => {
 
   it("handles multiple independent paths", async () => {
     await saveUndo(home.testPath, {
-      content: "aaa",
+      content: "aaaa",
       bom: "",
       originalEnding: "\n",
-      hashes: ["h1A"],
+      hashes: ["h1AX"],
       resultContent: "aaa!",
     });
     await saveUndo("/b.ts", {
-      content: "bbb",
+      content: "bbbb",
       bom: "",
       originalEnding: "\n",
-      hashes: ["h2B"],
+      hashes: ["h2BX"],
       resultContent: "bbb!",
     });
-    expect((await getUndo(home.testPath))!.content).toBe("aaa");
-    expect((await getUndo("/b.ts"))!.content).toBe("bbb");
+    expect((await getUndo(home.testPath))!.content).toBe("aaaa");
+    expect((await getUndo("/b.ts"))!.content).toBe("bbbb");
     await clearUndo(home.testPath);
     expect(await getUndo(home.testPath)).toBeUndefined();
-    expect((await getUndo("/b.ts"))!.content).toBe("bbb");
+    expect((await getUndo("/b.ts"))!.content).toBe("bbbb");
   });
 
   it("survives a hash-store shutdown and reopen", async () => {
@@ -92,7 +92,7 @@ describe("undo-store", () => {
       content: "old",
       bom: "\uFEFF",
       originalEnding: "\r",
-      hashes: ["abc", "def"],
+      hashes: ["abca", "defa"],
       resultContent: "new",
     });
     shutdownHashStore();
@@ -101,7 +101,7 @@ describe("undo-store", () => {
     expect(entry!.content).toBe("old");
     expect(entry!.bom).toBe("\uFEFF");
     expect(entry!.originalEnding).toBe("\r");
-    expect(entry!.hashes).toEqual(["abc", "def"]);
+    expect(entry!.hashes).toEqual(["abca", "defa"]);
     expect(entry!.resultContent).toBe("new");
   });
 
@@ -114,7 +114,7 @@ describe("undo-store", () => {
         content: "old",
         bom: "",
         originalEnding: "\n",
-        hashes: ["abc"],
+        hashes: ["abca"],
         resultContent: "new",
       });
       expect(ok.persisted).toBe(false);
@@ -128,7 +128,7 @@ describe("undo-store", () => {
       content: "old",
       bom: "",
       originalEnding: "\r\n",
-      hashes: ["abc"],
+      hashes: ["abca"],
       resultContent: "new",
     });
     const db = new DatabaseSync(hashStorePath(), { defensive: false } as any);
@@ -153,7 +153,7 @@ describe("undo-store — raw entries", () => {
       content: "old",
       bom: "\uFEFF",
       originalEnding: "\r\n",
-      hashes: ["abc", "def"],
+      hashes: ["abca", "defa"],
       resultContent: "new",
     });
     const entry = store.getUndo("/a.ts");
@@ -161,7 +161,7 @@ describe("undo-store — raw entries", () => {
       content: "old",
       bom: "\uFEFF",
       ending: "\r\n",
-      hashes: ["abc", "def"],
+      hashes: ["abca", "defa"],
       resultContent: "new",
       effectiveEnding: "\r\n",
       preImageMixed: 0,
@@ -181,20 +181,20 @@ describe("undo-store — raw entries", () => {
       content: "first",
       bom: "",
       originalEnding: "\n",
-      hashes: ["aB3"],
+      hashes: ["aB3X"],
       resultContent: "first!",
     });
     await saveUndo("/a.ts", {
       content: "second",
       bom: "",
       originalEnding: "\r",
-      hashes: ["bC4"],
+      hashes: ["bC4X"],
       resultContent: "second!",
     });
     const entry = store.getUndo("/a.ts");
     expect(entry!.content).toBe("second");
     expect(entry!.ending).toBe("\r");
-    expect(entry!.hashes).toEqual(["bC4"]);
+    expect(entry!.hashes).toEqual(["bC4X"]);
   });
 
   it("deletes an undo entry", async () => {
@@ -203,7 +203,7 @@ describe("undo-store — raw entries", () => {
       content: "old",
       bom: "",
       originalEnding: "\n",
-      hashes: ["xY7"],
+      hashes: ["xY7X"],
       resultContent: "new",
     });
     await clearUndo("/a.ts");
@@ -216,7 +216,7 @@ describe("undo-store — raw entries", () => {
       content: "old",
       bom: "",
       originalEnding: "\n",
-      hashes: ["xY7"],
+      hashes: ["xY7X"],
       resultContent: "new",
     });
     const db = new DatabaseSync(hashStorePath(), { defensive: false } as any);
@@ -239,7 +239,7 @@ describe("undo-store — raw entries", () => {
       content: "old",
       bom: "",
       originalEnding: "\n",
-      hashes: ["xY7"],
+      hashes: ["xY7X"],
       resultContent: "new",
     });
     const db = new DatabaseSync(hashStorePath(), { defensive: false } as any);

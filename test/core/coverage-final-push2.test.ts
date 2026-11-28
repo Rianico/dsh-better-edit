@@ -53,7 +53,7 @@ describe("push2 simple coverage", () => {
 
   it("hash-store basic", async () => {
     const { isValidHashList } = await import("../../src/hashline/hash.js");
-    expect(isValidHashList(["abc"])).toBe(true);
+    expect(isValidHashList(["abca"])).toBe(true);
     expect(isValidHashList(["ab"])).toBe(false);
     const { loadHashStore } = await import("../../src/hash-store.js");
     const store = await loadHashStore();

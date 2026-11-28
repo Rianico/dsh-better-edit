@@ -49,7 +49,7 @@ async function internalStore(): Promise<InternalHashStore> {
 async function seedFullReadOwned(sessionKey: string, path: string): Promise<void> {
   const store = await internalStore();
   store.clearRetiredAnchors(sessionKey, path);
-  store.upsertRetiredAnchors(sessionKey, path, JSON.stringify([{ hash: "ZZZ", deathPos: null }]));
+  store.upsertRetiredAnchors(sessionKey, path, JSON.stringify([{ hash: "ZZZZ", deathPos: null }]));
   store.clearCards(sessionKey, path);
   store.upsertCards(sessionKey, path, JSON.stringify([999]));
   store.upsertServedCanons(sessionKey, path, JSON.stringify(JUNK_CANONS));
@@ -89,7 +89,7 @@ describe("full-read authority — only a plain whole-file read owns the clearing
         expect(view.served.length, label).toBe(4);
 
         const state = await fullReadOwnedState(sessionKey, path);
-        expect(state.retired, label).toContain("ZZZ");
+        expect(state.retired, label).toContain("ZZZZ");
         expect(state.cards, label).toContain(999);
         expect(state.canons.length, label).toBe(JUNK_CANONS.length);
         expect(state.canons.slice(4), label).toEqual(JUNK_CANONS.slice(4));
@@ -131,7 +131,7 @@ describe("full-read authority — only a plain whole-file read owns the clearing
       expect(view.served.map((row) => row.position)).toEqual([0, 1]);
 
       const state = await fullReadOwnedState(sessionKey, path);
-      expect(state.retired).toContain("ZZZ");
+      expect(state.retired).toContain("ZZZZ");
       expect(state.cards).toContain(999);
       expect(state.canons.length).toBe(JUNK_CANONS.length);
     });

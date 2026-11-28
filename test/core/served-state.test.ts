@@ -25,11 +25,11 @@ describe("served-state — record semantics", () => {
   it("records served rows that load back by path and position", async () => {
     await withTempHome(async () => {
       await recordServed("sessionA", "/a.ts", [
-        { position: 0, hash: "abc" },
-        { position: 1, hash: "def" },
-        { position: 2, hash: "ghi" },
+        { position: 0, hash: "abca" },
+        { position: 1, hash: "defa" },
+        { position: 2, hash: "ghia" },
       ]);
-      expect(await loadServed("sessionA", "/a.ts")).toEqual(["abc", "def", "ghi"]);
+      expect(await loadServed("sessionA", "/a.ts")).toEqual(["abca", "defa", "ghia"]);
     });
   });
 
@@ -42,42 +42,42 @@ describe("served-state — record semantics", () => {
   it("exposes interior gaps as never-served markers", async () => {
     await withTempHome(async () => {
       await recordServed("sessionA", "/p.ts", [
-        { position: 0, hash: "abc" },
-        { position: 2, hash: "def" },
+        { position: 0, hash: "abca" },
+        { position: 2, hash: "defa" },
       ]);
-      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abc", null, "def"]);
+      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abca", null, "defa"]);
     });
   });
 
   it("overwrites a previously served position", async () => {
     await withTempHome(async () => {
-      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abc" }]);
-      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "def" }]);
-      expect(await loadServed("sessionA", "/p.ts")).toEqual(["def"]);
+      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abca" }]);
+      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "defa" }]);
+      expect(await loadServed("sessionA", "/p.ts")).toEqual(["defa"]);
     });
   });
 
   it("marks a served position as never-served with a null hash", async () => {
     await withTempHome(async () => {
       await recordServed("sessionA", "/p.ts", [
-        { position: 0, hash: "abc" },
-        { position: 1, hash: "def" },
-        { position: 2, hash: "ghi" },
+        { position: 0, hash: "abca" },
+        { position: 1, hash: "defa" },
+        { position: 2, hash: "ghia" },
       ]);
       await recordServed("sessionA", "/p.ts", [{ position: 1, hash: null }]);
-      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abc", null, "ghi"]);
+      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abca", null, "ghia"]);
     });
   });
 
   it("keeps unrelated served records intact when recording another path", async () => {
     await withTempHome(async () => {
-      await recordServed("sessionA", "/a.ts", [{ position: 0, hash: "abc" }]);
+      await recordServed("sessionA", "/a.ts", [{ position: 0, hash: "abca" }]);
       await recordServed("sessionA", "/b.ts", [
-        { position: 0, hash: "def" },
-        { position: 1, hash: "ghi" },
+        { position: 0, hash: "defa" },
+        { position: 1, hash: "ghia" },
       ]);
-      expect(await loadServed("sessionA", "/a.ts")).toEqual(["abc"]);
-      expect(await loadServed("sessionA", "/b.ts")).toEqual(["def", "ghi"]);
+      expect(await loadServed("sessionA", "/a.ts")).toEqual(["abca"]);
+      expect(await loadServed("sessionA", "/b.ts")).toEqual(["defa", "ghia"]);
     });
   });
 });
@@ -85,28 +85,28 @@ describe("served-state — record semantics", () => {
 describe("served-state — session isolation", () => {
   it("keeps one session's rows invisible to another session", async () => {
     await withTempHome(async () => {
-      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abc" }]);
-      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abc"]);
+      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abca" }]);
+      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abca"]);
       expect(await loadServed("sessionB", "/p.ts")).toEqual([]);
     });
   });
 
   it("wipes only the targeted session's served state", async () => {
     await withTempHome(async () => {
-      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abc" }]);
-      await recordServed("sessionB", "/p.ts", [{ position: 0, hash: "def" }]);
+      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abca" }]);
+      await recordServed("sessionB", "/p.ts", [{ position: 0, hash: "defa" }]);
       await wipeServedState("sessionA");
       expect(await loadServed("sessionA", "/p.ts")).toEqual([]);
-      expect(await loadServed("sessionB", "/p.ts")).toEqual(["def"]);
+      expect(await loadServed("sessionB", "/p.ts")).toEqual(["defa"]);
     });
   });
 
   it("keeps reported drift sets per session", async () => {
     await withTempHome(async () => {
-      await markDriftReported("sessionA", "/p.ts", ["abc"]);
-      await markDriftReported("sessionB", "/p.ts", ["def"]);
-      expect(await driftReported("sessionA", "/p.ts")).toEqual(new Set(["abc"]));
-      expect(await driftReported("sessionB", "/p.ts")).toEqual(new Set(["def"]));
+      await markDriftReported("sessionA", "/p.ts", ["abca"]);
+      await markDriftReported("sessionB", "/p.ts", ["defa"]);
+      expect(await driftReported("sessionA", "/p.ts")).toEqual(new Set(["abca"]));
+      expect(await driftReported("sessionB", "/p.ts")).toEqual(new Set(["defa"]));
     });
   });
 });
@@ -114,8 +114,8 @@ describe("served-state — session isolation", () => {
 describe("served-state — reported drift set policy", () => {
   it("marks hashes as reported and clears them on demand", async () => {
     await withTempHome(async () => {
-      await markDriftReported("sessionA", "/p.ts", ["abc", "def"]);
-      expect(await driftReported("sessionA", "/p.ts")).toEqual(new Set(["abc", "def"]));
+      await markDriftReported("sessionA", "/p.ts", ["abca", "defa"]);
+      expect(await driftReported("sessionA", "/p.ts")).toEqual(new Set(["abca", "defa"]));
       await clearDriftReported("sessionA", "/p.ts");
       expect(await driftReported("sessionA", "/p.ts")).toEqual(new Set());
     });
@@ -123,13 +123,13 @@ describe("served-state — reported drift set policy", () => {
 
   it("keeps reported sets per path", async () => {
     await withTempHome(async () => {
-      await markDriftReported("sessionA", "/a.ts", ["abc"]);
-      await markDriftReported("sessionA", "/b.ts", ["def"]);
-      expect(await driftReported("sessionA", "/a.ts")).toEqual(new Set(["abc"]));
-      expect(await driftReported("sessionA", "/b.ts")).toEqual(new Set(["def"]));
+      await markDriftReported("sessionA", "/a.ts", ["abca"]);
+      await markDriftReported("sessionA", "/b.ts", ["defa"]);
+      expect(await driftReported("sessionA", "/a.ts")).toEqual(new Set(["abca"]));
+      expect(await driftReported("sessionA", "/b.ts")).toEqual(new Set(["defa"]));
       await clearDriftReported("sessionA", "/a.ts");
       expect(await driftReported("sessionA", "/a.ts")).toEqual(new Set());
-      expect(await driftReported("sessionA", "/b.ts")).toEqual(new Set(["def"]));
+      expect(await driftReported("sessionA", "/b.ts")).toEqual(new Set(["defa"]));
     });
   });
 
@@ -143,9 +143,9 @@ describe("served-state — reported drift set policy", () => {
 describe("served-state — session wipe", () => {
   it("removes the session's served records and reported sets", async () => {
     await withTempHome(async () => {
-      await recordServed("sessionA", "/a.ts", [{ position: 0, hash: "abc" }]);
-      await recordServed("sessionA", "/b.ts", [{ position: 1, hash: "def" }]);
-      await markDriftReported("sessionA", "/a.ts", ["abc"]);
+      await recordServed("sessionA", "/a.ts", [{ position: 0, hash: "abca" }]);
+      await recordServed("sessionA", "/b.ts", [{ position: 1, hash: "defa" }]);
+      await markDriftReported("sessionA", "/a.ts", ["abca"]);
       await wipeServedState("sessionA");
       expect(await loadServed("sessionA", "/a.ts")).toEqual([]);
       expect(await loadServed("sessionA", "/b.ts")).toEqual([]);

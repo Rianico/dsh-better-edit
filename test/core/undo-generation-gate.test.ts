@@ -30,7 +30,7 @@ const LEGACY: UndoRecord = {
   content: CONTENT,
   bom: "",
   ending: "\n",
-  hashes: ["AAA"],
+  hashes: ["AAAA"],
   resultContent: "beta\n",
 };
 
@@ -98,7 +98,7 @@ describe("undo gate — a foreign-generation pin is refused and the row is recla
         originalEnding: "\n",
         effectiveEnding: "\n",
         preImageMixed: false,
-        hashes: ["AAA"],
+        hashes: ["AAAA"],
         resultContent: "beta\n",
       });
     });
@@ -114,7 +114,7 @@ describe("undo gate — stored canon evidence is fenced by the epoch, raw anchor
       const canonDriftPin = `${Number(canonAxis) - 1}:${generationAxis}:${contentChecksum(CONTENT)}`;
       store.writeUndo(path, { ...LEGACY, snapshotHash: canonDriftPin });
 
-      expect(await getUndo(path)).toMatchObject({ content: CONTENT, hashes: ["AAA"] });
+      expect(await getUndo(path)).toMatchObject({ content: CONTENT, hashes: ["AAAA"] });
       const reloaded = await loadHashStore();
       expect(reloaded.getUndo(path)).toBeDefined();
       expect(reloaded.getFileUndo(path)?.snapshotHash).toBe(canonDriftPin);
@@ -153,8 +153,8 @@ describe("open-time sweep — key-prefix reclaim of anchor-bearing rows", () => 
       const insertSnapshot = raw.prepare(
         "INSERT INTO snapshots (path, checksum, line_count, hashes, updated_at) VALUES (?, ?, ?, ?, ?)",
       );
-      insertSnapshot.run("/foreign.ts", foreign, 1, JSON.stringify(["AAA"]), now);
-      insertSnapshot.run("/current.ts", current, 1, JSON.stringify(["BBB"]), now);
+      insertSnapshot.run("/foreign.ts", foreign, 1, JSON.stringify(["AAAA"]), now);
+      insertSnapshot.run("/current.ts", current, 1, JSON.stringify(["BBBB"]), now);
       const insertFileSnapshot = raw.prepare(
         "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) VALUES (?, ?, ?, ?, 1)",
       );
@@ -167,9 +167,9 @@ describe("open-time sweep — key-prefix reclaim of anchor-bearing rows", () => 
       const insertLineage = raw.prepare(
         "INSERT INTO line_lineage (snapshot_id, line_number, line_id, canon_hash, anchor) VALUES (?, ?, ?, ?, ?)",
       );
-      insertLineage.run(foreignId, 1, 1, "11", "AAA");
-      insertLineage.run(currentId, 1, 2, "22", "BBB");
-      insertLineage.run(999_999, 1, 3, "33", "CCC");
+      insertLineage.run(foreignId, 1, 1, "11", "AAAA");
+      insertLineage.run(currentId, 1, 2, "22", "BBBB");
+      insertLineage.run(999_999, 1, 3, "33", "CCCC");
       const insertFileUndo = raw.prepare(
         "INSERT INTO file_undo (path, content, bom, ending, hashes, result_content, snapshot_hash, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       );
@@ -178,7 +178,7 @@ describe("open-time sweep — key-prefix reclaim of anchor-bearing rows", () => 
         CONTENT,
         "",
         "\n",
-        JSON.stringify(["AAA"]),
+        JSON.stringify(["AAAA"]),
         "beta\n",
         foreign,
         now,
@@ -188,7 +188,7 @@ describe("open-time sweep — key-prefix reclaim of anchor-bearing rows", () => 
         CONTENT,
         "",
         "\n",
-        JSON.stringify(["BBB"]),
+        JSON.stringify(["BBBB"]),
         "beta\n",
         current,
         now,
@@ -196,21 +196,21 @@ describe("open-time sweep — key-prefix reclaim of anchor-bearing rows", () => 
       const insertUndo = raw.prepare(
         "INSERT INTO undo (path, content, bom, ending, hashes, result_content, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       );
-      insertUndo.run("/foreign.ts", CONTENT, "", "\n", JSON.stringify(["AAA"]), "beta\n", now);
-      insertUndo.run("/current.ts", CONTENT, "", "\n", JSON.stringify(["BBB"]), "beta\n", now);
+      insertUndo.run("/foreign.ts", CONTENT, "", "\n", JSON.stringify(["AAAA"]), "beta\n", now);
+      insertUndo.run("/current.ts", CONTENT, "", "\n", JSON.stringify(["BBBB"]), "beta\n", now);
       const insertLease = raw.prepare(
         "INSERT INTO served_leases (session_id, file_path, anchor, line_id, canon_hash, served_snapshot_hash, served_line_number, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       );
-      insertLease.run("s1", "/foreign.ts", "AAA", 1, "11", foreign, 1, now);
-      insertLease.run("s1", "/current.ts", "BBB", 2, "22", current, 1, now);
+      insertLease.run("s1", "/foreign.ts", "AAAA", 1, "11", foreign, 1, now);
+      insertLease.run("s1", "/current.ts", "BBBB", 2, "22", current, 1, now);
       const insertServedMeta = raw.prepare(
         "INSERT INTO served_session_meta (session_id, file_path, hashes, updated_at) VALUES (?, ?, ?, ?)",
       );
-      insertServedMeta.run("s1", "/foreign.ts", JSON.stringify(["AAA"]), now);
-      insertServedMeta.run("s1", "/current.ts", JSON.stringify(["BBB"]), now);
+      insertServedMeta.run("s1", "/foreign.ts", JSON.stringify(["AAAA"]), now);
+      insertServedMeta.run("s1", "/current.ts", JSON.stringify(["BBBB"]), now);
       raw
         .prepare("INSERT INTO served (session_id, path, hashes, updated_at) VALUES (?, ?, ?, ?)")
-        .run("v6-session", "/v6.ts", JSON.stringify(["V6A"]), now);
+        .run("v6-session", "/v6.ts", JSON.stringify(["V6AX"]), now);
       raw.close();
 
       await loadHashStore();
@@ -238,12 +238,12 @@ describe("open-time sweep — key-prefix reclaim of anchor-bearing rows", () => 
       expect(count("SELECT COUNT(*) AS n FROM file_undo WHERE path = '/current.ts'")).toBe(1);
       expect(
         count(
-          "SELECT COUNT(*) AS n FROM served_leases WHERE file_path = '/foreign.ts' AND anchor = 'AAA'",
+          "SELECT COUNT(*) AS n FROM served_leases WHERE file_path = '/foreign.ts' AND anchor = 'AAAA'",
         ),
       ).toBe(0);
       expect(
         count(
-          "SELECT COUNT(*) AS n FROM served_leases WHERE file_path = '/current.ts' AND anchor = 'BBB'",
+          "SELECT COUNT(*) AS n FROM served_leases WHERE file_path = '/current.ts' AND anchor = 'BBBB'",
         ),
       ).toBe(1);
       expect(count("SELECT COUNT(*) AS n FROM served_session_meta")).toBe(0);
@@ -275,12 +275,12 @@ describe("open-time sweep — key-prefix reclaim of anchor-bearing rows", () => 
       );
       raw
         .prepare(
-          "INSERT INTO line_lineage (snapshot_id, line_number, line_id, canon_hash, anchor) VALUES (?, 1, 1, '11', 'AAA')",
+          "INSERT INTO line_lineage (snapshot_id, line_number, line_id, canon_hash, anchor) VALUES (?, 1, 1, '11', 'AAAA')",
         )
         .run(priorId);
       raw
         .prepare(
-          "INSERT INTO served_leases (session_id, file_path, anchor, line_id, canon_hash, served_snapshot_hash, served_line_number, updated_at) VALUES ('s1', '/prior.ts', 'AAA', 1, '11', ?, 1, ?)",
+          "INSERT INTO served_leases (session_id, file_path, anchor, line_id, canon_hash, served_snapshot_hash, served_line_number, updated_at) VALUES ('s1', '/prior.ts', 'AAAA', 1, '11', ?, 1, ?)",
         )
         .run(priorCanon, Date.now());
       raw.close();

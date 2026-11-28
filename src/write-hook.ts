@@ -31,7 +31,7 @@ export interface ServedHashEcho {
 }
 
 /**
- * Find a copied hashline prefix without treating arbitrary `3-char│` text as
+ * Find a copied hashline prefix without treating arbitrary anchor-shaped `HASH│` text as
  * metadata. A match requires the exact hash currently recorded at the same
  * line position for this session and canonical path.
  */

@@ -24,7 +24,7 @@ const MIXED_MARK = "[W_MIXED_EOL]";
 const REWRITTEN_MARK = "[W_EOL_REWRITTEN]";
 
 /** A served row: three anchor characters, the separator, then the line's text. */
-const ANCHOR_ROW = /^([A-Za-z0-9]{3})│(.*)$/;
+const ANCHOR_ROW = /^([A-Za-z0-9]{4})│(.*)$/;
 
 beforeAll(async () => {
   await initHasher();

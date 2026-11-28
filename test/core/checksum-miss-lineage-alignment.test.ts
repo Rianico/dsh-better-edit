@@ -14,6 +14,7 @@ import { alignToLatestLineage, lineHashes } from "../../src/hashline/hash.js";
 import { normFromText } from "../../src/file-view.js";
 import type { LineageRow } from "../../src/snapshot-store/lineage-store.js";
 import { useTestHome } from "../support/fixtures.js";
+import { seededHashes } from "../support/anchors.js";
 
 beforeAll(async () => {
   await initHasher();
@@ -40,19 +41,19 @@ function lineageRows(anchors: string[], lines: string[]): LineageRow[] {
 
 describe("lineHashesAligned — allocation around carried anchors", () => {
   it("serves carried anchors verbatim and allocates every other line", () => {
-    const hashes = lineHashesAligned("a\nb\nc\n", new Map([[2, "BBB"]]));
+    const hashes = lineHashesAligned("a\nb\nc\n", new Map([[2, "BBBB"]]));
 
     expect(hashes).toHaveLength(3);
-    expect(hashes[1]).toBe("BBB");
+    expect(hashes[1]).toBe("BBBB");
     expect(new Set(hashes).size).toBe(3);
     for (const hash of hashes) expect(HASH_RE.test(hash)).toBe(true);
   });
 
   it("keeps fresh allocation off blocked and carried anchors", () => {
-    const hashes = lineHashesAligned("a\nb\nc\n", new Map([[1, "AAA"]]), new Set(["BBB"]));
+    const hashes = lineHashesAligned("a\nb\nc\n", new Map([[1, "AAAA"]]), new Set(["BBBB"]));
 
-    expect(hashes[0]).toBe("AAA");
-    expect(hashes).not.toContain("BBB");
+    expect(hashes[0]).toBe("AAAA");
+    expect(hashes).not.toContain("BBBB");
     expect(new Set(hashes).size).toBe(3);
   });
 });
@@ -62,24 +63,24 @@ const ALIGN: { enabled: boolean } = { enabled: true };
 
 describe("alignToLatestLineage — pairing against prior rows", () => {
   it("keeps a surviving twin's anchor and retires the deleted twin", () => {
-    const latest = lineageRows(["AAA", "BBB", "CCC", "DDD", "EEE"], ["x", "a", "y", "a", "z"]);
+    const latest = lineageRows(["AAAA", "BBBB", "CCCC", "DDDD", "EEEE"], ["x", "a", "y", "a", "z"]);
 
     const aligned = alignToLatestLineage("x\ny\na\nz\n", latest);
 
-    expect(aligned.hashes).toEqual(["AAA", "CCC", "DDD", "EEE"]);
-    expect([...aligned.retired]).toEqual(["BBB"]);
+    expect(aligned.hashes).toEqual(["AAAA", "CCCC", "DDDD", "EEEE"]);
+    expect([...aligned.retired]).toEqual(["BBBB"]);
   });
 
   it("blocks a retired twin's canonical anchor from fresh allocation", () => {
-    const latest = lineageRows(["AAA", "BBB", "CCC", "DDD"], ["a", "a", "a", "b"]);
+    const latest = lineageRows(["AAAA", "BBBB", "CCCC", "DDDD"], ["a", "a", "a", "b"]);
 
     const aligned = alignToLatestLineage("a\na\nb\n", latest);
 
-    expect(aligned.hashes[2]).toBe("DDD");
-    expect(aligned.hashes).not.toContain("AAA");
-    expect(aligned.hashes).not.toContain("BBB");
-    expect(aligned.hashes).not.toContain("CCC");
-    expect([...aligned.retired].sort()).toEqual(["AAA", "BBB", "CCC"]);
+    expect(aligned.hashes[2]).toBe("DDDD");
+    expect(aligned.hashes).not.toContain("AAAA");
+    expect(aligned.hashes).not.toContain("BBBB");
+    expect(aligned.hashes).not.toContain("CCCC");
+    expect([...aligned.retired].sort()).toEqual(["AAAA", "BBBB", "CCCC"]);
   });
 });
 
@@ -197,7 +198,7 @@ describe("checksum miss aligns against the latest committed lineage", () => {
     ).run("zz", path);
     db.close();
 
-    const control = await lineHashes("a\nb\nd\n", pathFor("corrupt-lineage-control.txt"));
+    const control = await seededHashes("a\nb\nd\n", path);
     const corrupted = await lineHashes(
       "a\nb\nd\n",
       path,

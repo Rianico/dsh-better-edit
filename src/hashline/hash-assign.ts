@@ -1,17 +1,46 @@
 /**
  * HashAssign — deep module owning hash assignment.
  *
- * Owns the `HASH_SPACE = 62^3` allocation invariant: every line gets a unique
- * 3-char anchor derived from its RAW bytes via xxHash + probe-stride (#138);
+ * Owns the allocation invariant: every line gets a unique `HASH_LEN`-character anchor derived
+ * from its RAW bytes via xxHash + probe-stride (#138), seeded by the file's canonical absolute
+ * path, with the all-digit spellings reserved so a bare anchor never looks like a line number.
  * `canon` is the alignment/verification digest, never the identity function.
- * Previously split across alphabet.ts (ALPH), hasher.ts (xxh32), pure.ts
- * (lineHashesPure/mapStableHashes), hash.ts (lineHashes persistence).
- * Now one file owns the triad — ALPH/xxh32/hashAt are private to this seam.
+ *
+ * The raw geometry (`HASH_LEN`, `ALPH`, `HASH_SPACE`, the caps) lives in the leaf
+ * `./geometry.js`, which this module re-exports so every consumer keeps one import path.
+ * `./anchor-space.js` owns the occupancy bitset and the probe walk.
  */
 import xxhash from "xxhash-wasm";
 import { splitLines } from "../utils.js";
 import { DomainError } from "../domain-errors.js";
+import { findFreeSlot, isSlotUsed, markSlot, occupancyFrom } from "./anchor-space.js";
+import {
+  ALPH,
+  ANCHOR_LEN,
+  DIGIT_ALPHABET_BASE,
+  DIGIT_SPELLING_COUNT,
+  HASH_LEN,
+  HASH_PROBE_STRIDE,
+  HASH_SEP,
+  HASH_SPACE,
+  MAX_HASH_LINES,
+  SERVED_MAX_LINES,
+  USABLE_HASH_SPACE,
+} from "./geometry.js";
 
+export {
+  ALPH,
+  ANCHOR_LEN,
+  DIGIT_ALPHABET_BASE,
+  DIGIT_SPELLING_COUNT,
+  HASH_LEN,
+  HASH_PROBE_STRIDE,
+  HASH_SEP,
+  HASH_SPACE,
+  MAX_HASH_LINES,
+  SERVED_MAX_LINES,
+  USABLE_HASH_SPACE,
+};
 export type Hasher = {
   h32(input: string, seed?: number): number;
   h64ToString(input: string, seed?: bigint): string;
@@ -43,24 +72,60 @@ export function contentChecksum(content: string): string {
   return getH().h64ToString(content);
 }
 
-export const HASH_LEN = 3;
-export const ALPH = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 const ALPH_SAFE = ALPH.replace(/-/g, "\\-");
 export const ALPH_RE = new RegExp(`^[${ALPH_SAFE}]+$`);
 export const HASH_CLASS = `[${ALPH_SAFE}]{${HASH_LEN}}`;
 export const HASH_RE = new RegExp(`^${HASH_CLASS}$`);
 
-export const ANCHOR_LEN = HASH_LEN;
-export const HASH_SEP = "│";
-export const HASH_SPACE = ALPH.length ** HASH_LEN;
-export const MAX_HASH_LINES = HASH_SPACE;
-export const HASH_PROBE_STRIDE = ALPH.length ** 2 + ALPH.length + 1;
+/**
+ * The documented content-only fallback base index — no file seed, so callers that name no path
+ * (direct unit use, a pathless caller) keep the low-band truncation that generation 1 had.
+ * A path-bound caller goes through `lineBaseIndex(line, seed)`.
+ */
+export function lineBaseIndex(line: string, seed?: number): number {
+  const mixed = seed === undefined ? xxh32(line) >>> 14 : xxh32(line, seed) >>> 0;
+  return mixed % HASH_SPACE;
+}
+
+/** The seed for one file: `xxh32` of its canonical absolute path. */
+export function anchorSeedForPath(canonicalAbsolutePath: string): number {
+  return xxh32(canonicalAbsolutePath) >>> 0;
+}
+
+/**
+ * Every index whose base-62 spelling is all digits (`0`..`9`): reserved, never served. Derived
+ * from the alphabet's digit tail and the live width, so the set is right for any geometry.
+ */
+export const DIGIT_RESERVED_INDICES: readonly number[] = buildDigitReservedIndices();
+
+const DIGIT_RESERVED_BITS = occupancyFrom(HASH_SPACE, DIGIT_RESERVED_INDICES);
+
+/** The ONE occupancy initializer every allocation path uses. */
+function newOccupancy(): Uint32Array {
+  return DIGIT_RESERVED_BITS.slice();
+}
+
+function buildDigitReservedIndices(): number[] {
+  const digitCount = ALPH.length - DIGIT_ALPHABET_BASE;
+  const total = digitCount ** HASH_LEN;
+  const out: number[] = new Array<number>(total);
+  for (let n = 0; n < total; n++) {
+    let idx = 0;
+    let rest = n;
+    for (let j = 0; j < HASH_LEN; j++) {
+      idx += (DIGIT_ALPHABET_BASE + (rest % digitCount)) * ALPH.length ** j;
+      rest = Math.floor(rest / digitCount);
+    }
+    out[n] = idx;
+  }
+  return out;
+}
 
 export class AnchorSpaceExhaustedError extends DomainError<"E_LARGE_FILE"> {
   readonly retiredCount: number;
   readonly servedCount: number;
   constructor(retiredCount: number, servedCount: number) {
-    super("E_LARGE_FILE", { limitKind: "hash-space", limit: HASH_SPACE });
+    super("E_LARGE_FILE", { limitKind: "hash-space", limit: MAX_HASH_LINES });
     this.name = "AnchorSpaceExhaustedError";
     this.retiredCount = retiredCount;
     this.servedCount = servedCount;
@@ -111,10 +176,19 @@ export function idxToHash(idx: number): string {
   }
   return out;
 }
+/** The anchor cache ceiling: the read path never retains more spellings than it may serve. */
+export const HASH_CACHE_MAX = SERVED_MAX_LINES;
 const hashCache = new Map<number, string>();
+
+/** Observability for the bound; the cache itself is private. */
+export function hashCacheSize(): number {
+  return hashCache.size;
+}
+
 export function hashAt(idx: number): string {
   let hash = hashCache.get(idx);
   if (hash === undefined) {
+    if (hashCache.size >= HASH_CACHE_MAX) hashCache.clear();
     hash = idxToHash(idx);
     hashCache.set(idx, hash);
   }
@@ -137,18 +211,17 @@ export const HL_BARE_PREFIX_RE = new RegExp(`^\\s*(${HASH_CLASS})│`);
 export const CANON_VERSION = 4;
 
 /**
- * ANCHOR_GENERATION 2 — the anchor-derivation generation (ticket #138, the downstream port of
- * upstream `a14fbc7` / ADR-0013). Downstream introduces the axis at generation 2 for parity with
- * upstream, so the number means the same thing on both sides: generation 2 seeds anchor identity on
- * the line's RAW bytes, where generation 1 (and every pre-generation-2 row) seeded it on the
- * canonicalised line.
- *
- * It covers exactly the pieces that decide WHICH 3-char spelling a raw line derives:
- * (1) the content seeding (`xxh32(line)` -> base index); (2) the width and space
- * (`HASH_LEN`, `ALPH`, `HASH_SPACE`); (3) the probe stride (`HASH_PROBE_STRIDE`). Bump it whenever any
- * of those change.
+ * ANCHOR_GENERATION 3 — the anchor-derivation generation. It covers exactly the pieces that
+ * decide WHICH spelling a raw line derives:
+ *  1. the base index: the line's RAW bytes, seeded by the file's canonical absolute path
+ *     (`anchorSeedForPath` -> `lineBaseIndex`). Generation 2 was content-only, so identical
+ *     bytes in two files shared spellings;
+ *  2. the width and space (`HASH_LEN`, `ALPH`, `HASH_SPACE`) together with the reserved
+ *     all-digit spellings. Generation 2 served narrower, unreserved anchors over a smaller space;
+ *  3. the probe stride (`HASH_PROBE_STRIDE`).
+ * Bump it whenever any of those change. Generation 1 seeded identity on the canonicalised line.
  */
-export const ANCHOR_GENERATION = 2;
+export const ANCHOR_GENERATION = 3;
 
 /** The frozen 28-code-point whitespace class (ADR-0002, extended by ADR-0040). */
 const CANON_CODE_POINTS = [
@@ -197,33 +270,19 @@ function getCanon(cache: Map<string, string>, line: string): string {
   cache.set(line, v);
   return v;
 }
-const BITSET_WORDS = Math.ceil(HASH_SPACE / 32);
-function getBit(bits: Uint32Array, idx: number): boolean {
-  return ((bits[idx >>> 5] >>> (idx & 31)) & 1) !== 0;
-}
-function setBit(bits: Uint32Array, idx: number): void {
-  bits[idx >>> 5] |= 1 << (idx & 31);
-}
-function nextZeroBit(bits: Uint32Array, start: number): number {
-  const totalBits = HASH_SPACE;
-  let idx = start % totalBits;
-  for (let i = 0; i < totalBits; i++) {
-    if (!getBit(bits, idx)) return idx;
-    idx += HASH_PROBE_STRIDE;
-    if (idx >= totalBits) idx -= totalBits;
-  }
-  throw new Error(
-    `Anchor space exhausted — probing failed over ${HASH_SPACE} slots (reserved full).`,
-  );
-}
 function assignHash(used: Uint32Array, baseIdx: number, hint: { value: number }): string {
-  if (!getBit(used, baseIdx)) {
-    setBit(used, baseIdx);
+  if (!isSlotUsed(used, baseIdx)) {
+    markSlot(used, baseIdx);
     hint.value = baseIdx + HASH_PROBE_STRIDE;
     return hashAt(baseIdx);
   }
-  const nextIdx = nextZeroBit(used, hint.value);
-  setBit(used, nextIdx);
+  const nextIdx = findFreeSlot(HASH_SPACE, HASH_PROBE_STRIDE, used, hint.value);
+  if (nextIdx === undefined) {
+    throw new Error(
+      `Anchor space exhausted — probing failed over ${MAX_HASH_LINES} slots (reserved full).`,
+    );
+  }
+  markSlot(used, nextIdx);
   hint.value = nextIdx + HASH_PROBE_STRIDE;
   return hashAt(nextIdx);
 }
@@ -232,15 +291,16 @@ export function lineHashesPure(
   reservedHashes: ReadonlySet<string> = new Set(),
   retiredCount?: number,
   servedCount?: number,
+  seed?: number,
 ): string[] {
   const lines = splitLines(content);
   const hashes = new Array<string>(lines.length);
-  const used = new Uint32Array(BITSET_WORDS);
+  const used = newOccupancy();
   for (const hash of reservedHashes) markHashUsed(used, hash);
   const hint = { value: 0 };
   try {
     for (let i = 0; i < lines.length; i++) {
-      const baseIdx = (xxh32(lines[i]!) >>> 14) % HASH_SPACE;
+      const baseIdx = lineBaseIndex(lines[i]!, seed);
       const h = assignHash(used, baseIdx, hint);
       hashes[i] = h;
     }
@@ -263,8 +323,10 @@ export function lineHashesPure(
  *
  * `blocked` is the caller's reservation: session-retired anchors, and the prior anchors alignment
  * retired as duplicates, so a fresh line can never reclaim a spelling a lease still names. Every
- * carried anchor joins that reservation too — one writer, so a caller cannot accidentally hand out
- * a duplicate of an already-filled position.
+ * carried anchor joins that reservation too, so a caller cannot hand out a duplicate.
+ *
+ * `seed` binds fresh allocation to the file; a path-bound caller must pass it. Optional only so
+ * pathless unit use keeps the content-only fallback (required cannot follow optional params).
  */
 export function lineHashesAligned(
   content: string,
@@ -272,10 +334,11 @@ export function lineHashesAligned(
   blocked: ReadonlySet<string> = new Set(),
   reservedCount?: number,
   servedCount?: number,
+  seed?: number,
 ): string[] {
   const lines = splitLines(content);
   const hashes = new Array<string>(lines.length);
-  const used = new Uint32Array(BITSET_WORDS);
+  const used = newOccupancy();
   for (const hash of blocked) markHashUsed(used, hash);
   for (const anchor of carried.values()) markHashUsed(used, anchor);
   const hint = { value: 0 };
@@ -286,7 +349,7 @@ export function lineHashesAligned(
         hashes[i] = carriedHash;
         continue;
       }
-      const baseIdx = (xxh32(lines[i]!) >>> 14) % HASH_SPACE;
+      const baseIdx = lineBaseIndex(lines[i]!, seed);
       hashes[i] = assignHash(used, baseIdx, hint);
     }
   } catch (e: unknown) {
@@ -327,6 +390,12 @@ function nearestNew(candidates: number[], target: number): number {
   }
   return right < candidates.length ? right : -1;
 }
+/**
+ * Stable mapping: survivors keep their anchor, new lines allocate around them.
+ *
+ * `seed` has the same contract as `lineHashesAligned`'s — path-bound callers must pass the file's
+ * seed, and omission is the documented pathless fallback only.
+ */
 export function mapStableHashes(
   oldContent: string,
   oldHashes: string[],
@@ -335,11 +404,12 @@ export function mapStableHashes(
   reservedHashes: ReadonlySet<string> = new Set(),
   retiredCount?: number,
   servedCount?: number,
+  seed?: number,
 ): string[] {
   const oldLines = splitLines(oldContent);
   const newLines = splitLines(newContent);
   const newHashes = new Array<string>(newLines.length);
-  const used = new Uint32Array(BITSET_WORDS);
+  const used = newOccupancy();
   const hint = { value: 0 };
   const canonCache = new Map<string, string>();
   const removed = removedHashes ?? new Set<string>();
@@ -350,7 +420,7 @@ export function mapStableHashes(
     const hash = oldHashes[i]!;
     oldHashIndex.set(hash, i);
     const idx = hashToIndex(hash);
-    if (idx >= 0) setBit(used, idx);
+    if (idx >= 0) markSlot(used, idx);
   }
   const removedIndexes = new Set<number>();
   for (const hash of removed) {
@@ -382,7 +452,7 @@ export function mapStableHashes(
   const markUsed = (hash: string): void => {
     const idx = hashToIndex(hash);
     if (idx >= 0) {
-      setBit(used, idx);
+      markSlot(used, idx);
       if (idx + HASH_PROBE_STRIDE > hint.value) hint.value = idx + HASH_PROBE_STRIDE;
     }
   };
@@ -399,7 +469,7 @@ export function mapStableHashes(
   try {
     for (let i = 0; i < newLines.length; i++) {
       if (newHashes[i]) continue;
-      const baseIdx = (xxh32(newLines[i]!) >>> 14) % HASH_SPACE;
+      const baseIdx = lineBaseIndex(newLines[i]!, seed);
       const h = assignHash(used, baseIdx, hint);
       newHashes[i] = h;
     }
@@ -417,5 +487,5 @@ export function mapStableHashes(
 
 function markHashUsed(used: Uint32Array, hash: string): void {
   const idx = hashToIndex(hash);
-  if (idx >= 0) setBit(used, idx);
+  if (idx >= 0) markSlot(used, idx);
 }

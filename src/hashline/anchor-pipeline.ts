@@ -39,27 +39,29 @@ function diagRef(ref: string): { rawAnchor: string; reason: string } {
   const trimmed = ref.trim();
 
   if (!trimmed.length) {
-    return { rawAnchor: trimmed, reason: 'Expected a 3-char alphanumeric anchor (e.g. "aB3")' };
+    return {
+      rawAnchor: trimmed,
+      reason: `Expected a ${ANCHOR_LEN}-char alphanumeric anchor (e.g. "aB3c")`,
+    };
   }
 
   if (/^\d+/.test(trimmed)) {
     return {
       rawAnchor: trimmed,
-      reason: 'Use the hash alone (e.g. "aB3") — no line numbers or trailing content',
+      reason: 'Use the hash alone (e.g. "aB3c") — no line numbers or trailing content',
     };
   }
 
   if (trimmed.includes("│")) {
     return {
       rawAnchor: trimmed,
-      reason:
-        'anchor_from and anchor_to must contain the 3-char hash only — remove everything from "│" onward',
+      reason: `anchor_from and anchor_to must contain the ${ANCHOR_LEN}-char hash only — remove everything from "│" onward`,
     };
   }
 
   return {
     rawAnchor: trimmed,
-    reason: 'Expected a 3-char alphanumeric anchor (e.g. "aB3")',
+    reason: `Expected a ${ANCHOR_LEN}-char alphanumeric anchor (e.g. "aB3c")`,
   };
 }
 
@@ -214,12 +216,12 @@ function assertItem(edit: Record<string, unknown>): void {
 
   if ("anchor_from" in edit && typeof edit.anchor_from !== "string") {
     throw new DomainError("E_BAD_PAYLOAD", {
-      message: `Field "anchor_from" must be an anchor string (3-char hash).`,
+      message: `Field "anchor_from" must be an anchor string (${ANCHOR_LEN}-char hash).`,
     });
   }
   if ("anchor_to" in edit && typeof edit.anchor_to !== "string") {
     throw new DomainError("E_BAD_PAYLOAD", {
-      message: `Field "anchor_to" must be an anchor string (3-char hash).`,
+      message: `Field "anchor_to" must be an anchor string (${ANCHOR_LEN}-char hash).`,
     });
   }
   if (!("replace_with" in edit)) {
@@ -232,7 +234,7 @@ function assertItem(edit: Record<string, unknown>): void {
   }
   if (typeof edit.anchor_from !== "string" || typeof edit.anchor_to !== "string") {
     throw new DomainError("E_BAD_PAYLOAD", {
-      message: `The edit requires "anchor_from" and "anchor_to" anchor strings (3-char hashes from read output).`,
+      message: `The edit requires "anchor_from" and "anchor_to" anchor strings (${ANCHOR_LEN}-char hashes from read output).`,
     });
   }
 }
@@ -249,7 +251,7 @@ export function resEdit(edit: HTEdit, _warnings?: string[]): HEdit {
       const lines = trimmed.split("\n").length;
       throw new DomainError("E_MALFORMED_ANCHOR", {
         rawAnchor: `${lines}-line block`,
-        reason: `anchor_from/anchor_to must be a single bare 3-char hash — the anchor read() served beside the one line you mean. You passed a ${lines}-line block; pass that bare hash, or re-read the file`,
+        reason: `anchor_from/anchor_to must be a single bare ${ANCHOR_LEN}-char hash — the anchor read() served beside the one line you mean. You passed a ${lines}-line block; pass that bare hash, or re-read the file`,
       });
     }
     const match = trimmed.match(ANCHOR_ROW_RE);

@@ -115,7 +115,7 @@ function hasLineageRowFor(db: DatabaseSync, lineId: number): boolean {
 }
 
 /** The hashline rows a read text carries: 3-char anchor, box-drawing separator. */
-const ROW = /^[A-Za-z0-9]{3}\u2502/;
+const ROW = /^[A-Za-z0-9]{4}\u2502/;
 
 function readRowHashes(text: string): string[] {
   return text
