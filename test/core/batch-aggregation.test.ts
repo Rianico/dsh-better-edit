@@ -29,7 +29,7 @@ describe("batch aggregation", () => {
           file: "batch-single.txt",
           edits: [
             { anchor_from: anchor, anchor_to: anchor, replace_with: "ONE" },
-            { anchor_from: "ZZZ", anchor_to: "ZZZ", replace_with: "NEVER" },
+            { anchor_from: "ZZZZ", anchor_to: "ZZZZ", replace_with: "NEVER" },
           ],
         });
         expect.unreachable();
@@ -59,8 +59,8 @@ describe("batch aggregation", () => {
         await editTool.execute("batch-multi", {
           file: "batch-multi.txt",
           edits: [
-            { anchor_from: "ZZZ", anchor_to: "ZZZ", replace_with: "NEVER" },
-            { anchor_from: "YYY", anchor_to: "YYY", replace_with: "NEVER" },
+            { anchor_from: "ZZZZ", anchor_to: "ZZZZ", replace_with: "NEVER" },
+            { anchor_from: "YYYY", anchor_to: "YYYY", replace_with: "NEVER" },
           ],
         });
         expect.unreachable();
@@ -89,7 +89,7 @@ describe("batch aggregation", () => {
           file: "batch-mixed.txt",
           edits: [
             { anchor_from: "not a hash!!", anchor_to: "ok1", replace_with: "NEVER" },
-            { anchor_from: "ZZZ", anchor_to: "ZZZ", replace_with: "NEVER" },
+            { anchor_from: "ZZZZ", anchor_to: "ZZZZ", replace_with: "NEVER" },
           ],
         });
         expect.unreachable();

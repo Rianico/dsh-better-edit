@@ -104,63 +104,63 @@ describe("coverage-agent-d session-view", () => {
     expect(() => execSessionKey(execEmptySession)).toThrow(/carries no session/);
   });
   it("_mergeServedRows branches", () => {
-    const cur: (string | null)[] = ["aaa", "bbb", null];
-    expect(_mergeServedRows(cur, [{ position: 0, hash: "ccc" }], { truncateTo: 2 })).toEqual([
-      "ccc",
-      "bbb",
+    const cur: (string | null)[] = ["aaaa", "bbbb", null];
+    expect(_mergeServedRows(cur, [{ position: 0, hash: "cccc" }], { truncateTo: 2 })).toEqual([
+      "cccc",
+      "bbbb",
     ]);
-    expect(_mergeServedRows(["aaa", "bbb", "ccc"], [], { clearFrom: 1 })).toEqual(["aaa"]);
-    const withDup = _mergeServedRows(["aaa", "bbb"], [{ position: 2, hash: "aaa" }]);
-    expect(withDup[0]).toBe("aaa");
-    expect(withDup[2]).toBe("aaa");
-    expect(() => _mergeServedRows([], [{ position: -1, hash: "aaa" }])).toThrow();
+    expect(_mergeServedRows(["aaaa", "bbbb", "cccc"], [], { clearFrom: 1 })).toEqual(["aaaa"]);
+    const withDup = _mergeServedRows(["aaaa", "bbbb"], [{ position: 2, hash: "aaaa" }]);
+    expect(withDup[0]).toBe("aaaa");
+    expect(withDup[2]).toBe("aaaa");
+    expect(() => _mergeServedRows([], [{ position: -1, hash: "aaaa" }])).toThrow();
     expect(() => _mergeServedRows([], [{ position: 0, hash: "ZZ" }])).toThrow();
-    const r = _mergeServedRows(["aaa", "bbb"], [{ position: 0, hash: null }]);
+    const r = _mergeServedRows(["aaaa", "bbbb"], [{ position: 0, hash: null }]);
     expect(r[0]).toBeNull();
-    expect(_mergeServedRows(["aaa", null], [{ position: 1, hash: null }])).toEqual(["aaa"]);
+    expect(_mergeServedRows(["aaaa", null], [{ position: 1, hash: null }])).toEqual(["aaaa"]);
   });
   it("servedPositionsOf", () => {
-    expect(servedPositionsOf(["aaa", "bbb", "aaa"], "aaa")).toEqual([0, 2]);
-    expect(servedPositionsOf([], "aaa")).toEqual([]);
+    expect(servedPositionsOf(["aaaa", "bbbb", "aaaa"], "aaaa")).toEqual([0, 2]);
+    expect(servedPositionsOf([], "aaaa")).toEqual([]);
   });
   it("currentPositionOfDrifted", () => {
-    const served = ["aaa", "bbb", "ccc"];
+    const served = ["aaaa", "bbbb", "cccc"];
     const posMap = new Map([
-      ["aaa", 0],
-      ["bbb", 1],
-      ["ccc", 2],
+      ["aaaa", 0],
+      ["bbbb", 1],
+      ["cccc", 2],
     ]);
-    const surviving = new Set(["aaa", "ccc"]);
+    const surviving = new Set(["aaaa", "cccc"]);
     expect(currentPositionOfDrifted(served, posMap, surviving, 1, 0)).toBe(1);
     expect(
       currentPositionOfDrifted(
-        ["bbb", "aaa", "ccc"],
+        ["bbbb", "aaaa", "cccc"],
         new Map([
-          ["aaa", 10],
-          ["ccc", 11],
+          ["aaaa", 10],
+          ["cccc", 11],
         ]),
-        new Set(["aaa", "ccc"]),
+        new Set(["aaaa", "cccc"]),
         0,
         0,
       ),
     ).toBe(9);
-    expect(currentPositionOfDrifted(["aaa"], new Map(), new Set(), 0, 5)).toBe(5);
+    expect(currentPositionOfDrifted(["aaaa"], new Map(), new Set(), 0, 5)).toBe(5);
   });
   it("computeDrift branches", () => {
     expect(
       computeDrift({
-        served: ["aaa"],
-        resultHashes: ["aaa"],
+        served: ["aaaa"],
+        resultHashes: ["aaaa"],
         resultLines: ["line"],
-        range: { startHash: "aaa", endHash: "aaa", startLine: 1, endLine: 1, delta: 0 } as any,
+        range: { startHash: "aaaa", endHash: "aaaa", startLine: 1, endLine: 1, delta: 0 } as any,
         reported: new Set(),
       }),
     ).toBeUndefined();
     const r = computeDrift({
-      served: ["aaa", "bbb"],
-      resultHashes: ["aaa"],
+      served: ["aaaa", "bbbb"],
+      resultHashes: ["aaaa"],
       resultLines: ["a"],
-      range: { startHash: "aaa", endHash: "aaa", startLine: 1, endLine: 1, delta: 0 } as any,
+      range: { startHash: "aaaa", endHash: "aaaa", startLine: 1, endLine: 1, delta: 0 } as any,
       reported: new Set([driftEpisodeKey(1)]),
     });
     expect(r?.allAlreadyReported).toBe(true);

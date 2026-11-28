@@ -207,6 +207,11 @@ function checksPosition(route: ServedEvidenceRoute, slot: string | null): boolea
  * (`E_FOREIGN_ANCHOR`) wins over holding no lease anywhere (`E_UNKNOWN_ANCHOR`). Neither
  * rejection serves rows: with no lease for this file no range can be identified, so there is
  * nothing trustworthy to retry with (port of upstream b92e0ec:src/hashline/lease-resolve.ts:87-118).
+ *
+ * Decision (#241): file-scoped seeding makes a cross-file paste `E_STALE_ANCHOR` —
+ * the anchor is not among the target file's derived anchors — so this arm fires only when
+ * the anchor DOES resolve in the target file yet is leased to another path (e.g. a symlink or
+ * target path-key divergence).
  */
 function throwUnknownOrForeign(args: {
   filePath?: string;

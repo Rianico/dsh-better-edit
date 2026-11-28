@@ -24,6 +24,7 @@ import { hashStorePath } from "../../src/store-tenancy.js";
 import { readAndServe } from "../../src/read-and-serve.js";
 import { localIO } from "../../src/fs-bridge.js";
 import { codeOf, splitLines } from "../../src/utils.js";
+import { seededHashes } from "../support/anchors.js";
 import { extractHash, getText, setupIntegrationTest, withTempFile } from "../support/fixtures.js";
 
 beforeAll(async () => {
@@ -85,6 +86,12 @@ function rejectionFrom(fn: () => void): ServedRejectionError {
   throw new Error("expected a ServedRejectionError, none was thrown");
 }
 
+/**
+ * The seed is file-scoped, so an anchor served for one file is absent from another file's derived
+ * anchors: pasting it into the other file is staleness there (`E_STALE_ANCHOR`, nothing written),
+ * not `E_FOREIGN_ANCHOR`. The foreign code keeps a narrower carrier — an anchor that does resolve
+ * in the target yet is leased to another path.
+ */
 describe("lease-resolve seam — identity replaces the position check (obligation (c))", () => {
   let tmpHome: string;
   beforeAll(async () => {
@@ -165,7 +172,7 @@ describe("lease-resolve seam — identity replaces the position check (obligatio
     });
   });
 
-  it("rejects E_FOREIGN_ANCHOR when the anchor is leased to another file in this session", async () => {
+  it("rejects a cross-file anchor as stale in the target when it was served for another file", async () => {
     await withTempFile("home.ts", CONTENT, async ({ cwd, path }) => {
       const foreign = join(cwd, "foreign.ts");
       await writeFile(foreign, CONTENT, "utf-8");
@@ -188,9 +195,10 @@ describe("lease-resolve seam — identity replaces the position check (obligatio
       }
       expect(error).toBeDefined();
       const message = String((error as Error).message);
-      expect(message).toMatch(/E_FOREIGN_ANCHOR/);
-      expect(message).toContain("served for");
-      expect(message).toContain("home.ts");
+      expect(message).toMatch(/E_STALE_ANCHOR/);
+      expect(message).not.toMatch(/E_FOREIGN_ANCHOR/);
+      expect(message).toContain(`1 stale anchor in foreign.ts: "${anchor}"`);
+      expect(message).toContain("Re-read for fresh anchors.");
       expect(await readFile(foreign, "utf-8")).toBe(CONTENT);
       expect(await readFile(path, "utf-8")).toBe(CONTENT);
     });
@@ -627,7 +635,7 @@ describe("resolution is read-only (runtime)", () => {
 
       const shiftedLines = ["prepended", ...LINES];
       const shiftedContent = shiftedLines.join("\n");
-      const shiftedHashes = lineHashesPure(shiftedContent);
+      const shiftedHashes = await seededHashes(shiftedContent, absolutePath);
       expect(shiftedHashes[6]).toBe(anchor);
 
       const source = makeLeaseSource(

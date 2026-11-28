@@ -391,7 +391,6 @@ These are host-boundary decisions, not missing work. Revisit only with a new ADR
 | TUI preview / presenter    | The dsh tool result is a string; the plugin does not own the TUI.                                                                                   |
 | Read expansion providers   | Would require an AST/symbol service in dsh; not present in the pinned host surface.                                                                 |
 | `text_ref` cut transaction | The downstream contract never absorbed the cut path; there is no `cut_intent` table or repair state.                                                |
-| 4-char anchors             | The 3-char content-only model is the local contract; changing it is a stored-state migration, not a formatting choice.                              |
 
 ## 11. Maintenance rules
 

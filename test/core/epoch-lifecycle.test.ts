@@ -24,7 +24,7 @@ async function internalStore(): Promise<InternalHashStore> {
 async function seedFullReadOwned(sessionKey: string, path: string): Promise<void> {
   const store = await internalStore();
   store.clearRetiredAnchors(sessionKey, path);
-  store.upsertRetiredAnchors(sessionKey, path, JSON.stringify([{ hash: "ZZZ", deathPos: null }]));
+  store.upsertRetiredAnchors(sessionKey, path, JSON.stringify([{ hash: "ZZZZ", deathPos: null }]));
   store.clearCards(sessionKey, path);
   store.upsertCards(sessionKey, path, JSON.stringify([999]));
   store.upsertServedCanons(
@@ -37,7 +37,7 @@ describe("epoch lifecycle belongs to full reads (#69)", () => {
   it("partial read merges window rows but preserves drift-reported", async () => {
     await withTempFile("p.txt", "one\ntwo\nthree\nfour\n", async ({ cwd, path }) => {
       const sessionKey = sessionKeyFor("t4-partial");
-      await markDriftReported(sessionKey, path, ["abc"]);
+      await markDriftReported(sessionKey, path, ["abca"]);
 
       await readAndServe(localIO(), "p.txt", cwd, {
         sessionKey,
@@ -45,14 +45,14 @@ describe("epoch lifecycle belongs to full reads (#69)", () => {
         limit: 2,
       });
 
-      expect(await driftReported(sessionKey, path)).toEqual(new Set(["abc"]));
+      expect(await driftReported(sessionKey, path)).toEqual(new Set(["abca"]));
     });
   });
 
   it("full read clears drift-reported", async () => {
     await withTempFile("f.txt", "one\ntwo\nthree\n", async ({ cwd, path }) => {
       const sessionKey = sessionKeyFor("t4-full");
-      await markDriftReported(sessionKey, path, ["abc"]);
+      await markDriftReported(sessionKey, path, ["abca"]);
 
       await readAndServe(localIO(), "f.txt", cwd, { sessionKey });
 
@@ -97,7 +97,7 @@ describe("epoch lifecycle belongs to full reads (#69)", () => {
         expect(
           store.getRetiredEntries(sessionKey, path).map((entry) => entry.hash),
           label,
-        ).toContain("ZZZ");
+        ).toContain("ZZZZ");
         expect([...store.getCards(sessionKey, path)], label).toContain(999);
         expect(store.getServedCanons(sessionKey, path).length, label).toBe(10);
       }
@@ -112,11 +112,11 @@ describe("epoch lifecycle belongs to full reads (#69)", () => {
       expect(pin).toBe(snapshotHashFor("one\ntwo\nthree\nfour\n"));
 
       for (const shape of [{ limit: 1_000_000 }, { limit: 4 }] as const) {
-        await markDriftReported(sessionKey, path, ["abc"]);
+        await markDriftReported(sessionKey, path, ["abca"]);
         const view = await readAndServe(localIO(), "w.txt", cwd, { sessionKey, ...shape });
         expect(view.served.length, JSON.stringify(shape)).toBe(4);
         expect(await driftReported(sessionKey, path), JSON.stringify(shape)).toEqual(
-          new Set(["abc"]),
+          new Set(["abca"]),
         );
         expect(
           (await internalStore()).leaseFor(sessionKey, path, anchor)?.snapshotHash,
@@ -130,11 +130,11 @@ describe("epoch lifecycle belongs to full reads (#69)", () => {
     const lines = Array.from({ length: 5000 }, (_, i) => `line ${i + 1}`);
     await withTempFile("big.txt", `${lines.join("\n")}\n`, async ({ cwd, path }) => {
       const sessionKey = sessionKeyFor("t6-truncated");
-      await markDriftReported(sessionKey, path, ["abc"]);
+      await markDriftReported(sessionKey, path, ["abca"]);
       const view = await readAndServe(localIO(), "big.txt", cwd, { sessionKey });
       expect(view.served).toHaveLength(2000);
       expect(view.text).toContain("Use offset=2001 to continue.");
-      expect(await driftReported(sessionKey, path)).toEqual(new Set(["abc"]));
+      expect(await driftReported(sessionKey, path)).toEqual(new Set(["abca"]));
     });
   });
 
@@ -153,10 +153,10 @@ describe("epoch lifecycle belongs to full reads (#69)", () => {
         }
         expect((caught as { code?: string }).code, JSON.stringify(shape)).toBe("E_BAD_PAYLOAD");
       }
-      await markDriftReported(sessionKey, path, ["abc"]);
+      await markDriftReported(sessionKey, path, ["abca"]);
       const view = await readAndServe(localIO(), "z.txt", cwd, { sessionKey, offset: 1, limit: 1 });
       expect(view.served).toHaveLength(1);
-      expect(await driftReported(sessionKey, path)).toEqual(new Set(["abc"]));
+      expect(await driftReported(sessionKey, path)).toEqual(new Set(["abca"]));
     });
   });
 });

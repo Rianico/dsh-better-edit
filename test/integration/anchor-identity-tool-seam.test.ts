@@ -15,6 +15,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { getText, setupIntegrationTest, withTempFile } from "../support/fixtures.js";
 import { lineHashes, lineHashesPure } from "../../src/hashline/index.js";
 import { codeOf } from "../../src/utils.js";
+import { seededHashes } from "../support/anchors.js";
 
 type Harness = ReturnType<typeof setupIntegrationTest>;
 
@@ -42,7 +43,7 @@ function anchorFor(rows: Rows, target: string): string {
 function diffAnchorFor(diffText: string, written: string): string {
   const row = diffText.split("\n").find((r) => r.startsWith("+") && r.includes(written));
   expect(row, `diff did not carry ${JSON.stringify(written)}`).toBeDefined();
-  return row!.slice(1, 1 + 3);
+  return row!.slice(1, row!.indexOf("│"));
 }
 
 /** Apply one named-object edit through the tool path; returns its code and message on rejection. */
@@ -79,8 +80,9 @@ describe("issue #138 — anchors identify raw bytes at the tool seam", () => {
       expect(onDisk).toBe(`const a = 1;\n${written}\nconst z = 2;\n`);
 
       const derived = await lineHashes(onDisk, path);
-      const pure = lineHashesPure(onDisk);
-      expect(derived).toEqual(pure);
+      const seeded = await seededHashes(onDisk, path);
+      expect(derived).toEqual(seeded);
+      expect(derived).not.toEqual(lineHashesPure(onDisk));
 
       const reReadRef = anchorFor(await servedRows(harness, "t.ts"), written);
       expect(diffAnchorFor(text, written)).toBe(derived[1]);

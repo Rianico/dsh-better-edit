@@ -20,7 +20,7 @@ type Harness = ReturnType<typeof setupIntegrationTest>;
 function rowPairs(text: string): Array<[string, string]> {
   const out: Array<[string, string]> = [];
   for (const line of text.split("\n")) {
-    const m = /^\s*([A-Za-z0-9]{3})│(.*)$/.exec(line);
+    const m = /^\s*([A-Za-z0-9]{4})│(.*)$/.exec(line);
     if (m) out.push([m[1]!, m[2]!]);
   }
   return out;

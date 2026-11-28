@@ -326,3 +326,22 @@ Cursor UNCHANGED (`0b1934c`); `a14fbc7` is a targeted port outside the absorbed 
 **Drain disposition.** Deleted rationale is recoverable from the pre-drain baseline in git (`git show f3bde8d6:test/arch/comment-gate-baseline.json`). Guard inventories are preserved in `docs/agents/arch-guard-inventory.md`, and the scanner header keeps a 12-line pointer with the phrases its C20 cell pins. Two test SQL fixtures replaced table-name interpolation with static statements; unused imports/bindings that the touched files exposed were cleaned so the lens no-unused-vars gate stays clean. No assertion, threshold or tool wire contract changed: 2,396 tests pass before and after.
 
 Cursor UNCHANGED (`0b1934c`).
+
+## Targeted port 2026-11-28 — lane `anchor4` (4-char file-scoped anchors, #240–#243)
+
+**Basis:** `pi-better-edit@e23af4a0` (`feat(hashline): adopt 4-char anchors for tokenizer-stable references`, 2026-10-04) and `pi-better-edit@f58a7483` (`feat(hashline): adopt 4-char anchors and path-scoped derivation (#49)`, 2026-10-05). This is a **targeted port outside the absorbed cursor**: the cursor stays `0b1934ccd39dbabcb97ea9957e84b08d730391e7`, and no range beyond the four tickets below is claimed.
+
+| Ticket    | PR  | Subject                                                                     | Downstream commits |
+| --------- | --- | --------------------------------------------------------------------------- | ------------------ |
+| #240 (T1) | —   | anchor core: width 4, digit reservation, file-scoped seed, generation 3     | `943f2468`         |
+| #241 (T2) | —   | caps split and vocabulary: the 4-character contract in every shipped string | `f34bf0d9`         |
+| #242 (T3) | —   | arch and tool-seam tests: seeded oracle, width owner, digit reservation     | `d8296b21`         |
+| #243 (T4) | —   | decision record and documentation reconciliation                            | this section       |
+
+**What ports.** One 4-char base62 spelling space (`HASH_SPACE = 62⁴ = 14,776,336`) with the 10,000 all-digit spellings reserved in one bitset that every allocation path starts from, so `MAX_HASH_LINES = USABLE_HASH_SPACE = 14,766,336`; the file-scoped seed `xxh32(canonicalAbsolutePath)` threaded through `lineBaseIndex(line, seed)` and the single persistence seam `fileAnchorSeed`; `ANCHOR_GENERATION` 2 → 3, so the epoch key renders `4:3:<checksum>` and the open-time `sweepForeignAnchorGeneration` reclaims every foreign-prefix row while `HASH_STORE_VERSION` stays 9; the two caps held apart (`SERVED_MAX_LINES = 200,000` is read and edit admission, `MAX_HASH_LINES` is allocation, and `E_LARGE_FILE` states `limitKind: "lines"` or `"hash-space"`); one test oracle over the canonical absolute path; and the diagnosis split — a cross-file paste is `E_STALE_ANCHOR`, while `E_FOREIGN_ANCHOR` needs the anchor to resolve in the target yet be leased elsewhere.
+
+**Downstream deviations.** The seed is `xxh32(canonicalAbsolutePath)` where upstream seeds bare `resolve(path)`, so a symlink and its target share anchors and either path names the same line; `ANCHOR_GENERATION` is 3 where upstream is still 2, because a number whose seed and width both moved must not be read as upstream's own; the digit reservation is one shared bitset (`DIGIT_RESERVED_BITS`) every allocation path starts from (`newOccupancy`); content-only derivation survives only as the documented pathless fallback in `lineBaseIndex`, and a 3-char token has no acceptance path.
+
+**Tests.** `test/arch/anchor-width-owner.test.ts` (one width owner, `package.json` the single whitelisted literal), `test/arch/anchor-digit-reservation.test.ts` (the reserved set is exactly the digit spellings; one occupancy initializer), `test/arch/anchor-oracle-discipline.test.ts` (`test/support/anchors.ts` derives from the canonical absolute path, content-only calls declared), `test/core/anchor-generation3.test.ts`, `anchor-geometry.test.ts`, `anchor-seeding.test.ts`, `anchor-reservation.test.ts`, `anchor-space-core.test.ts`, `anchor-cache-bound.test.ts`, `anchor-raw-identity.test.ts`, and `test/integration/anchor-seeded-seam.test.ts` with `anchor-cross-file.test.ts` (rename and cross-file refusals).
+
+Cursor UNCHANGED (`0b1934c`).

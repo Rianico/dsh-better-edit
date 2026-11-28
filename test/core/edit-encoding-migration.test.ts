@@ -64,7 +64,7 @@ const NOTICE_MARK = "[W_ENCODING_MIGRATED]";
 
 /** The served anchors of a read result, keyed by the row's content. */
 function anchorsByContent(text: string): Map<string, string> {
-  const rows = text.split("\n").filter((line) => /^[A-Za-z0-9]{3}│/.test(line));
+  const rows = text.split("\n").filter((line) => /^[A-Za-z0-9]{4}│/.test(line));
   return new Map(rows.map((row) => [row.split("│")[1]!, extractHash(row)]));
 }
 

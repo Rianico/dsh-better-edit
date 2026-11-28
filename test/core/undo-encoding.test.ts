@@ -59,7 +59,7 @@ function setNormalizeToUtf8(value: boolean): void {
 
 /** The served anchors of a read result, keyed by the row's content. */
 function anchorsByContent(text: string): Map<string, string> {
-  const rows = text.split("\n").filter((line) => /^[A-Za-z0-9]{3}│/.test(line));
+  const rows = text.split("\n").filter((line) => /^[A-Za-z0-9]{4}│/.test(line));
   return new Map(rows.map((row) => [row.split("│")[1]!, extractHash(row)]));
 }
 
@@ -294,7 +294,7 @@ describe("storage — the verdict survives a store close + reopen without the me
           content: "a\nb\n",
           bom: "",
           originalEnding: "\n",
-          hashes: ["AAA", "BBB"],
+          hashes: ["AAAA", "BBBB"],
           resultContent: "A\nb\n",
         });
         expect((await getUndo(path))?.migration).toBeUndefined();
@@ -445,7 +445,7 @@ describe("transaction — persistUndoAndWrite forwards the verdict", () => {
               originalEnding: "\n",
               effectiveEnding: "\n",
               preImageMixed: false,
-              originalHashes: ["AAA"],
+              originalHashes: ["AAAA"],
               result: "другая\n",
             },
           ],

@@ -7,6 +7,8 @@
  * @module dsh-better-edit/prompts
  */
 
+import { ANCHOR_LEN } from "./hashline/geometry.js";
+
 export interface ToolGuidance {
   intro: string;
   lines: readonly string[];
@@ -14,17 +16,16 @@ export interface ToolGuidance {
 
 export const EDIT_DESCRIPTION =
   'Edit a range of lines in a text file with `{ "file": file, "edits": [{ "anchor_from": a, "anchor_to": b, "replace_with": text }, ...] }` (arity = edits.length, atomic, one file per call). ' +
-  '`file` is the text file (a file, never a directory). `read` shows `HASH\u2502content` (e.g. `wUp\u2502  "site": {`) \u2014 use bare 3-char HASH anchors for ' +
-  '`anchor_from`/`anchor_to` (e.g. "wUp"), never `HASH\u2502content`. `replace_with` is bare content, \\n joins lines, "" deletes. ' +
-  'Example: `{"file":"a.py","edits":[{"anchor_from":"wUp","anchor_to":"AU6","replace_with":"new"}]}` (legacy tuples still fold). Reuse `HASH\u2502content` from the diff after success unless the result says NOT recorded as served, then re-read. ' +
+  `\`file\` is the text file (a file, never a directory). \`read\` shows \`HASH│content\` (e.g. \`wUpX│  "site": {\`) — use bare ${ANCHOR_LEN}-char HASH anchors for ` +
+  `\`anchor_from\`/\`anchor_to\` (e.g. "wUpX"), never \`HASH│content\`. \`replace_with\` is bare content, \\n joins lines, "" deletes. ` +
+  `Example: \`{"file":"a.py","edits":[{"anchor_from":"wUpX","anchor_to":"AU6m","replace_with":"new"}]}\` (legacy tuples still fold). Reuse \`HASH│content\` from the diff after success unless the result says NOT recorded as served, then re-read. ` +
   "`[TO MODEL]` errors need a retry with fresh anchors; `[MODEL]` warnings need action; `[USER]` is human-only.";
 
 export const EDIT_GUIDANCE: ToolGuidance = {
-  intro:
-    "Edit a range of lines via a bare 3-char HASH anchor \u2014 payload is { file, edits: [{anchor_from, anchor_to, replace_with}] } (single-file atomic; legacy tuples still fold pre-validation).",
+  intro: `Edit a range of lines via a bare ${ANCHOR_LEN}-char HASH anchor — payload is { file, edits: [{anchor_from, anchor_to, replace_with}] } (single-file atomic; legacy tuples still fold pre-validation).`,
   lines: [
-    '`edit`: `HASH` vs `HASH\u2502content` \u2014 `HASH` is the bare 3-char (e.g. "wUp"), `HASH\u2502content` is the full line from `read`/`diff` (e.g. `wUp\u2502    "site": {`); never mix them.',
-    "`edit`: get `anchor_from`/`anchor_to` by copying only the 3 chars before `\u2502` from `read` output \u2014 never include `\u2502` or content after it.",
+    `\`edit\`: \`HASH\` vs \`HASH│content\` — \`HASH\` is the bare ${ANCHOR_LEN}-char (e.g. "wUpX"), \`HASH│content\` is the full line from \`read\`/\`diff\` (e.g. \`wUpX│    "site": {\`); never mix them.`,
+    `\`edit\`: get \`anchor_from\`/\`anchor_to\` by copying only the ${ANCHOR_LEN} chars before \`│\` from \`read\` output — never include \`│\` or content after it.`,
     '`edit`: `replace_with` is plain file content without `HASH\u2502` \u2014 e.g. "    \\"site\\": {\\n        \\"class\\": SiteScraper," \u2014 never prefix lines with `HASH\u2502`.',
     '`edit`: every `\\n` in `replace_with` separates lines; mirror trailing blank lines explicitly (use "" to delete a range).',
     "`edit`: `edits` entries are objects `{anchor_from, anchor_to, replace_with}` \u2014 legacy tuples still fold pre-validation; unknown fields are rejected.",
@@ -37,7 +38,7 @@ export const EDIT_GUIDANCE: ToolGuidance = {
 };
 
 export const READ_DESCRIPTION =
-  "Read a text file; each line returned as HASH│content with a 3-char alphanumeric hash. " +
+  `Read a text file; each line returned as HASH│content with a ${ANCHOR_LEN}-char alphanumeric hash. ` +
   "No line numbers — use the HASH as the anchor in edit calls. Binary/directory → rejected; " +
   "empty → HASH│ (edit to insert); pageable with offset/limit, or several disjoint ranges in one call " +
   "with `windows: [{offset, limit}, ...]` (every listed window is served there, so anchors from all " +

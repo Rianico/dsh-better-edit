@@ -11,12 +11,12 @@ describe("coverage-agent-g hash-store", () => {
   it("validators", async () => {
     const { isValidServedList } = await import("../../src/hash-store.js");
     const { isValidHashList } = await import("../../src/snapshot-store/index.js");
-    expect(isValidHashList(["abc"])).toBe(true);
+    expect(isValidHashList(["abca"])).toBe(true);
     expect(isValidHashList("not-array")).toBe(false);
     expect(isValidHashList([123 as any])).toBe(false);
     expect(isValidHashList(["ab"])).toBe(false);
-    expect(isValidHashList(["abc", "def"])).toBe(true);
-    expect(isValidServedList(["abc", null])).toBe(true);
+    expect(isValidHashList(["abca", "defa"])).toBe(true);
+    expect(isValidServedList(["abca", null])).toBe(true);
     expect(isValidServedList(["ab"])).toBe(false);
     expect(isValidServedList("not-array")).toBe(false);
   });
@@ -42,8 +42,8 @@ describe("coverage-agent-g hash-store", () => {
       const { loadHashStore, shutdownHashStore } = await import("../../src/hash-store.js");
       const store: any = await loadHashStore();
       const p = join(dir, "file.txt");
-      await store.upsertSnapshot(p, "c", 1, ["abc"], "c");
-      expect(store.getSnapshot(p, "c", true)).toEqual(["abc"]);
+      await store.upsertSnapshot(p, "c", 1, ["abca"], "c");
+      expect(store.getSnapshot(p, "c", true)).toEqual(["abca"]);
       expect(store.getSnapshot(p, "other", true)).toBeUndefined();
       shutdownHashStore();
     } finally {
@@ -71,12 +71,12 @@ describe("coverage-agent-g hash-store", () => {
         content: "c",
         bom: "",
         originalEnding: "\n",
-        hashes: ["abc"],
+        hashes: ["abca"],
         resultContent: "r",
       });
       expect(store.getUndo(p)?.content).toBe("c");
       expect(store.getUndo("/nope")).toBeUndefined();
-      store.upsertServed("sess", p, JSON.stringify(["abc", null]));
+      store.upsertServed("sess", p, JSON.stringify(["abca", null]));
       const served = store.getServed("sess", p);
       expect(Array.isArray(served)).toBe(true);
       store.deleteServed("sess", p);
@@ -109,8 +109,8 @@ describe("coverage-agent-g hash-store", () => {
       const existing = join(dir, "exists.txt");
       await writeFile(existing, "hi", "utf-8");
       const missing = join(dir, "missing.txt");
-      store.upsertSnapshot(existing, "c1", 1, ["abc"], "hi");
-      store.upsertSnapshot(missing, "c2", 1, ["def"], "x");
+      store.upsertSnapshot(existing, "c1", 1, ["abca"], "hi");
+      store.upsertSnapshot(missing, "c2", 1, ["defa"], "x");
       await store.pruneMissing();
       expect(store.getSnapshot(missing, "x", false)).toBeUndefined();
       shutdownHashStore();

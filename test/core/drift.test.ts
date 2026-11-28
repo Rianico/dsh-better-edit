@@ -466,8 +466,8 @@ describe("drift-notice episode identity (#98, upstream CAND-9)", () => {
   });
 
   it("keeps the episode key injective over reachable positions", () => {
-    expect(driftEpisodeKey(0)).toBe("#AAA");
-    expect(driftEpisodeKey(1)).toBe("#AAB");
+    expect(driftEpisodeKey(0)).toBe("#AAAA");
+    expect(driftEpisodeKey(1)).toBe("#AAAB");
     expect(driftEpisodeKey(-1)).toBe("");
     expect(driftEpisodeKey(1.5)).toBe("");
   });
@@ -478,10 +478,10 @@ describe("drift-notice episode identity (#98, upstream CAND-9)", () => {
       const sessionKey = "sessionA";
       const path = "/drift.ts";
       const store = await loadServedStore();
-      withStore(() => store.upsertServedReported(sessionKey, path, JSON.stringify(["AAA"])));
+      withStore(() => store.upsertServedReported(sessionKey, path, JSON.stringify(["AAAA"])));
 
       const reported = await driftReported(sessionKey, path);
-      expect(reported).toEqual(new Set(["AAA"]));
+      expect(reported).toEqual(new Set(["AAAA"]));
 
       const input = {
         served: ["h00", "h01", "h02"],
@@ -507,7 +507,7 @@ describe("drift-notice episode identity (#98, upstream CAND-9)", () => {
         result!.rows.filter((row) => row.drifted).map((row) => driftEpisodeKey(row.position)),
       );
       const reportedAfter = await driftReported(sessionKey, path);
-      expect(reportedAfter).toEqual(new Set(["AAA", "#AAA"]));
+      expect(reportedAfter).toEqual(new Set(["AAAA", "#AAAA"]));
       const second = computeDrift({ ...input, reported: reportedAfter });
       expect(second!.allAlreadyReported).toBe(true);
     } finally {

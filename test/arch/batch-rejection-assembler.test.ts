@@ -5,10 +5,10 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { DomainError } from "../../src/domain-errors.js";
 import { initHasher } from "../../src/hashline/hash-assign.js";
-import { lineHashesPure } from "../../src/hashline/index.js";
 import { throwBatchRejection } from "../../src/mutation/batch-rejection.js";
 import { loadServed } from "../../src/session-view.js";
 import { sessionKeyFor, withWorkspace } from "../../src/workspace-context.js";
+import { seededHashes } from "../support/anchors.js";
 import { getText, setupIntegrationTest, withTempFile } from "../support/fixtures.js";
 
 /**
@@ -192,7 +192,7 @@ describe("recorder seam", () => {
         expect(message).toContain("- edits[0] (seam-ledger.txt) [E_STALE_RANGE]:");
         expect(message).toContain("- edits[1] (seam-ledger.txt) [E_STALE_RANGE]:");
 
-        const current = lineHashesPure(disk.trimEnd());
+        const current = await seededHashes(disk.trimEnd(), path);
         const mirror = await withWorkspace(cwd, () => loadServed(fullKey, path));
         expect(mirror.slice(0, 3)).toEqual(current.slice(0, 3));
         expect(mirror.slice(3, 6)).toEqual(current.slice(3, 6));

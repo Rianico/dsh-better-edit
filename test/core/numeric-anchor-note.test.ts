@@ -27,7 +27,7 @@ describe("numeric-anchor diagnosis", () => {
 
     const content = "alpha\nbeta\n";
     const hashes = lineHashesPure(content);
-    const edit = resEdit({ anchor_from: "833", anchor_to: "833", replace_with: "x" });
+    const edit = resEdit({ anchor_from: "8333", anchor_to: "8333", replace_with: "x" });
     let message = "";
     try {
       applyEdit(content, edit, undefined, hashes, "a.py", [], undefined, undefined, undefined);
@@ -36,17 +36,17 @@ describe("numeric-anchor diagnosis", () => {
     }
     expect(message).toMatch(/\[TO MODEL\] \[E_STALE_ANCHOR\]/);
     expect(message).toBe(
-      `[TO MODEL] [E_STALE_ANCHOR] 1 stale anchor in a.py: "833". Re-read for fresh anchors. ` +
-        `Note: anchor "833" consists only of digits and resembles a line number. ` +
-        `Edit anchors are 3-character alphanumeric content hashes (e.g. "aB3") served by the read tool, not line numbers.`,
+      `[TO MODEL] [E_STALE_ANCHOR] 1 stale anchor in a.py: "8333". Re-read for fresh anchors. ` +
+        `Note: anchor "8333" consists only of digits and resembles a line number. ` +
+        `Edit anchors are 4-character alphanumeric content hashes (e.g. "aB3c") served by the read tool, not line numbers.`,
     );
-    expect(message).toContain('3-character alphanumeric content hashes (e.g. "aB3")');
+    expect(message).toContain('4-character alphanumeric content hashes (e.g. "aB3c")');
   });
 
   it("a non-numeric anchor used as both bounds is one stale anchor, named once", () => {
     const content = "alpha\nbeta\n";
     const hashes = lineHashesPure(content);
-    const edit = resEdit({ anchor_from: "ZZZ", anchor_to: "ZZZ", replace_with: "x" });
+    const edit = resEdit({ anchor_from: "ZZZZ", anchor_to: "ZZZZ", replace_with: "x" });
     let message = "";
     try {
       applyEdit(content, edit, undefined, hashes, "a.py", [], undefined, undefined, undefined);
@@ -54,9 +54,9 @@ describe("numeric-anchor diagnosis", () => {
       message = String((error as Error).message);
     }
     expect(message).toBe(
-      '[TO MODEL] [E_STALE_ANCHOR] 1 stale anchor in a.py: "ZZZ". Re-read for fresh anchors.',
+      '[TO MODEL] [E_STALE_ANCHOR] 1 stale anchor in a.py: "ZZZZ". Re-read for fresh anchors.',
     );
-    expect(countMatches(message, /"ZZZ"/)).toBe(1);
+    expect(countMatches(message, /"ZZZZ"/)).toBe(1);
     expect(message).not.toContain("2 stale anchors");
   });
 
@@ -94,23 +94,25 @@ describe("numeric-anchor diagnosis", () => {
   it("a single numeric anchor among non-numeric ones keeps the singular wording", () => {
     const content = "alpha\nbeta\n";
     const hashes = lineHashesPure(content);
-    const edit = resEdit({ anchor_from: "833", anchor_to: "ZZZ", replace_with: "x" });
+    const edit = resEdit({ anchor_from: "8333", anchor_to: "ZZZZ", replace_with: "x" });
     let message = "";
     try {
       applyEdit(content, edit, undefined, hashes, "a.py", [], undefined, undefined, undefined);
     } catch (error) {
       message = String((error as Error).message);
     }
-    expect(message).toContain('2 stale anchors in a.py: "833", "ZZZ". Re-read for fresh anchors.');
-    expect(message).toContain('Note: anchor "833" consists only of digits');
+    expect(message).toContain(
+      '2 stale anchors in a.py: "8333", "ZZZZ". Re-read for fresh anchors.',
+    );
+    expect(message).toContain('Note: anchor "8333" consists only of digits');
     expect(message).toContain("resembles a line number");
-    expect(message).not.toContain('"ZZZ" consists');
+    expect(message).not.toContain('"ZZZZ" consists');
   });
 
   it("E_STALE_ANCHOR without numeric anchors renders no note", () => {
     const content = "alpha\nbeta\n";
     const hashes = lineHashesPure(content);
-    const edit = resEdit({ anchor_from: "ZZZ", anchor_to: "ZZZ", replace_with: "x" });
+    const edit = resEdit({ anchor_from: "ZZZZ", anchor_to: "ZZZZ", replace_with: "x" });
     let message = "";
     try {
       applyEdit(content, edit, undefined, hashes, "a.py", [], undefined, undefined, undefined);

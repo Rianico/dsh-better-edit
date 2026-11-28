@@ -38,11 +38,11 @@ describe("served state — record semantics", () => {
   it("round-trips served entries per file and position", async () => {
     await withTempHome(async () => {
       await recordServed("sessionA", "/a.ts", [
-        { position: 0, hash: "abc" },
-        { position: 1, hash: "def" },
-        { position: 2, hash: "ghi" },
+        { position: 0, hash: "abca" },
+        { position: 1, hash: "defa" },
+        { position: 2, hash: "ghia" },
       ]);
-      expect(await loadServed("sessionA", "/a.ts")).toEqual(["abc", "def", "ghi"]);
+      expect(await loadServed("sessionA", "/a.ts")).toEqual(["abca", "defa", "ghia"]);
     });
   });
 
@@ -55,35 +55,42 @@ describe("served state — record semantics", () => {
   it("exposes interior gaps as never-served markers", async () => {
     await withTempHome(async () => {
       await recordServed("sessionA", "/p.ts", [
-        { position: 0, hash: "abc" },
-        { position: 2, hash: "def" },
+        { position: 0, hash: "abca" },
+        { position: 2, hash: "defa" },
       ]);
-      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abc", null, "def"]);
+      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abca", null, "defa"]);
     });
   });
 
   it("exposes leading gaps as never-served markers", async () => {
     await withTempHome(async () => {
-      await recordServed("sessionA", "/p.ts", [{ position: 3, hash: "abc" }]);
-      expect(await loadServed("sessionA", "/p.ts")).toEqual([null, null, null, "abc"]);
+      await recordServed("sessionA", "/p.ts", [{ position: 3, hash: "abca" }]);
+      expect(await loadServed("sessionA", "/p.ts")).toEqual([null, null, null, "abca"]);
     });
   });
 
   it("grows the record to the highest served position", async () => {
     await withTempHome(async () => {
-      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abc" }]);
-      await recordServed("sessionA", "/p.ts", [{ position: 5, hash: "def" }]);
-      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abc", null, null, null, null, "def"]);
+      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abca" }]);
+      await recordServed("sessionA", "/p.ts", [{ position: 5, hash: "defa" }]);
+      expect(await loadServed("sessionA", "/p.ts")).toEqual([
+        "abca",
+        null,
+        null,
+        null,
+        null,
+        "defa",
+      ]);
     });
   });
 
   it("overwrites a previously served position", async () => {
     await withTempHome(async () => {
-      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abc" }]);
-      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "def" }]);
-      expect(await loadServed("sessionA", "/p.ts")).toEqual(["def"]);
+      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abca" }]);
+      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "defa" }]);
+      expect(await loadServed("sessionA", "/p.ts")).toEqual(["defa"]);
       expect((await loadServedStore()).getRetiredAnchors("sessionA", "/p.ts")).toEqual(
-        new Set(["abc"]),
+        new Set(["abca"]),
       );
     });
   });
@@ -91,14 +98,14 @@ describe("served state — record semantics", () => {
   it("marks a served position as never-served with a null hash", async () => {
     await withTempHome(async () => {
       await recordServed("sessionA", "/p.ts", [
-        { position: 0, hash: "abc" },
-        { position: 1, hash: "def" },
-        { position: 2, hash: "ghi" },
+        { position: 0, hash: "abca" },
+        { position: 1, hash: "defa" },
+        { position: 2, hash: "ghia" },
       ]);
       await recordServed("sessionA", "/p.ts", [{ position: 1, hash: null }]);
-      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abc", null, "ghi"]);
+      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abca", null, "ghia"]);
       expect((await loadServedStore()).getRetiredAnchors("sessionA", "/p.ts")).toEqual(
-        new Set(["def"]),
+        new Set(["defa"]),
       );
     });
   });
@@ -112,24 +119,24 @@ describe("served state — record semantics", () => {
 
   it("keeps unrelated served records intact when recording another path", async () => {
     await withTempHome(async () => {
-      await recordServed("sessionA", "/a.ts", [{ position: 0, hash: "abc" }]);
+      await recordServed("sessionA", "/a.ts", [{ position: 0, hash: "abca" }]);
       await recordServed("sessionA", "/b.ts", [
-        { position: 0, hash: "def" },
-        { position: 1, hash: "ghi" },
+        { position: 0, hash: "defa" },
+        { position: 1, hash: "ghia" },
       ]);
-      expect(await loadServed("sessionA", "/a.ts")).toEqual(["abc"]);
-      expect(await loadServed("sessionA", "/b.ts")).toEqual(["def", "ghi"]);
+      expect(await loadServed("sessionA", "/a.ts")).toEqual(["abca"]);
+      expect(await loadServed("sessionA", "/b.ts")).toEqual(["defa", "ghia"]);
     });
   });
 
   it("survives a hash-store shutdown and reopen", async () => {
     await withTempHome(async () => {
       await recordServed("sessionA", "/p.ts", [
-        { position: 0, hash: "abc" },
-        { position: 2, hash: "def" },
+        { position: 0, hash: "abca" },
+        { position: 2, hash: "defa" },
       ]);
       shutdownHashStore();
-      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abc", null, "def"]);
+      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abca", null, "defa"]);
     });
   });
 });
@@ -185,15 +192,15 @@ describe("served state — incremental hazard sweep", () => {
       const hashes = lineHashesPure(content);
       const store = await loadServedStore();
       store.clearRetiredAnchors(sessionKey, path);
-      store.upsertRetiredAnchors(sessionKey, path, JSON.stringify([{ hash: "AAA", deathPos: 2 }]));
+      store.upsertRetiredAnchors(sessionKey, path, JSON.stringify([{ hash: "AAAA", deathPos: 2 }]));
       store.upsertCards(sessionKey, path, JSON.stringify([2]));
 
-      await retireAnchors(sessionKey, path, ["BBB"]);
+      await retireAnchors(sessionKey, path, ["BBBB"]);
 
       const afterAppend = store.getRetiredEntries(sessionKey, path);
       expect(afterAppend).toEqual([
-        { hash: "AAA", deathPos: 2 },
-        { hash: "BBB", deathPos: null },
+        { hash: "AAAA", deathPos: 2 },
+        { hash: "BBBB", deathPos: null },
       ]);
 
       await recordServed(sessionKey, path, [{ position: 2, hash: hashes[2]! }], N, {
@@ -202,7 +209,7 @@ describe("served state — incremental hazard sweep", () => {
         fullRead: false,
       });
       const afterSweep = store.getRetiredEntries(sessionKey, path);
-      expect(afterSweep.map((entry) => entry.hash)).toEqual(["BBB"]);
+      expect(afterSweep.map((entry) => entry.hash)).toEqual(["BBBB"]);
     });
   });
 
@@ -345,7 +352,7 @@ describe("served state — retired-anchor writer contract", () => {
       const sessionKey = "sess-invalid-hash-1";
       const path = "/tmp/invalid-hash-file.txt";
       const store = await loadServedStore();
-      const seeded = JSON.stringify([{ hash: "AAA", deathPos: 2 }]);
+      const seeded = JSON.stringify([{ hash: "AAAA", deathPos: 2 }]);
       store.upsertRetiredAnchors(sessionKey, path, seeded);
       expect(readServedRow(home, sessionKey, path).retired).toBe(seeded);
 
@@ -357,16 +364,16 @@ describe("served state — retired-anchor writer contract", () => {
       expect(readSpy).not.toHaveBeenCalled();
       expect(readServedRow(home, sessionKey, path).retired).toBe(seeded);
 
-      await expect(retireAnchors(sessionKey, path, ["BBB", "bad-hash!"])).rejects.toThrow(
+      await expect(retireAnchors(sessionKey, path, ["BBBB", "bad-hash!"])).rejects.toThrow(
         /Invalid retired hash/,
       );
       expect(readSpy).not.toHaveBeenCalled();
       expect(readServedRow(home, sessionKey, path).retired).toBe(seeded);
       readSpy.mockRestore();
-      expect(store.getRetiredEntries(sessionKey, path)).toEqual([{ hash: "AAA", deathPos: 2 }]);
+      expect(store.getRetiredEntries(sessionKey, path)).toEqual([{ hash: "AAAA", deathPos: 2 }]);
 
       const liveSpy = vi.spyOn(store, "getRetiredEntries");
-      await retireAnchors(sessionKey, path, ["CCC"]);
+      await retireAnchors(sessionKey, path, ["CCCC"]);
       expect(liveSpy).toHaveBeenCalled();
       liveSpy.mockRestore();
     });
@@ -377,12 +384,12 @@ describe("served state — retired-anchor writer contract", () => {
       const sessionKey = "sess-idempotent-retire-1";
       const path = "/tmp/idempotent-retire-file.txt";
       const store = await loadServedStore();
-      await retireAnchors(sessionKey, path, ["AAA"]);
+      await retireAnchors(sessionKey, path, ["AAAA"]);
       const seeded = readServedRow(home, sessionKey, path);
-      expect(JSON.parse(seeded.retired as string)).toEqual([{ hash: "AAA", deathPos: null }]);
+      expect(JSON.parse(seeded.retired as string)).toEqual([{ hash: "AAAA", deathPos: null }]);
 
       await new Promise((r) => setTimeout(r, 5));
-      await retireAnchors(sessionKey, path, ["AAA"]);
+      await retireAnchors(sessionKey, path, ["AAAA"]);
       const afterRepeat = readServedRow(home, sessionKey, path);
       expect(afterRepeat.updated_at).toBe(seeded.updated_at);
       expect(afterRepeat.retired).toBe(seeded.retired);
@@ -400,14 +407,14 @@ describe("served state — merge helper (stale-tail invariant)", () => {
   it("drops the stale tail when a serve truncates to the current line count", async () => {
     await withTempHome(async () => {
       await recordServed("sessionA", "/p.ts", [
-        { position: 0, hash: "abc" },
-        { position: 1, hash: "def" },
-        { position: 2, hash: "ghi" },
+        { position: 0, hash: "abca" },
+        { position: 1, hash: "defa" },
+        { position: 2, hash: "ghia" },
       ]);
-      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abc" }], 1);
-      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abc"]);
+      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abca" }], 1);
+      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abca"]);
       expect((await loadServedStore()).getRetiredAnchors("sessionA", "/p.ts")).toEqual(
-        new Set(["def", "ghi"]),
+        new Set(["defa", "ghia"]),
       );
     });
   });
@@ -415,15 +422,15 @@ describe("served state — merge helper (stale-tail invariant)", () => {
   it("never leaves a surviving hash at its old position after a truncating serve", async () => {
     await withTempHome(async () => {
       await recordServed("sessionA", "/p.ts", [
-        { position: 0, hash: "abc" },
-        { position: 1, hash: "def" },
+        { position: 0, hash: "abca" },
+        { position: 1, hash: "defa" },
       ]);
-      await recordServedTruncated("sessionA", "/p.ts", [{ position: 0, hash: "abc" }], 1, 0);
+      await recordServedTruncated("sessionA", "/p.ts", [{ position: 0, hash: "abca" }], 1, 0);
       const served = await loadServed("sessionA", "/p.ts");
-      expect(served).toEqual(["abc"]);
-      expect(servedPositionsOf(served, "abc")).toEqual([0]);
+      expect(served).toEqual(["abca"]);
+      expect(servedPositionsOf(served, "abca")).toEqual([0]);
       expect((await loadServedStore()).getRetiredAnchors("sessionA", "/p.ts")).toEqual(
-        new Set(["def"]),
+        new Set(["defa"]),
       );
     });
   });
@@ -431,15 +438,15 @@ describe("served state — merge helper (stale-tail invariant)", () => {
   it("clears re-shaped positions from clearFrom before diff rows land", async () => {
     await withTempHome(async () => {
       await recordServed("sessionA", "/p.ts", [
-        { position: 0, hash: "aaa" },
-        { position: 1, hash: "bbb" },
-        { position: 2, hash: "ccc" },
-        { position: 3, hash: "ddd" },
+        { position: 0, hash: "aaaa" },
+        { position: 1, hash: "bbbb" },
+        { position: 2, hash: "cccc" },
+        { position: 3, hash: "dddd" },
       ]);
-      await recordServedTruncated("sessionA", "/p.ts", [{ position: 2, hash: "xxx" }], 4, 1);
-      expect(await loadServed("sessionA", "/p.ts")).toEqual(["aaa", null, "xxx"]);
+      await recordServedTruncated("sessionA", "/p.ts", [{ position: 2, hash: "xxxx" }], 4, 1);
+      expect(await loadServed("sessionA", "/p.ts")).toEqual(["aaaa", null, "xxxx"]);
       expect((await loadServedStore()).getRetiredAnchors("sessionA", "/p.ts")).toEqual(
-        new Set(["bbb", "ccc", "ddd"]),
+        new Set(["bbbb", "cccc", "dddd"]),
       );
     });
   });
@@ -450,57 +457,59 @@ describe("served state — merge helper (stale-tail invariant)", () => {
         _mergeServedRows(
           [],
           [
-            { position: 0, hash: "abc" },
-            { position: 1, hash: "ZZZZ" },
+            { position: 0, hash: "abca" },
+            { position: 1, hash: "ZZ-Z" },
           ],
         ),
       ).toThrow(/Invalid served hash/);
-      expect(() => _mergeServedRows([], [{ position: -1, hash: "abc" }])).toThrow(
+      expect(() => _mergeServedRows([], [{ position: -1, hash: "abca" }])).toThrow(
         /Invalid served position/,
       );
-      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "ZZZZ" }]);
+      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "ZZ-Z" }]);
       expect(await loadServed("sessionA", "/p.ts")).toEqual([]);
     });
   });
 
   it("trims trailing never-served markers", () => {
     expect(_mergeServedRows([null, null], [])).toEqual([]);
-    expect(_mergeServedRows(["abc", null, null], [{ position: 0, hash: "def" }])).toEqual(["def"]);
+    expect(_mergeServedRows(["abca", null, null], [{ position: 0, hash: "defa" }])).toEqual([
+      "defa",
+    ]);
   });
 });
 
 describe("served state — session isolation", () => {
   it("keeps two sessions' served records for the same path independent", async () => {
     await withTempHome(async () => {
-      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abc" }]);
-      await recordServed("sessionB", "/p.ts", [{ position: 0, hash: "def" }]);
-      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abc"]);
-      expect(await loadServed("sessionB", "/p.ts")).toEqual(["def"]);
+      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abca" }]);
+      await recordServed("sessionB", "/p.ts", [{ position: 0, hash: "defa" }]);
+      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abca"]);
+      expect(await loadServed("sessionB", "/p.ts")).toEqual(["defa"]);
     });
   });
 
   it("wipes only the targeted session's served records", async () => {
     await withTempHome(async () => {
-      await recordServed("sessionA", "/a.ts", [{ position: 0, hash: "abc" }]);
-      await recordServed("sessionB", "/a.ts", [{ position: 0, hash: "def" }]);
+      await recordServed("sessionA", "/a.ts", [{ position: 0, hash: "abca" }]);
+      await recordServed("sessionB", "/a.ts", [{ position: 0, hash: "defa" }]);
       await wipeServedState("sessionA");
       expect(await loadServed("sessionA", "/a.ts")).toEqual([]);
-      expect(await loadServed("sessionB", "/a.ts")).toEqual(["def"]);
+      expect(await loadServed("sessionB", "/a.ts")).toEqual(["defa"]);
     });
   });
 
   it("keeps reported drift sets per session", async () => {
     await withTempHome(async () => {
-      await markDriftReported("sessionA", "/p.ts", ["abc"]);
-      await markDriftReported("sessionB", "/p.ts", ["def"]);
-      expect(await driftReported("sessionA", "/p.ts")).toEqual(new Set(["abc"]));
-      expect(await driftReported("sessionB", "/p.ts")).toEqual(new Set(["def"]));
+      await markDriftReported("sessionA", "/p.ts", ["abca"]);
+      await markDriftReported("sessionB", "/p.ts", ["defa"]);
+      expect(await driftReported("sessionA", "/p.ts")).toEqual(new Set(["abca"]));
+      expect(await driftReported("sessionB", "/p.ts")).toEqual(new Set(["defa"]));
     });
   });
 
   it("sees no served rows for a session that recorded nothing", async () => {
     await withTempHome(async () => {
-      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abc" }]);
+      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abca" }]);
       expect(await loadServed("sessionB", "/p.ts")).toEqual([]);
     });
   });
@@ -508,41 +517,41 @@ describe("served state — session isolation", () => {
   it("keeps one path's retired set disjoint from a second session's", async () => {
     await withTempHome(async () => {
       const path = "/proj/file.ts";
-      await recordServed("sessionA", path, [{ position: 0, hash: "AAA" }], 1, {
-        hashes: ["AAA"],
+      await recordServed("sessionA", path, [{ position: 0, hash: "AAAA" }], 1, {
+        hashes: ["AAAA"],
         canons: ["a"],
         fullRead: true,
       });
       const store = await loadServedStore();
-      store.upsertRetiredAnchors("sessionA", path, JSON.stringify([{ hash: "BBB", deathPos: 0 }]));
-      await recordServed("sessionB", path, [{ position: 0, hash: "CCC" }], 1, {
-        hashes: ["CCC"],
+      store.upsertRetiredAnchors("sessionA", path, JSON.stringify([{ hash: "BBBB", deathPos: 0 }]));
+      await recordServed("sessionB", path, [{ position: 0, hash: "CCCC" }], 1, {
+        hashes: ["CCCC"],
         canons: ["c"],
         fullRead: true,
       });
-      store.upsertRetiredAnchors("sessionB", path, JSON.stringify([{ hash: "DDD", deathPos: 0 }]));
+      store.upsertRetiredAnchors("sessionB", path, JSON.stringify([{ hash: "DDDD", deathPos: 0 }]));
       const resA = store.getAnchorReservations("sessionA", path);
       const resB = store.getAnchorReservations("sessionB", path);
       const svResA = await loadAnchorReservations("sessionA", path);
       const svResB = await loadAnchorReservations("sessionB", path);
-      expect(resA.reservedHashes.has("AAA")).toBe(true);
-      expect(resA.reservedHashes.has("BBB")).toBe(true);
-      expect(resA.reservedHashes.has("CCC")).toBe(false);
-      expect(resA.reservedHashes.has("DDD")).toBe(false);
-      expect(resA.retiredHashes.has("BBB")).toBe(true);
-      expect(resA.retiredHashes.has("DDD")).toBe(false);
-      expect(resB.reservedHashes.has("CCC")).toBe(true);
-      expect(resB.reservedHashes.has("DDD")).toBe(true);
-      expect(resB.reservedHashes.has("AAA")).toBe(false);
-      expect(resB.reservedHashes.has("BBB")).toBe(false);
-      expect(resB.retiredHashes.has("DDD")).toBe(true);
-      expect(resB.retiredHashes.has("BBB")).toBe(false);
-      expect(svResA.reservedHashes.has("AAA")).toBe(true);
-      expect(svResA.reservedHashes.has("BBB")).toBe(true);
-      expect(svResA.reservedHashes.has("CCC")).toBe(false);
-      expect(svResB.reservedHashes.has("CCC")).toBe(true);
-      expect(svResB.reservedHashes.has("DDD")).toBe(true);
-      expect(svResB.reservedHashes.has("AAA")).toBe(false);
+      expect(resA.reservedHashes.has("AAAA")).toBe(true);
+      expect(resA.reservedHashes.has("BBBB")).toBe(true);
+      expect(resA.reservedHashes.has("CCCC")).toBe(false);
+      expect(resA.reservedHashes.has("DDDD")).toBe(false);
+      expect(resA.retiredHashes.has("BBBB")).toBe(true);
+      expect(resA.retiredHashes.has("DDDD")).toBe(false);
+      expect(resB.reservedHashes.has("CCCC")).toBe(true);
+      expect(resB.reservedHashes.has("DDDD")).toBe(true);
+      expect(resB.reservedHashes.has("AAAA")).toBe(false);
+      expect(resB.reservedHashes.has("BBBB")).toBe(false);
+      expect(resB.retiredHashes.has("DDDD")).toBe(true);
+      expect(resB.retiredHashes.has("BBBB")).toBe(false);
+      expect(svResA.reservedHashes.has("AAAA")).toBe(true);
+      expect(svResA.reservedHashes.has("BBBB")).toBe(true);
+      expect(svResA.reservedHashes.has("CCCC")).toBe(false);
+      expect(svResB.reservedHashes.has("CCCC")).toBe(true);
+      expect(svResB.reservedHashes.has("DDDD")).toBe(true);
+      expect(svResB.reservedHashes.has("AAAA")).toBe(false);
     });
   });
 });
@@ -551,14 +560,14 @@ describe("served state — session wipe keeps snapshots and undo", () => {
   it("removes all served records while keeping snapshots and undo", async () => {
     await withTempHome(async () => {
       const store = await loadHashStore();
-      await recordServed("sessionA", "/a.ts", [{ position: 0, hash: "abc" }]);
-      await recordServed("sessionA", "/b.ts", [{ position: 1, hash: "def" }]);
-      store.upsertSnapshot("/a.ts", contentChecksum("a\n"), 1, ["abc"], "a\n");
+      await recordServed("sessionA", "/a.ts", [{ position: 0, hash: "abca" }]);
+      await recordServed("sessionA", "/b.ts", [{ position: 1, hash: "defa" }]);
+      store.upsertSnapshot("/a.ts", contentChecksum("a\n"), 1, ["abca"], "a\n");
       await saveUndo("/u.ts", {
         content: "old",
         bom: "",
         originalEnding: "\n",
-        hashes: ["UVW"],
+        hashes: ["UVWA"],
         resultContent: "new",
       });
 
@@ -566,7 +575,7 @@ describe("served state — session wipe keeps snapshots and undo", () => {
 
       expect(await loadServed("sessionA", "/a.ts")).toEqual([]);
       expect(await loadServed("sessionA", "/b.ts")).toEqual([]);
-      expect(store.getSnapshot("/a.ts", "a\n")).toEqual(["abc"]);
+      expect(store.getSnapshot("/a.ts", "a\n")).toEqual(["abca"]);
       expect(store.getUndo("/u.ts")).toBeDefined();
     });
   });
@@ -588,7 +597,7 @@ describe("served state — corrupt row handling", () => {
 
   it("treats a row with unparseable hashes as an empty record and deletes it", async () => {
     await withTempHome(async (home) => {
-      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "AAA" }]);
+      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "AAAA" }]);
       await corruptServed(home, "sessionA", "/p.ts", "not json");
       shutdownHashStore();
       expect(await loadServed("sessionA", "/p.ts")).toEqual([]);
@@ -607,7 +616,7 @@ describe("served state — corrupt row handling", () => {
 
   it("treats a row with malformed hash strings as an empty record and deletes it", async () => {
     await withTempHome(async (home) => {
-      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "AAA" }]);
+      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "AAAA" }]);
       await corruptServed(home, "sessionA", "/p.ts", '["ZZ", "ZZZZ", "a!b"]');
       shutdownHashStore();
       expect(await loadServed("sessionA", "/p.ts")).toEqual([]);
@@ -626,7 +635,7 @@ describe("served state — corrupt row handling", () => {
 
   it("treats a row with non-string entries as an empty record and deletes it", async () => {
     await withTempHome(async (home) => {
-      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "AAA" }]);
+      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "AAAA" }]);
       await corruptServed(home, "sessionA", "/p.ts", "[42]");
       shutdownHashStore();
       expect(await loadServed("sessionA", "/p.ts")).toEqual([]);
@@ -648,13 +657,13 @@ describe("served state — schema versioning", () => {
   it("preserves served rows, snapshots and undo when the stored version is newer", async () => {
     await withTempHome(async (home) => {
       const store = await loadHashStore();
-      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "XYZ" }]);
-      store.upsertSnapshot("/p.ts", contentChecksum("x\n"), 1, ["XYZ"], "x\n");
+      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "XYZA" }]);
+      store.upsertSnapshot("/p.ts", contentChecksum("x\n"), 1, ["XYZA"], "x\n");
       await saveUndo("/u.ts", {
         content: "old",
         bom: "",
         originalEnding: "\n",
-        hashes: ["UVW"],
+        hashes: ["UVWA"],
         resultContent: "new",
       });
       shutdownHashStore();
@@ -682,7 +691,7 @@ describe("served state — schema versioning", () => {
       const servedRow = check
         .prepare("SELECT hashes FROM served_session_meta WHERE session_id = ? AND file_path = ?")
         .get("sessionA", "/p.ts") as { hashes: string };
-      expect(JSON.parse(servedRow.hashes)).toEqual(["XYZ"]);
+      expect(JSON.parse(servedRow.hashes)).toEqual(["XYZA"]);
       expect(
         (check.prepare("SELECT COUNT(*) AS n FROM file_snapshots").get() as { n: number }).n,
       ).toBe(1);
@@ -712,8 +721,8 @@ describe("served state — schema versioning", () => {
         "CREATE TABLE served (path TEXT PRIMARY KEY, hashes TEXT NOT NULL, updated_at INTEGER NOT NULL)",
       );
       db.close();
-      await markDriftReported("sessionA", "/p.ts", ["abc"]);
-      expect(await driftReported("sessionA", "/p.ts")).toEqual(new Set(["abc"]));
+      await markDriftReported("sessionA", "/p.ts", ["abca"]);
+      expect(await driftReported("sessionA", "/p.ts")).toEqual(new Set(["abca"]));
     });
   });
 
@@ -723,13 +732,13 @@ describe("served state — schema versioning", () => {
       const content = "new\nold\n";
       await writeFile(path, content, "utf-8");
       const initialStore = await loadHashStore();
-      await recordServed("sessionA", path, [{ position: 0, hash: "AAA" }]);
-      initialStore.upsertSnapshot(path, contentChecksum(content), 2, ["BBB", "AAA"], content);
+      await recordServed("sessionA", path, [{ position: 0, hash: "AAAA" }]);
+      initialStore.upsertSnapshot(path, contentChecksum(content), 2, ["BBBB", "AAAA"], content);
       await saveUndo(path, {
         content: "old\nnew\n",
         bom: "",
         originalEnding: "\n",
-        hashes: ["BBB", "AAA"],
+        hashes: ["BBBB", "AAAA"],
         resultContent: content,
       });
       shutdownHashStore();
@@ -742,22 +751,22 @@ describe("served state — schema versioning", () => {
 
       const store = await loadServedStore();
       expect(store.getAnchorReservations("sessionA", path).reservedHashes).toEqual(
-        new Set(["AAA"]),
+        new Set(["AAAA"]),
       );
-      expect((await loadHashStore()).getSnapshot(path, content)).toEqual(["BBB", "AAA"]);
+      expect((await loadHashStore()).getSnapshot(path, content)).toEqual(["BBBB", "AAAA"]);
       expect((await loadHashStore()).getUndo(path)).toEqual({
         content: "old\nnew\n",
         bom: "",
         ending: "\n",
-        hashes: ["BBB", "AAA"],
+        hashes: ["BBBB", "AAAA"],
         resultContent: content,
         effectiveEnding: "\n",
         preImageMixed: 0,
         migratedFrom: null,
         migratedFromBOM: null,
       });
-      store.upsertRetiredAnchors("sessionA", path, JSON.stringify(["BBB"]));
-      expect(store.getRetiredAnchors("sessionA", path)).toEqual(new Set(["BBB"]));
+      store.upsertRetiredAnchors("sessionA", path, JSON.stringify(["BBBB"]));
+      expect(store.getRetiredAnchors("sessionA", path)).toEqual(new Set(["BBBB"]));
     });
   });
 });
@@ -766,7 +775,7 @@ describe("served state — pruneMissing", () => {
   it("removes served records for files that no longer exist", async () => {
     await withTempHome(async () => {
       const store = await loadHashStore();
-      await recordServed("sessionA", "/gone.ts", [{ position: 0, hash: "ZZZ" }]);
+      await recordServed("sessionA", "/gone.ts", [{ position: 0, hash: "ZZZZ" }]);
       await store.pruneMissing();
       expect(await loadServed("sessionA", "/gone.ts")).toEqual([]);
     });
@@ -777,16 +786,16 @@ describe("served state — pruneMissing", () => {
       const existing = join(home, "keep.ts");
       await writeFile(existing, "keep\n", "utf-8");
       const store = await loadHashStore();
-      await recordServed("sessionA", existing, [{ position: 0, hash: "KEP" }]);
+      await recordServed("sessionA", existing, [{ position: 0, hash: "KEPA" }]);
       await store.pruneMissing();
-      expect(await loadServed("sessionA", existing)).toEqual(["KEP"]);
+      expect(await loadServed("sessionA", existing)).toEqual(["KEPA"]);
     });
   });
 
   it("prunes served-only records for files with no snapshot or undo row", async () => {
     await withTempHome(async () => {
       const store = await loadHashStore();
-      await recordServed("sessionA", "/orphan.ts", [{ position: 0, hash: "ORG" }]);
+      await recordServed("sessionA", "/orphan.ts", [{ position: 0, hash: "ORGA" }]);
       await store.pruneMissing();
       expect(await loadServed("sessionA", "/orphan.ts")).toEqual([]);
     });
@@ -797,29 +806,29 @@ describe("served state — pruneMissing", () => {
       const existing = join(home, "keep.ts");
       await writeFile(existing, "keep\n", "utf-8");
       const store = await loadHashStore();
-      await recordServed("sessionA", existing, [{ position: 0, hash: "KEP" }]);
-      await recordServed("sessionA", "/gone.ts", [{ position: 0, hash: "GON" }]);
-      store.upsertSnapshot(existing, contentChecksum("keep\n"), 1, ["KEP"], "keep\n");
-      store.upsertSnapshot("/gone.ts", contentChecksum("gone\n"), 1, ["GON"], "gone\n");
+      await recordServed("sessionA", existing, [{ position: 0, hash: "KEPA" }]);
+      await recordServed("sessionA", "/gone.ts", [{ position: 0, hash: "GONA" }]);
+      store.upsertSnapshot(existing, contentChecksum("keep\n"), 1, ["KEPA"], "keep\n");
+      store.upsertSnapshot("/gone.ts", contentChecksum("gone\n"), 1, ["GONA"], "gone\n");
       await saveUndo(existing, {
         content: "old",
         bom: "",
         originalEnding: "\n",
-        hashes: ["KEP"],
+        hashes: ["KEPA"],
         resultContent: "new",
       });
       await saveUndo("/gone.ts", {
         content: "old",
         bom: "",
         originalEnding: "\n",
-        hashes: ["GON"],
+        hashes: ["GONA"],
         resultContent: "new",
       });
       await store.pruneMissing();
 
-      expect(await loadServed("sessionA", existing)).toEqual(["KEP"]);
+      expect(await loadServed("sessionA", existing)).toEqual(["KEPA"]);
       expect(await loadServed("sessionA", "/gone.ts")).toEqual([]);
-      expect(store.getSnapshot(existing, "keep\n")).toEqual(["KEP"]);
+      expect(store.getSnapshot(existing, "keep\n")).toEqual(["KEPA"]);
       expect(store.getSnapshot("/gone.ts", "gone\n")).toBeUndefined();
       expect(store.getUndo(existing)).toBeDefined();
       expect(store.getUndo("/gone.ts")).toBeUndefined();
@@ -830,9 +839,9 @@ describe("served state — pruneMissing", () => {
 describe("served state — reported drift set", () => {
   it("merges reported hashes per file", async () => {
     await withTempHome(async () => {
-      await markDriftReported("sessionA", "/a.ts", ["abc", "def"]);
-      await markDriftReported("sessionA", "/a.ts", ["def", "ghi"]);
-      expect(await driftReported("sessionA", "/a.ts")).toEqual(new Set(["abc", "def", "ghi"]));
+      await markDriftReported("sessionA", "/a.ts", ["abca", "defa"]);
+      await markDriftReported("sessionA", "/a.ts", ["defa", "ghia"]);
+      expect(await driftReported("sessionA", "/a.ts")).toEqual(new Set(["abca", "defa", "ghia"]));
     });
   });
 
@@ -844,7 +853,7 @@ describe("served state — reported drift set", () => {
 
   it("ignores malformed reported data", async () => {
     await withTempHome(async (home) => {
-      await markDriftReported("sessionA", "/p.ts", ["abc"]);
+      await markDriftReported("sessionA", "/p.ts", ["abca"]);
       const db = new DatabaseSync(sqlitePath(home), {
         defensive: false,
       } as any);
@@ -858,7 +867,7 @@ describe("served state — reported drift set", () => {
 
   it("clears the reported set for a path", async () => {
     await withTempHome(async () => {
-      await markDriftReported("sessionA", "/p.ts", ["abc"]);
+      await markDriftReported("sessionA", "/p.ts", ["abca"]);
       await clearDriftReported("sessionA", "/p.ts");
       expect(await driftReported("sessionA", "/p.ts")).toEqual(new Set());
     });
@@ -866,26 +875,26 @@ describe("served state — reported drift set", () => {
 
   it("survives a hash-store shutdown and reopen", async () => {
     await withTempHome(async () => {
-      await markDriftReported("sessionA", "/p.ts", ["abc"]);
+      await markDriftReported("sessionA", "/p.ts", ["abca"]);
       shutdownHashStore();
-      expect(await driftReported("sessionA", "/p.ts")).toEqual(new Set(["abc"]));
+      expect(await driftReported("sessionA", "/p.ts")).toEqual(new Set(["abca"]));
     });
   });
 
   it("is wiped alongside the served table for the same session", async () => {
     await withTempHome(async () => {
-      await markDriftReported("sessionA", "/a.ts", ["abc"]);
-      await markDriftReported("sessionB", "/a.ts", ["def"]);
+      await markDriftReported("sessionA", "/a.ts", ["abca"]);
+      await markDriftReported("sessionB", "/a.ts", ["defa"]);
       await wipeServedState("sessionA");
       expect(await driftReported("sessionA", "/a.ts")).toEqual(new Set());
-      expect(await driftReported("sessionB", "/a.ts")).toEqual(new Set(["def"]));
+      expect(await driftReported("sessionB", "/a.ts")).toEqual(new Set(["defa"]));
     });
   });
 
   it("is pruned when the file no longer exists", async () => {
     await withTempHome(async () => {
       const store = await loadHashStore();
-      await markDriftReported("sessionA", "/gone.ts", ["abc"]);
+      await markDriftReported("sessionA", "/gone.ts", ["abca"]);
       await store.pruneMissing();
       expect(await driftReported("sessionA", "/gone.ts")).toEqual(new Set());
     });
@@ -909,8 +918,8 @@ describe("served state — TTL sweep", () => {
   it("prunes served rows older than the TTL on store open", async () => {
     await withTempHome(async (home) => {
       await recordServed("sessionA", "/p.ts", [
-        { position: 0, hash: "abc" },
-        { position: 2, hash: "def" },
+        { position: 0, hash: "abca" },
+        { position: 2, hash: "defa" },
       ]);
       shutdownHashStore();
       await ageServedRow(home, "sessionA", "/p.ts", Date.now() - SERVED_TTL_MS - 1000);
@@ -931,22 +940,22 @@ describe("served state — TTL sweep", () => {
   it("keeps a fresh served row across a close/reopen cycle so a pi -c continuation can verify against it", async () => {
     await withTempHome(async () => {
       await recordServed("sessionA", "/p.ts", [
-        { position: 0, hash: "abc" },
-        { position: 2, hash: "def" },
+        { position: 0, hash: "abca" },
+        { position: 2, hash: "defa" },
       ]);
       shutdownHashStore();
-      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abc", null, "def"]);
+      expect(await loadServed("sessionA", "/p.ts")).toEqual(["abca", null, "defa"]);
     });
   });
 
   it("prunes an old row of one session while keeping another session's fresh row", async () => {
     await withTempHome(async (home) => {
-      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abc" }]);
-      await recordServed("sessionB", "/p.ts", [{ position: 0, hash: "def" }]);
+      await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "abca" }]);
+      await recordServed("sessionB", "/p.ts", [{ position: 0, hash: "defa" }]);
       shutdownHashStore();
       await ageServedRow(home, "sessionA", "/p.ts", Date.now() - SERVED_TTL_MS - 1000);
       expect(await loadServed("sessionA", "/p.ts")).toEqual([]);
-      expect(await loadServed("sessionB", "/p.ts")).toEqual(["def"]);
+      expect(await loadServed("sessionB", "/p.ts")).toEqual(["defa"]);
     });
   });
 });

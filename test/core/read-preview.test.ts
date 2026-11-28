@@ -13,7 +13,7 @@ describe("fmtReadPreview", () => {
 
   it("returns empty file marker for content with only newline", async () => {
     const result = await fmtReadPreview("\n", {}, undefined, home.testPath);
-    expect(result.text).toMatch(/^[A-Za-z0-9]{3}│$/);
+    expect(result.text).toMatch(/^[A-Za-z0-9]{4}│$/);
   });
 
   it("returns all lines when no offset or limit given", async () => {
@@ -114,7 +114,7 @@ describe("fmtReadPreview", () => {
       home.testPath,
       DEFAULT_MAX_BYTES,
     );
-    expect(result.text).not.toMatch(/[A-Za-z0-9]{3}│/);
+    expect(result.text).not.toMatch(/[A-Za-z0-9]{4}│/);
     expect(result.text).toContain("exceeds the 50.0KB limit");
     expect(result.text).toContain("the read tool cannot show it");
     expect(result.nextOffset).toBeUndefined();
@@ -135,21 +135,21 @@ describe("fmtReadPreview", () => {
   it("shows a 60KB line in full by default", async () => {
     const big = "V".repeat(60_000);
     const result = await fmtReadPreview(`${big}\nb\n`, {}, undefined, home.testPath);
-    expect(result.text).toMatch(new RegExp(`^[A-Za-z0-9]{3}│V{60000}\n[A-Za-z0-9]{3}│b$`));
+    expect(result.text).toMatch(new RegExp(`^[A-Za-z0-9]{4}│V{60000}\n[A-Za-z0-9]{4}│b$`));
     expect(result.text).not.toContain("content not shown");
   });
 
   it("shows a line just under 200KB in full by default", async () => {
     const big = "U".repeat(204_700);
     const result = await fmtReadPreview(`${big}\n`, {}, undefined, home.testPath);
-    expect(result.text).toMatch(new RegExp(`^[A-Za-z0-9]{3}│U{204700}$`));
+    expect(result.text).toMatch(new RegExp(`^[A-Za-z0-9]{4}│U{204700}$`));
     expect(result.text).not.toContain("content not shown");
   });
 
   it("marks lines over 200KB by default", async () => {
     const big = "T".repeat(210_000);
     const result = await fmtReadPreview(`${big}\n`, {}, undefined, home.testPath);
-    expect(result.text).not.toMatch(/[A-Za-z0-9]{3}│/);
+    expect(result.text).not.toMatch(/[A-Za-z0-9]{4}│/);
     expect(result.text).toContain("exceeds the 200.0KB limit");
     expect(result.text).toContain("[Line 1: 205.1KB; not shown.]");
     expect(result.text).toContain("the read tool cannot show it");
@@ -258,7 +258,7 @@ describe("fmtReadPreview — multi-window budget vs intrinsic line cap", () => {
   it("recovers the omitted line from a standalone read", async () => {
     const content = [BIG, "skip", MID].join("\n") + "\n";
     const result = await fmtReadPreview(content, { offset: 3, limit: 1 }, undefined, home.testPath);
-    expect(result.text).toMatch(/^[A-Za-z0-9]{3}│y{100000}$/);
+    expect(result.text).toMatch(/^[A-Za-z0-9]{4}│y{100000}$/);
     expect(result.served.map((row) => row.position)).toEqual([2]);
     expect(result.truncation).toBeUndefined();
   });

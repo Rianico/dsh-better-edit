@@ -18,10 +18,10 @@ describe("coverage: hash.ts snapshotIOFor / isValidHashList", () => {
     expect(isValidHashList(null)).toBe(false);
     expect(isValidHashList("string")).toBe(false);
     expect(isValidHashList([])).toBe(true);
-    expect(isValidHashList(["abc"])).toBe(true);
+    expect(isValidHashList(["abca"])).toBe(true);
     expect(isValidHashList(["ab"])).toBe(false);
-    expect(isValidHashList(["abc", 123 as any])).toBe(false);
-    expect(isValidHashList(["abc", ""])).toBe(false);
+    expect(isValidHashList(["abca", 123 as any])).toBe(false);
+    expect(isValidHashList(["abca", ""])).toBe(false);
     const good = lineHashesPure("a\nb\nc")[0]!;
     expect(isValidHashList([good])).toBe(true);
   });

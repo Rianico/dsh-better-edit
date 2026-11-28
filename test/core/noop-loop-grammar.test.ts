@@ -2,9 +2,9 @@ import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { initHasher } from "../../src/hashline/hash-assign.js";
-import { lineHashesPure } from "../../src/hashline/index.js";
 import { loadServed } from "../../src/session-view.js";
 import { sessionKeyFor, withWorkspace } from "../../src/workspace-context.js";
+import { seededHashes } from "../support/anchors.js";
 import { getText, setupIntegrationTest, withTempFile } from "../support/fixtures.js";
 
 /**
@@ -57,7 +57,7 @@ describe("noop-loop refusal joins the batch grammar (#216)", () => {
       const harness = setupIntegrationTest(cwd);
       const fullKey = sessionKeyFor(harness.sessionKey);
       const { from, to } = await serveBounds(harness, "noop-two.txt");
-      const full = lineHashesPure(FILE.trimEnd());
+      const full = await seededHashes(FILE.trimEnd(), path);
 
       const before = await withWorkspace(cwd, () => loadServed(fullKey, path));
       expect(before.slice(0, 4)).toEqual([full[0], null, null, full[3]]);
@@ -105,7 +105,7 @@ describe("noop-loop refusal joins the batch grammar (#216)", () => {
       const harness = setupIntegrationTest(cwd);
       const fullKey = sessionKeyFor(harness.sessionKey);
       const { from, to } = await serveBounds(harness, "noop-one.txt");
-      const full = lineHashesPure(FILE.trimEnd());
+      const full = await seededHashes(FILE.trimEnd(), path);
       const call = {
         file: "noop-one.txt",
         edits: [{ anchor_from: from, anchor_to: to, replace_with: NOOP_REPLACEMENT }],

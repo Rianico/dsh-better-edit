@@ -29,9 +29,9 @@ describe("readAndServe", () => {
       expect(served).toHaveLength(3);
 
       const lines = text.split("\n");
-      expect(lines[0]).toMatch(/^[A-Za-z0-9]{3}│one$/);
-      expect(lines[1]).toMatch(/^[A-Za-z0-9]{3}│two$/);
-      expect(lines[2]).toMatch(/^[A-Za-z0-9]{3}│three$/);
+      expect(lines[0]).toMatch(/^[A-Za-z0-9]{4}│one$/);
+      expect(lines[1]).toMatch(/^[A-Za-z0-9]{4}│two$/);
+      expect(lines[2]).toMatch(/^[A-Za-z0-9]{4}│three$/);
 
       const stored = await loadServed(sessionKey, path);
       expect(stored).toHaveLength(3);
@@ -51,8 +51,8 @@ describe("readAndServe", () => {
       });
 
       const lines = text.split("\n");
-      expect(lines[0]).toMatch(/^[A-Za-z0-9]{3}│two$/);
-      expect(lines[1]).toMatch(/^[A-Za-z0-9]{3}│three$/);
+      expect(lines[0]).toMatch(/^[A-Za-z0-9]{4}│two$/);
+      expect(lines[1]).toMatch(/^[A-Za-z0-9]{4}│three$/);
       expect(text).toContain("[Showing lines 2-3 of 4");
 
       const stored = await loadServed(sessionKey, path);

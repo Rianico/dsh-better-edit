@@ -1,5 +1,7 @@
 # Architecture — ADR-0013 Pos-free Round-trip Optimization
 
+> **SUPERSEDED (2026-11-28):** the geometry below (`HASH_LEN=3`, `HASH_SPACE=62^3`, `stride=63^2+63+1`) is historical. The live anchor model is 4-char, all-digit-reserved and seeded by the file's canonical absolute path — see [ADR-0058](../adr/0058-anchor-model-4-char-digit-reserved-file-scoped.md).
+
 > ADR: `docs/adr/0013-pos-free-roundtrip-optimization.md` · Issue: [#31](https://github.com/Rianico/dsh-better-edit/issues/31) · PR: [#41](https://github.com/Rianico/dsh-better-edit/pull/41) · Branch: `fix/issue-31-freed-anchor-tombstones`
 
 ## 1. Goal

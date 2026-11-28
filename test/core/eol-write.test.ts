@@ -49,7 +49,7 @@ function countOf(text: string, needle: string): number {
   return text.split(needle).length - 1;
 }
 
-const ANCHOR_ROW = /^([A-Za-z0-9]{3})│(.*)$/;
+const ANCHOR_ROW = /^([A-Za-z0-9]{4})│(.*)$/;
 
 /** The served anchors of a read result, keyed by the row's content. */
 function anchorsByContent(text: string): Map<string, string> {

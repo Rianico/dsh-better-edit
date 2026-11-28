@@ -21,6 +21,7 @@ import {
   withTempFile,
 } from "../support/fixtures.js";
 import { ANCHOR_LEN, HASH_SEP, initHasher, lineHashesPure } from "../../src/hashline/index.js";
+import { seededHashes } from "../support/anchors.js";
 import { loadHashStore, type InternalHashStore } from "../../src/hash-store.js";
 import { driftReported, loadServed } from "../../src/session-view.js";
 import { snapshotHashFor } from "../../src/snapshot-store/lineage-store.js";
@@ -58,8 +59,8 @@ async function servedRows(
 }
 
 /** The one anchor a hypothetical `+` row would carry, derived from its own line content. */
-function hypotheticalAnchor(line: string): string {
-  return lineHashesPure(line)[0]!;
+async function hypotheticalAnchor(line: string, path: string): Promise<string> {
+  return (await seededHashes(line, path))[0]!;
 }
 
 describe("edit dry_run — zero persistence", () => {
@@ -96,7 +97,11 @@ describe("edit dry_run — zero persistence", () => {
 
       const lease = await withWorkspace(cwd, async () => {
         const store = (await loadHashStore()) as InternalHashStore;
-        return store.leaseFor(harness.sessionKey, absolutePath, hypotheticalAnchor("B"));
+        return store.leaseFor(
+          harness.sessionKey,
+          absolutePath,
+          await hypotheticalAnchor("B", path),
+        );
       });
       expect(lease, "the hypothetical result anchor must own no lease").toBeUndefined();
 
@@ -226,7 +231,9 @@ describe("edit dry_run — zero persistence", () => {
       expect(await readFile(path, "utf-8"), "a live edit writes").toBe("a\nB\nc\n");
 
       const after = await withWorkspace(cwd, () => loadServed(harness.sessionKey, absolutePath));
-      expect(after, "a live edit serves the result rows").toContain(hypotheticalAnchor("B"));
+      expect(after, "a live edit serves the result rows").toContain(
+        await hypotheticalAnchor("B", path),
+      );
       const lineage = await withWorkspace(cwd, async () => {
         const store = (await loadHashStore()) as InternalHashStore;
         return store.lineageFor(absolutePath, snapshotHashFor("a\nB\nc\n"));
@@ -343,38 +350,41 @@ describe("edit dry_run — fail-closed parity with the live path", () => {
     build: (args: BuildArgs) => Promise<Record<string, unknown>>;
     probe?: string;
   }): Promise<{ dry: Outcome; live: Outcome }> {
-    const run = async (dryRun: boolean): Promise<Outcome> => {
-      let out: Outcome | undefined;
-      await withTempFile(input.name, input.content, async ({ cwd, path }) => {
-        const harness = setupIntegrationTest(cwd);
-        const params = await input.build({ cwd, path, harness });
-        let failure: unknown;
-        try {
-          await harness.editTool.execute("e1", { ...params, dry_run: dryRun });
-        } catch (error) {
-          failure = error;
-        }
-        const absolutePath = await harness.io.resolve(input.name, cwd, undefined);
-        out = {
-          message:
-            failure === undefined
-              ? "success"
-              : (failure instanceof Error ? failure.message : String(failure))
-                  .split(cwd)
-                  .join("<cwd>"),
-          bytes: await readFile(path, "utf-8"),
-          probe:
-            input.probe === undefined
-              ? null
-              : await readFile(join(cwd, input.probe), "utf-8").catch(() => null),
-          served: await withWorkspace(cwd, async () =>
-            JSON.stringify(await loadServed(harness.sessionKey, absolutePath)),
-          ),
-        };
-      });
-      return out!;
+    const run = async (cwd: string, path: string, dryRun: boolean): Promise<Outcome> => {
+      const harness = setupIntegrationTest(cwd);
+      const params = await input.build({ cwd, path, harness });
+      let failure: unknown;
+      try {
+        await harness.editTool.execute("e1", { ...params, dry_run: dryRun });
+      } catch (error) {
+        failure = error;
+      }
+      const absolutePath = await harness.io.resolve(input.name, cwd, undefined);
+      return {
+        message:
+          failure === undefined
+            ? "success"
+            : (failure instanceof Error ? failure.message : String(failure))
+                .split(cwd)
+                .join("<cwd>"),
+        bytes: await readFile(path, "utf-8"),
+        probe:
+          input.probe === undefined
+            ? null
+            : await readFile(join(cwd, input.probe), "utf-8").catch(() => null),
+        served: await withWorkspace(cwd, async () =>
+          JSON.stringify(await loadServed(harness.sessionKey, absolutePath)),
+        ),
+      };
     };
-    return { dry: await run(true), live: await run(false) };
+    let dry: Outcome | undefined;
+    let live: Outcome | undefined;
+    await withTempFile(input.name, input.content, async ({ cwd, path }) => {
+      dry = await run(cwd, path, true);
+      await writeFile(path, input.content, "utf-8");
+      live = await run(cwd, path, false);
+    });
+    return { dry: dry!, live: live! };
   }
 
   it("a stale anchor fails with the same code and writes nothing in both modes", async () => {
@@ -431,12 +441,12 @@ describe("edit dry_run — fail-closed parity with the live path", () => {
     const { dry, live } = await parityRun({
       name: "t.txt",
       content: "a\nb\nc\n",
-      build: async () => ({
+      build: async ({ path }) => ({
         file: "t.txt",
         edits: [
           {
-            anchor_from: hypotheticalAnchor("b"),
-            anchor_to: hypotheticalAnchor("b"),
+            anchor_from: await hypotheticalAnchor("b", path),
+            anchor_to: await hypotheticalAnchor("b", path),
             replace_with: "B",
           },
         ],

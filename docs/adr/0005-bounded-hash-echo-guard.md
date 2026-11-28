@@ -15,13 +15,13 @@ Downstream `dsh-better-edit#29` — after N `write` calls the file contained `lG
 We add a pre-dispatch/write guard for both surfaces, same bounded rule:
 
 - **Same-session / same-canonical-path / same-line exact match** — a candidate line `k` that begins with `${hash}│` where `hash === served[pos]`. For `write` `pos = k` (absolute line `i` vs `served[i]`); for `edit` `pos = startLine + k` (range-relative `E1` alignment). Ported from `dsh@0.4.1` `findServedHashEcho` / `findEditHashEcho`.
-- **Deny, not strip (AA: A)** — `[E_WRITE_HASH_ECHO]` / `[E_EDIT_HASH_ECHO]`, file byte-identical, retry with bare content. Never generically strip `^[A-Za-z0-9]{3}│` — `Zz9│literal` stays valid.
+- **Deny, not strip (AA: A)** — `[E_WRITE_HASH_ECHO]` / `[E_EDIT_HASH_ECHO]`, file byte-identical, retry with bare content. Never generically strip `^[A-Za-z0-9]{3}│` (the 3-char width of this decision; anchors are 4 chars today) — `Zz9│literal` stays valid.
 - `write` guard lives in `src/write-hook.ts` (`tools/pre-execute`); `edit` guard lives in `src/hashline/anchor-pipeline.ts:applyEdit` admission before `verifyServedRange` (via `findEditHashEcho`).
 
 ## Considered Options
 
 - **E2 any-served-at-file** — any hash in served set at any line → catches reordered copies but false-positives on docs containing `Ab3│` where `Ab3` happens to be served elsewhere. Deferred.
-- **E3 generic strip** — `replace(/^[A-Za-z0-9]{3}│/, "")` on every `replacement_text` line — rejected, hides bug and corrupts legitimate `HASH│` literals in docs.
+- **E3 generic strip** — `replace(/^[A-Za-z0-9]{3}│/, "")` (the 3-char width of this decision) on every `replacement_text` line — rejected, hides bug and corrupts legitimate `HASH│` literals in docs.
 - **Silent strip+warn (B)** — `boundaryDups` precedent (one duplicated boundary line, intent clear) — rejected for `N`-line chains; stripping `aB3│bC4│cD5│text` one layer leaves `bC4│cD5│text` still polluted; file write is irreversible, better to fail-loud.
 - **Hide hashes (plain-text read + content anchors)** — rejected, deletes `served state` fact authority (ADR-0001), worsens duplicate `}` disambiguation and token cost (hash 3 vs line 30-60).
 

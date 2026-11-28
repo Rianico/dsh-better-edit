@@ -12,8 +12,8 @@ Revision: `ab713ddf1d76451139257f43761b282143957a30` (branch `audit/p0-61-canon-
 
 **#24 (issue: "partial hash prefixes copied into content"), as pinned pre-supersession** —
 `stripBarePrefixes` (`src/hashline/anchor-pipeline.ts:314-341`) rejected ANY `replace_with` line matching
-`HL_BARE_PREFIX_RE` (`^\s*[A-Za-z0-9]{3}│`, `src/hashline/hash-assign.ts:103`), regardless of whether the
-3-char prefix is an anchor of the target file: `stripped.length > 0` → `BadAnchorError` (`E_MALFORMED_ANCHOR`),
+`HL_BARE_PREFIX_RE` (`^\s*[A-Za-z0-9]{4}│` today; `{3}` at the width of this record — `src/hashline/hash-assign.ts`), regardless of whether the
+prefix is an anchor of the target file: `stripped.length > 0` → `BadAnchorError` (`E_MALFORMED_ANCHOR`),
 whole batch aborted, nothing written; the `matched` computation (:320) fed only the message
 (:326-329, incl. the `0 matched — verify literal 'HASH│' content` evidence). Pinned by
 `test/core/hashline-strict-input.test.ts` describe block "(issue #24)", incl. the tests
@@ -25,7 +25,7 @@ whole batch aborted, nothing written; the `matched` computation (:320) fed only 
 (reuse `E_SERVED_ECHO` semantics); literal `HASH│` content (`0 matched`) WRITES THROUGH UNCHANGED; on
 rejection, state whole-batch rejection + nothing written.
 
-The two texts are in direct conflict on exactly one input class: `replace_with` lines whose 3-char prefix is
+The two texts are in direct conflict on exactly one input class: `replace_with` lines whose anchor-shaped prefix is
 NOT in the file's anchor set (`0 matched`). #24: reject. #63: write through.
 
 ## The collision (file:line, pre-fix)

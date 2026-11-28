@@ -165,8 +165,8 @@ describe("hash-store — lifecycle slot wiring", () => {
   it("reopen after close preserves persisted rows", async () => {
     const store = await loadHashStore(workspace);
     const storePath = hashStorePath(workspace);
-    store.upsertSnapshot("/persisted.ts", contentChecksum("alpha\n"), 1, ["AAA"], "alpha\n");
-    expect(store.getSnapshot("/persisted.ts", "alpha\n")).toEqual(["AAA"]);
+    store.upsertSnapshot("/persisted.ts", contentChecksum("alpha\n"), 1, ["AAAA"], "alpha\n");
+    expect(store.getSnapshot("/persisted.ts", "alpha\n")).toEqual(["AAAA"]);
 
     attach(storePath, "agent-1");
     const detached = detachAgent("agent-1");
@@ -176,7 +176,7 @@ describe("hash-store — lifecycle slot wiring", () => {
     const reopened = await loadHashStore(workspace);
     expect(reopened).not.toBe(store);
     expect(handleIsOpen(reopened)).toBe(true);
-    expect(reopened.getSnapshot("/persisted.ts", "alpha\n")).toEqual(["AAA"]);
+    expect(reopened.getSnapshot("/persisted.ts", "alpha\n")).toEqual(["AAAA"]);
   });
 
   it("a failed open leaves the slot consistent", async () => {

@@ -30,7 +30,7 @@ async function withSpanMode<T>(mode: "hint" | "strict", run: () => Promise<T>): 
 
 /** Parse `hash│line` rows out of a read rendering into line text → anchor. */
 function anchorsByLine(text: string): Map<string, string> {
-  const rows = text.split("\n").filter((line) => /^[A-Za-z0-9]{3}│/.test(line));
+  const rows = text.split("\n").filter((line) => /^[A-Za-z0-9]{4}│/.test(line));
   return new Map(rows.map((row) => [row.split("│")[1]!, extractHash(row)]));
 }
 

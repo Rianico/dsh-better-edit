@@ -16,6 +16,7 @@ import type { ReadWindow } from "./file-view.js";
 import type { EditMode } from "./edit-mode.js";
 import { isRec, normalizeFilePath, rejectUnknownFields } from "./utils.js";
 import { DomainError } from "./domain-errors.js";
+import { ANCHOR_LEN } from "./hashline/geometry.js";
 
 export type { EditMode };
 
@@ -417,7 +418,7 @@ export function assertEditRequest(request: unknown): asserts request is Normaliz
       typeof item.replace_with !== "string"
     ) {
       throw new DomainError("E_BAD_PAYLOAD", {
-        message: `Edit request edits[${index}] must be { anchor_from, anchor_to, replace_with }: two bare 3-char anchors and the replacement text.`,
+        message: `Edit request edits[${index}] must be { anchor_from, anchor_to, replace_with }: two bare ${ANCHOR_LEN}-char anchors and the replacement text.`,
       });
     }
   }
@@ -454,12 +455,12 @@ export const replaceWithSchema = {
 
 export const anchorFromSchema = {
   type: "string",
-  description: "Bare 3-char hash anchor of the first range line (inclusive)",
+  description: `Bare ${ANCHOR_LEN}-char hash anchor of the first range line (inclusive)`,
 } as const;
 
 export const anchorToSchema = {
   type: "string",
-  description: "Bare 3-char hash anchor of the last range line (inclusive)",
+  description: `Bare ${ANCHOR_LEN}-char hash anchor of the last range line (inclusive)`,
 } as const;
 export const pathSchema = {
   type: "string",
