@@ -275,6 +275,14 @@ describe("toolview presentation — the cold-replay narrowers decline, never thr
     expect(narrowReadPresentation(readCard)).toEqual(readCard);
   });
 
+  it("accepts the null-oldText create arm", () => {
+    const createCard = {
+      diffs: [{ path: "t.txt", oldText: null, newText: "x\n" }],
+      presentationMeta: { version: 1, kind: "diff" as const },
+    };
+    expect(narrowEditPresentation(createCard)).toEqual(createCard);
+  });
+
   it("declines non-records and wrong kinds without throwing", () => {
     for (const input of [null, undefined, 42, "card", [], true]) {
       expect(narrowEditPresentation(input)).toBeUndefined();
