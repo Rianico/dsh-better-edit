@@ -574,17 +574,19 @@ describe("edit dry_run — engine and renderer seams", () => {
       const io = localIO();
       const sandbox = makeTestSandbox();
 
-      const preview = await withWorkspace(cwd, () =>
-        execute({
-          io,
-          items,
-          sessionKey: harness.sessionKey,
-          exec,
-          sandbox,
-          sandboxPolicy: undefined,
-          dryRun: true,
-        }),
-      );
+      const preview = (
+        await withWorkspace(cwd, () =>
+          execute({
+            io,
+            items,
+            sessionKey: harness.sessionKey,
+            exec,
+            sandbox,
+            sandboxPolicy: undefined,
+            dryRun: true,
+          }),
+        )
+      ).text;
       expect(preview, "the engine still answers with the diff").toContain("B");
       expect(await readFile(path, "utf-8"), "the engine must not write").toBe(content);
 

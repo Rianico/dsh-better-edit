@@ -270,14 +270,14 @@ export function setupIntegrationTest(cwd: string, io: FileIO = localIO()) {
         const tuples = edits.map(
           (e) => [e.anchor_from, e.anchor_to, e.replace_with] as [string, string, string],
         );
-        const text = await editTool.execute(
+        const value = (await editTool.execute(
           { path, edits: tuples } as unknown as never,
           {
             signal: new AbortController().signal,
             agent: { id: sessionKey, session: { id: sessionKey, header: { cwd } } },
           } as unknown as never,
-        );
-        return { content: [{ type: "text", text: String(text) }] };
+        )) as unknown as { text: string };
+        return { content: [{ type: "text", text: value.text }] };
       },
     } as unknown as ReturnType<typeof wrapTool>,
     undo_last_edit: wrapTool(buildUndoTool(io, sandbox), makeExecFor),

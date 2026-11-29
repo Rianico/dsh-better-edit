@@ -78,8 +78,47 @@ export function buildEditTool(io: FileIO, sandbox: FsSandboxController) {
       ...(sandbox.escalationModes.length > 0 ? sandbox.schemaFields() : {}),
     },
     output: {
-      schema: { type: "string" },
-      render: (_args, value) => [{ type: "text", text: value }],
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          text: { type: "string", required: true },
+          presentation: {
+            type: "object",
+            required: true,
+            additionalProperties: false,
+            properties: {
+              diffs: {
+                type: "array",
+                required: true,
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: {
+                    path: { type: "string", required: true },
+                    oldText: {
+                      oneOf: [{ type: "string" }, { type: "null" }],
+                      required: true,
+                    },
+                    newText: { type: "string", required: true },
+                  },
+                },
+              },
+              presentationMeta: {
+                type: "object",
+                required: true,
+                additionalProperties: false,
+                properties: {
+                  version: { type: "integer", required: true },
+                  kind: { type: "string", required: true },
+                },
+              },
+            },
+          },
+        },
+      },
+      render: (_args, value) => [{ type: "text", text: value.text }],
+      presentationMeta: (_args, value) => value.presentation,
     },
     async execute(args, exec) {
       return withWorkspace(execCwd(exec), async () => {

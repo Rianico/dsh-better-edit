@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
+* **toolview:** emit replay-safe semantic metadata from `edit`/`read` — per-file `diffs` and a versioned `presentationMeta` the future slot view narrows on cold replay (#246)
 * **lifecycle:** public releaseHashStore + root dispose (T4) (#237)
 * **lifecycle:** attach agents on tool calls, detach on dispose (T3) (#237)
 * **lifecycle:** wire per-store slots into the store map (T2) (#237)

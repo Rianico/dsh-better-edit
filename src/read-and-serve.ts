@@ -11,7 +11,7 @@
 import { abortIf } from "./utils.js";
 import { readView } from "./file-view.js";
 import { canon } from "./hashline/hash-assign.js";
-import { splitLines } from "./utils.js";
+import { splitLines, visLines } from "./utils.js";
 import { getAutoGuessFooter } from "./fs-bridge.js";
 import { HASH_SPACE, isPromotableAnchorSpaceExhaustion } from "./hashline/hash-assign.js";
 import { formatReadWarning } from "./domain-errors.js";
@@ -86,6 +86,10 @@ export interface ReadAndServeResult {
   served: ServedRow[];
   hadUtf8DecodeErrors: boolean;
   absolutePath: string;
+  /** The normalized whole-file text the rendered rows were cut from. */
+  normalized: string;
+  /** The visible line count of `normalized`, so a card can number its own rows. */
+  totalLines: number;
 }
 
 /**
@@ -218,6 +222,8 @@ export async function readAndServe(
     served: view.served,
     hadUtf8DecodeErrors: view.hadUtf8DecodeErrors,
     absolutePath: view.absolutePath,
+    normalized: view.normalized,
+    totalLines: visLines(view.normalized).length,
     warning,
   };
 }
