@@ -1,0 +1,79 @@
+/**
+ * Browser-safe edit-card model: the key/priority decision, the chat/details row caps, the
+ * render-site labels, and the pure metadata-to-DiffBlock mapping. No host or React import, so
+ * the client bundle carries only this module and the narrowers it reuses.
+ */
+import { narrowEditPresentation } from "../presentation-meta.js";
+
+export const EDIT_TOOLVIEW_KEY = "edit";
+
+/**
+ * Cell shadowing rank (x-slots): ascending, default 0, the LOWEST live entry renders, and a
+ * second registration at the same key + priority throws. The host FileMutationRow takes the
+ * default 0, so -1 shadows it for the `edit` wire name; a distinct key would never render.
+ */
+export const EDIT_TOOLVIEW_PRIORITY = -1;
+
+export const EDIT_TOOLVIEW_REGISTRATION = {
+  name: "tool.call.toolview",
+  key: EDIT_TOOLVIEW_KEY,
+  priority: EDIT_TOOLVIEW_PRIORITY,
+} as const;
+
+export const CHAT_DIFF_MAX_LINES = 9;
+export const DETAILS_DIFF_MAX_LINES = 16;
+
+export interface DiffHunk {
+  path: string;
+  oldText: string | null;
+  newText: string;
+}
+
+export interface DiffBlockLabels {
+  codeLabel: string;
+  wrapLabel: string;
+  unwrapLabel: string;
+  copy: string;
+  copied: string;
+  collapseAria: string;
+  expandAria: (hidden: number) => string;
+  collapse: string;
+  expand: (hidden: number) => string;
+}
+
+export const EDIT_DIFF_LABELS: DiffBlockLabels = {
+  codeLabel: "text",
+  wrapLabel: "Wrap lines",
+  unwrapLabel: "No wrap",
+  copy: "Copy",
+  copied: "Copied",
+  collapseAria: "Collapse the diff",
+  expandAria: (hidden) => `Expand ${hidden} hidden diff lines`,
+  collapse: "Collapse",
+  expand: (hidden) => `Show ${hidden} more diff lines`,
+};
+
+export type EditCardSurface = "chat" | "details";
+
+export interface EditCardModel {
+  diffs: DiffHunk[];
+  maxLines: number;
+}
+
+/** Map persisted `edit` metadata to DiffBlock props; `undefined` declines to the generic row. */
+export function editCardModel(
+  meta: unknown,
+  surface: EditCardSurface = "chat",
+): EditCardModel | undefined {
+  const presentation = narrowEditPresentation(meta);
+  if (presentation === undefined || presentation.diffs.length === 0) return undefined;
+  return {
+    diffs: presentation.diffs,
+    maxLines: surface === "details" ? DETAILS_DIFF_MAX_LINES : CHAT_DIFF_MAX_LINES,
+  };
+}
+
+/** True when an `edit` result has no renderable card and must take the generic/pending path. */
+export function declinesEditCard(meta: unknown): boolean {
+  return editCardModel(meta) === undefined;
+}

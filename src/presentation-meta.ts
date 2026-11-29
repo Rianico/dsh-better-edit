@@ -9,8 +9,9 @@
  * @module dsh-better-edit/presentation-meta
  */
 
-import { MAX_READ_LINE_BYTES } from "./constants.js";
-import { isRec } from "./utils.js";
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 export const PRESENTATION_META_VERSION = 1;
 
@@ -71,16 +72,16 @@ function narrowPresentationMeta(
   input: unknown,
   kind: PresentationKind,
 ): PresentationMeta | undefined {
-  if (!isRec(input)) return undefined;
+  if (!isRecord(input)) return undefined;
   const meta = input.presentationMeta;
-  if (!isRec(meta)) return undefined;
+  if (!isRecord(meta)) return undefined;
   if (meta.version !== PRESENTATION_META_VERSION) return undefined;
   if (meta.kind !== kind) return undefined;
   return { version: PRESENTATION_META_VERSION, kind };
 }
 
 function narrowDiff(input: unknown): DiffHunk | undefined {
-  if (!isRec(input)) return undefined;
+  if (!isRecord(input)) return undefined;
   const { path, oldText, newText } = input;
   if (typeof path !== "string") return undefined;
   if (oldText !== null && typeof oldText !== "string") return undefined;
@@ -89,7 +90,7 @@ function narrowDiff(input: unknown): DiffHunk | undefined {
 }
 
 function narrowLine(input: unknown): ReadLine | undefined {
-  if (!isRec(input)) return undefined;
+  if (!isRecord(input)) return undefined;
   const { number, text } = input;
   if (typeof number !== "number" || !Number.isInteger(number) || number < 1) return undefined;
   if (typeof text !== "string") return undefined;
@@ -99,7 +100,7 @@ function narrowLine(input: unknown): ReadLine | undefined {
 export function narrowEditPresentation(input: unknown): EditPresentation | undefined {
   try {
     const presentationMeta = narrowPresentationMeta(input, "diff");
-    if (presentationMeta === undefined || !isRec(input)) return undefined;
+    if (presentationMeta === undefined || !isRecord(input)) return undefined;
     const rawDiffs = input.diffs;
     if (!Array.isArray(rawDiffs)) return undefined;
     const diffs: DiffHunk[] = [];
@@ -117,7 +118,7 @@ export function narrowEditPresentation(input: unknown): EditPresentation | undef
 export function narrowReadPresentation(input: unknown): ReadPresentation | undefined {
   try {
     const presentationMeta = narrowPresentationMeta(input, "read");
-    if (presentationMeta === undefined || !isRec(input)) return undefined;
+    if (presentationMeta === undefined || !isRecord(input)) return undefined;
     const { label, totalLines, lang } = input;
     if (typeof label !== "string") return undefined;
     if (typeof totalLines !== "number" || !Number.isInteger(totalLines) || totalLines < 0) {
@@ -187,7 +188,7 @@ export function langForPath(path: string): string | undefined {
 }
 
 /** `text` cut to at most `maxBytes` UTF-8 bytes on a code-point boundary. */
-export function capReadLine(text: string, maxBytes = MAX_READ_LINE_BYTES): string {
+export function capReadLine(text: string, maxBytes: number): string {
   if (Buffer.byteLength(text, "utf-8") <= maxBytes) return text;
   let bytes = 0;
   let capped = "";

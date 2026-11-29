@@ -14,6 +14,7 @@ import { READ_DESCRIPTION } from "./prompts.js";
 import { normalizeEncoding, SUPPORTED_ENCODINGS_LABEL } from "./encoding.js";
 import { DomainError } from "./domain-errors.js";
 import { MAX_READ_WINDOWS } from "./file-view.js";
+import { MAX_READ_LINE_BYTES } from "./constants.js";
 import { buildReadPresentation, capReadLine, langForPath } from "./presentation-meta.js";
 import { visLines } from "./utils.js";
 
@@ -151,7 +152,7 @@ export function buildReadTool(io: FileIO) {
           .filter((row) => row.position < totalLines)
           .map((row) => ({
             number: row.position + 1,
-            text: capReadLine(fileLines[row.position] ?? ""),
+            text: capReadLine(fileLines[row.position] ?? "", MAX_READ_LINE_BYTES),
           }));
         const lang = langForPath(rawPath);
         const presentation = buildReadPresentation({

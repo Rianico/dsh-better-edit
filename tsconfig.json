@@ -26,5 +26,11 @@
     "verbatimModuleSyntax": true
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["test", "node_modules", "lib"]
+  "exclude": [
+    "test",
+    "node_modules",
+    "lib",
+    "src/client/index.ts",
+    "src/client/host-primitives.d.ts"
+  ]
 }

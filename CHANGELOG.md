@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
+* **toolview:** register the `edit` DiffBlock card on a loader-wrapped web-client bundle (key `edit`, shadowing priority `-1`, 9-row chat cap), with the pure `editCardModel` seam and its decline-to-generic rule; the live-DOM screenshot is deferred to an operator-run 0.2.1-rc.2 check (T4, #245). (#247)
 * **toolview:** emit replay-safe semantic metadata from `edit`/`read` — per-file `diffs` and a versioned `presentationMeta` the future slot view narrows on cold replay (#246)
 * **lifecycle:** public releaseHashStore + root dispose (T4) (#237)
 * **lifecycle:** attach agents on tool calls, detach on dispose (T3) (#237)
