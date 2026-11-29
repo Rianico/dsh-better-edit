@@ -158,6 +158,23 @@ describe("toolview presentation — the canonical value carries the card source"
     });
   });
 
+  it("a read derives yaml from the yaml extension", async () => {
+    await withTempFile("t.yaml", "a: 1\n", async ({ cwd }) => {
+      const io = localIO();
+      const read = buildReadTool(io) as unknown as CardTool;
+      const args = { path: "t.yaml" };
+
+      const value = await read.execute(args, makeExec(cwd, "test-session")(args));
+      expect(narrowReadPresentation(projectMeta(read, args, value))).toEqual({
+        label: "t.yaml",
+        lines: [{ number: 1, text: "a: 1" }],
+        totalLines: 1,
+        lang: "yaml",
+        presentationMeta: { version: 1, kind: "read" },
+      });
+    });
+  });
+
   it("an empty file projects no content rows", async () => {
     await withTempFile("empty.txt", "", async ({ cwd }) => {
       const io = localIO();

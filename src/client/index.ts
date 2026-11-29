@@ -1,11 +1,18 @@
 /**
- * Browser half of dsh-better-edit: registers the `edit` toolview so T1's persisted metadata
- * renders the host DiffBlock on live and cold-replay paths. The host supplies React and the
- * UI primitives; this bundle externalizes both.
+ * Browser half of dsh-better-edit: registers the `edit` and `read` toolviews so T1's persisted
+ * metadata renders the host DiffBlock/ReadBlock on live and cold-replay paths. The host supplies
+ * React and the UI primitives; this bundle externalizes both.
  */
 import { createElement, type ReactElement } from "react";
-import { DiffBlock, diffTotals } from "@deepseek-ai/dsh-client-ui-primitives";
-import { EDIT_DIFF_LABELS, EDIT_TOOLVIEW_REGISTRATION, editCardModel } from "./toolview.js";
+import { DiffBlock, ReadBlock, diffTotals } from "@deepseek-ai/dsh-client-ui-primitives";
+import {
+  EDIT_DIFF_LABELS,
+  EDIT_TOOLVIEW_REGISTRATION,
+  READ_BLOCK_LABELS,
+  READ_TOOLVIEW_REGISTRATION,
+  editCardModel,
+  readCardModel,
+} from "./toolview.js";
 
 export const inject = ["slots"];
 
@@ -39,12 +46,12 @@ function contentText(block: unknown): string {
   return parts.join("\n");
 }
 
-function genericRow(props: ToolviewProps): ReactElement {
+function genericRow(props: ToolviewProps, emptyLabel: "edit" | "read"): ReactElement {
   const text = contentText(props.block);
   return createElement(
     "div",
     { className: "dsh-better-edit-toolview" },
-    text === "" ? createElement("span", null, "edit") : createElement("pre", null, text),
+    text === "" ? createElement("span", null, emptyLabel) : createElement("pre", null, text),
   );
 }
 
@@ -69,12 +76,40 @@ function EditToolview(props: ToolviewProps): ReactElement {
       );
     }
   }
-  return genericRow(props);
+  return genericRow(props, "edit");
+}
+
+function ReadToolview(props: ToolviewProps): ReactElement {
+  if (props.phase === "result" && isRecord(props.block) && props.block.isError !== true) {
+    const model = readCardModel(props.block.meta);
+    if (model !== undefined) {
+      return createElement(
+        "div",
+        { className: "dsh-better-edit-read" },
+        createElement(ReadBlock, {
+          label: model.label,
+          lines: model.lines,
+          labels: READ_BLOCK_LABELS,
+          totalLines: model.totalLines,
+          ...(model.lang === undefined ? {} : { lang: model.lang }),
+          maxLines: model.maxLines,
+        }),
+      );
+    }
+  }
+  return genericRow(props, "read");
 }
 
 export function apply(ctx: ToolviewContext): () => void {
-  const dispose = ctx.slots.inject(EDIT_TOOLVIEW_REGISTRATION.name, () =>
-    ctx.slots.register(EDIT_TOOLVIEW_REGISTRATION, EditToolview),
-  );
-  return () => dispose();
+  const disposers = [
+    ctx.slots.inject(EDIT_TOOLVIEW_REGISTRATION.name, () =>
+      ctx.slots.register(EDIT_TOOLVIEW_REGISTRATION, EditToolview),
+    ),
+    ctx.slots.inject(READ_TOOLVIEW_REGISTRATION.name, () =>
+      ctx.slots.register(READ_TOOLVIEW_REGISTRATION, ReadToolview),
+    ),
+  ];
+  return () => {
+    for (const dispose of disposers) dispose();
+  };
 }

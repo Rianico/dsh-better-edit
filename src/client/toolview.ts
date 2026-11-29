@@ -1,9 +1,9 @@
 /**
- * Browser-safe edit-card model: the key/priority decision, the chat/details row caps, the
- * render-site labels, and the pure metadata-to-DiffBlock mapping. No host or React import, so
- * the client bundle carries only this module and the narrowers it reuses.
+ * Browser-safe card models: the key/priority decisions, the chat/details row caps, the render-site
+ * labels, and the pure metadata-to-DiffBlock/ReadBlock mappings. No host or React import, so the
+ * client bundle carries only this module and the narrowers it reuses.
  */
-import { narrowEditPresentation } from "../presentation-meta.js";
+import { narrowEditPresentation, narrowReadPresentation } from "../presentation-meta.js";
 
 export const EDIT_TOOLVIEW_KEY = "edit";
 
@@ -76,4 +76,81 @@ export function editCardModel(
 /** True when an `edit` result has no renderable card and must take the generic/pending path. */
 export function declinesEditCard(meta: unknown): boolean {
   return editCardModel(meta) === undefined;
+}
+
+export const READ_TOOLVIEW_KEY = "read";
+
+/**
+ * Same rank rule as edit: the built-in read row takes the default 0, so -1 shadows it for the
+ * `read` wire name at the same key.
+ */
+export const READ_TOOLVIEW_PRIORITY = -1;
+
+export const READ_TOOLVIEW_REGISTRATION = {
+  name: "tool.call.toolview",
+  key: READ_TOOLVIEW_KEY,
+  priority: READ_TOOLVIEW_PRIORITY,
+} as const;
+
+export const CHAT_READ_MAX_LINES = 8;
+export const DETAILS_READ_MAX_LINES = 16;
+
+export interface ReadLine {
+  number: number;
+  text: string;
+}
+
+export interface ReadBlockLabels {
+  codeLabel: string;
+  wrapLabel: string;
+  unwrapLabel: string;
+  window: (shown: number, total: number) => string;
+  copy: string;
+  copied: string;
+  collapseAria: string;
+  expandAria: (hidden: number) => string;
+  collapse: string;
+  expand: (hidden: number) => string;
+}
+
+export const READ_BLOCK_LABELS: ReadBlockLabels = {
+  codeLabel: "text",
+  wrapLabel: "Wrap lines",
+  unwrapLabel: "No wrap",
+  window: (shown, total) => `showing ${shown} of ${total} lines`,
+  copy: "Copy",
+  copied: "Copied",
+  collapseAria: "Collapse the read",
+  expandAria: (hidden) => `Expand ${hidden} hidden lines`,
+  collapse: "Collapse",
+  expand: (hidden) => `Show ${hidden} more lines`,
+};
+
+export interface ReadCardModel {
+  label: string;
+  lines: ReadLine[];
+  totalLines: number;
+  lang?: string;
+  maxLines: number;
+}
+
+/** Map persisted `read` metadata to ReadBlock props; `undefined` declines to the generic row. */
+export function readCardModel(
+  meta: unknown,
+  surface: EditCardSurface = "chat",
+): ReadCardModel | undefined {
+  const presentation = narrowReadPresentation(meta);
+  if (presentation === undefined || presentation.lines.length === 0) return undefined;
+  return {
+    label: presentation.label,
+    lines: presentation.lines,
+    totalLines: presentation.totalLines,
+    ...(presentation.lang === undefined ? {} : { lang: presentation.lang }),
+    maxLines: surface === "details" ? DETAILS_READ_MAX_LINES : CHAT_READ_MAX_LINES,
+  };
+}
+
+/** True when a `read` result has no renderable card and must take the generic/pending path. */
+export function declinesReadCard(meta: unknown): boolean {
+  return readCardModel(meta) === undefined;
 }
