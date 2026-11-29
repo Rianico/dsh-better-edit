@@ -305,12 +305,15 @@ The ANCHOR derives from the line's RAW bytes → `xxHash32` → `A-Za-z0-9` 3-ch
 
 dsh resolves `agent → preset → global`; built-ins live on preset. Plugin via `cordis.patch.yml`: at `agent/created` registers `read/edit` on agent layer (shadows, auto-unwinds); `write` stays with `pre-execute` guard + `post-execute` auto-read.
 
+In the dsh Web client, `edit`/`read` results also render as inline diff and file cards through the keyed `tool.call.toolview` slot. The card is derived from persisted result metadata, so a cold history replay re-renders it identically; the browser bundle (`lib/client.js`) is built by `pnpm run build`, with React and the host UI primitives supplied by the host. A live-DOM screenshot against a restored `0.2.1-rc.2` web profile is an operator-run follow-up (#245, #25).
+
 ## Project Structure
 
 ```
 dsh-better-edit/
 ├── src/hashline/     # hash + served core
 ├── src/tool-*.ts     # read / edit / undo
+├── src/client/       # web-client toolview bundle
 ├── src/served-store.ts # SQLite store
 ├── benchmark/corpus/ # 103-line fixture
 ├── test/             # 108 files, 1222 tests

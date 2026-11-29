@@ -31,6 +31,7 @@ All notable changes to this project will be documented in this file.
 
 ### Documentation
 
+* **toolview:** record the B1 inline diff/read card decision (ADR-0058), the one-row-per-variant extension checklist, and the decline-safety matrix; note the deferred operator-run live-DOM screenshot (T4, #245 / #25). (#249)
 * **lifecycle:** record the store lifecycle port (T5) (#237)
 
 ## [1.3.1] - 2026-11-26

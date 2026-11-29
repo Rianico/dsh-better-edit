@@ -12,6 +12,7 @@ import {
   READ_TOOLVIEW_REGISTRATION,
   editCardModel,
   readCardModel,
+  resultBlock,
 } from "./toolview.js";
 
 export const inject = ["slots"];
@@ -56,8 +57,9 @@ function genericRow(props: ToolviewProps, emptyLabel: "edit" | "read"): ReactEle
 }
 
 function EditToolview(props: ToolviewProps): ReactElement {
-  if (props.phase === "result" && isRecord(props.block) && props.block.isError !== true) {
-    const model = editCardModel(props.block.meta);
+  const block = resultBlock(props.phase, props.block);
+  if (block !== undefined) {
+    const model = editCardModel(block.meta);
     if (model !== undefined) {
       const totals = diffTotals(model.diffs);
       return createElement(
@@ -80,8 +82,9 @@ function EditToolview(props: ToolviewProps): ReactElement {
 }
 
 function ReadToolview(props: ToolviewProps): ReactElement {
-  if (props.phase === "result" && isRecord(props.block) && props.block.isError !== true) {
-    const model = readCardModel(props.block.meta);
+  const block = resultBlock(props.phase, props.block);
+  if (block !== undefined) {
+    const model = readCardModel(block.meta);
     if (model !== undefined) {
       return createElement(
         "div",

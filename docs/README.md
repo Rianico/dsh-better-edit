@@ -2,14 +2,15 @@
 
 Start here when you need the repository's decision record, not the API docs.
 
-| Document                                                     | What it answers                                                                                                   |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| [`adr/`](adr/)                                               | Why a behavior exists. Numbered decision records, newest first by number.                                         |
-| [`absorption-plan.md`](absorption-plan.md)                   | What was absorbed from `pi-better-edit`, per commit and per lane.                                                 |
-| [`divergence-from-upstream.md`](divergence-from-upstream.md) | Where this repo intentionally differs from upstream, with a stable `D-*` register and reproduction commands.      |
-| [`dsh-unique-design.md`](dsh-unique-design.md)               | Designs this repo owns because the host is dsh: ownership, reclaim, guidance, fs policy, encoding, store tenancy. |
-| [`specs/`](specs/)                                           | Research and architecture notes that feed ADRs (encoding, store tenancy, install isolation).                      |
-| [`agents/`](agents/)                                         | Toolchain, issue tracker, triage labels, and the environment snapshot.                                            |
+| Document                                                             | What it answers                                                                                                   |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| [`adr/`](adr/)                                                       | Why a behavior exists. Numbered decision records, newest first by number.                                         |
+| [`absorption-plan.md`](absorption-plan.md)                           | What was absorbed from `pi-better-edit`, per commit and per lane.                                                 |
+| [`divergence-from-upstream.md`](divergence-from-upstream.md)         | Where this repo intentionally differs from upstream, with a stable `D-*` register and reproduction commands.      |
+| [`dsh-unique-design.md`](dsh-unique-design.md)                       | Designs this repo owns because the host is dsh: ownership, reclaim, guidance, fs policy, encoding, store tenancy. |
+| [`specs/`](specs/)                                                   | Research and architecture notes that feed ADRs (encoding, store tenancy, install isolation).                      |
+| [`toolview-extension-checklist.md`](toolview-extension-checklist.md) | How to add a new inline diff/read card variant on the shared client scaffold (key, metadata, branch, tests).      |
+| [`agents/`](agents/)                                                 | Toolchain, issue tracker, triage labels, and the environment snapshot.                                            |
 
 The top-level `README.md` is user-facing. `GLOSSARY.md` is the shared vocabulary.
 

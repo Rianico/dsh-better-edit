@@ -154,3 +154,12 @@ export function readCardModel(
 export function declinesReadCard(meta: unknown): boolean {
   return readCardModel(meta) === undefined;
 }
+
+/** The settled, non-error result block, or undefined when the row must take the generic path. */
+export function resultBlock(phase: string, block: unknown): Record<string, unknown> | undefined {
+  if (phase !== "result") return undefined;
+  if (typeof block !== "object" || block === null || Array.isArray(block)) return undefined;
+  const record = block as Record<string, unknown>;
+  if (record.isError === true) return undefined;
+  return record;
+}
