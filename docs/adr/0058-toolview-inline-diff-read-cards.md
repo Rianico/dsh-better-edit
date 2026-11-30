@@ -92,12 +92,17 @@ making old records safe.
   `require("@deepseek-ai/dsh-client-ui-primitives")` resolve through the host module system (the
   first-party `dsh-client-ui-trajectory` bundle uses the same bare requires), the factory executes,
   `apply` registers both keys at rank `-1`, and the host atoms render. Keys, ranks, the
-  phase/decline rule, and the externalized React/primitives decision are unchanged.
-- **Why the false negative.** Two probe traps, not a registration fault. Tool rows stay hidden
-  until the per-turn process toggle is expanded: clicking `button[data-turn-process]` with
-  `aria-expanded="false"` (labelled "Completed in Ns") clears `data-turn-process-hidden` /
-  `hidden="until-found"` on the flow items, and the inner `button.O_Ebla_title` activity groups
-  ("Edited files" / "Searched code, ran commands, read files") are not enough. While collapsed the
+  phase/decline rule, and the externalized React/primitives decision are unchanged. The durable
+  readings behind this bullet — bundle hash, boot proof, the two-level reveal recipe, and the session
+  A/B DOM excerpts — live in
+  [`docs/evidence/2026-11-30-toolview-live-verification.md`](../evidence/2026-11-30-toolview-live-verification.md).
+- **Why the false negative.** Two probe traps, not a registration fault. Tool rows sit behind a
+  two-level disclosure that needs both toggles, turn process first: clicking
+  `button[data-turn-process]` with `aria-expanded="false"` (labelled "Completed in Ns") clears
+  `data-turn-process-hidden` / `hidden="until-found"` on the flow items, and the inner
+  `button.O_Ebla_title` activity groups ("Edited files" / "Searched code, ran commands, read files")
+  are a required second click — their body stays `hidden="until-found"` until its own group is
+  expanded, so turn process alone is not enough. While either level is collapsed the
   card is in the DOM but `checkVisibility()` is `false` (collapsed ancestors also carry
   `content-visibility: hidden; height: 0`) and `elementFromPoint()` hits the assistant markdown.
   And opening a session needs a real click on `div[role=treeitem][data-row-key^="session:"]`;
@@ -106,10 +111,10 @@ making old records safe.
   section.
 - **View markers (new, additive).** Every rendered root carries
   `data-dsh-better-edit-view="diff" | "read" | "generic"` (`TOOLVIEW_VIEW_ATTRIBUTE` /
-  `TOOLVIEW_VIEW_MARKERS` in `src/client/toolview.ts`). `generic` proves the view mounted and
-  declined; the attribute's absence proves it never mounted. The rationale is verifiability, not
-  styling: class names are unchanged, and the persisted metadata contract is unchanged
-  (`src/presentation-meta.ts` remains the version owner).
+  `TOOLVIEW_VIEW_MARKERS` in `src/client/toolview.ts`). `generic` marks a row that mounted without a
+  card (a pending phase or a declined result); the attribute's absence proves it never mounted. The
+  rationale is verifiability, not styling: class names are unchanged, and the persisted metadata
+  contract is unchanged (`src/presentation-meta.ts` remains the version owner).
 - **Consequence update.** The earlier operator-run follow-up bullet is satisfied: the live check
   ran on 2026-11-30 (see the checklist's "Live verification (pinned `0.2.1-rc.2`)"), so no
   screenshot claim is outstanding for this lane.

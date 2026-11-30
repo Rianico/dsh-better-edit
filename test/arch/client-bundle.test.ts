@@ -4,8 +4,8 @@
  * shipped: the `window.__ModuleLoader__` wrapper, BOTH toolview registrations (`edit`, `read`) at
  * one shadowing rank, a dependency-free graph, `require(...)` calls for React and the UI primitives
  * instead of inlined copies, and the `data-dsh-better-edit-view` marker hoisted to one const and
- * referenced once per card branch (diff, read, generic), so the live checklist can tell a declined
- * row from a view that never mounted.
+ * referenced once per card branch (diff, read, generic), so the live checklist can tell a row that
+ * mounted without a card from a view that never mounted.
  *
  * Live-DOM screenshot against a restored 0.2.1-rc.2 web profile is deferred to an operator-run
  * follow-up recorded in T4 (#245); this test asserts the bundle contract instead.

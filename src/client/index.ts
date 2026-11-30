@@ -49,6 +49,11 @@ function contentText(block: unknown): string {
   return parts.join("\n");
 }
 
+/**
+ * The generic row, drawn both for a non-result phase (`preparing`/`start`) and for a settled result
+ * the card model declines (error, empty payload, unknown version), so the `generic` view marker
+ * cannot tell those apart: it proves only that the row mounted without a card.
+ */
 function genericRow(props: ToolviewProps, emptyLabel: "edit" | "read"): ReactElement {
   const text = contentText(props.block);
   return createElement(
