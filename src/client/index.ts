@@ -10,6 +10,8 @@ import {
   EDIT_TOOLVIEW_REGISTRATION,
   READ_BLOCK_LABELS,
   READ_TOOLVIEW_REGISTRATION,
+  TOOLVIEW_VIEW_ATTRIBUTE,
+  TOOLVIEW_VIEW_MARKERS,
   editCardModel,
   readCardModel,
   resultBlock,
@@ -51,7 +53,10 @@ function genericRow(props: ToolviewProps, emptyLabel: "edit" | "read"): ReactEle
   const text = contentText(props.block);
   return createElement(
     "div",
-    { className: "dsh-better-edit-toolview" },
+    {
+      className: "dsh-better-edit-toolview",
+      [TOOLVIEW_VIEW_ATTRIBUTE]: TOOLVIEW_VIEW_MARKERS.generic,
+    },
     text === "" ? createElement("span", null, emptyLabel) : createElement("pre", null, text),
   );
 }
@@ -64,7 +69,10 @@ function EditToolview(props: ToolviewProps): ReactElement {
       const totals = diffTotals(model.diffs);
       return createElement(
         "div",
-        { className: "dsh-better-edit-diff" },
+        {
+          className: "dsh-better-edit-diff",
+          [TOOLVIEW_VIEW_ATTRIBUTE]: TOOLVIEW_VIEW_MARKERS.diff,
+        },
         createElement(
           "div",
           { className: "dsh-better-edit-diff-totals" },
@@ -88,7 +96,10 @@ function ReadToolview(props: ToolviewProps): ReactElement {
     if (model !== undefined) {
       return createElement(
         "div",
-        { className: "dsh-better-edit-read" },
+        {
+          className: "dsh-better-edit-read",
+          [TOOLVIEW_VIEW_ATTRIBUTE]: TOOLVIEW_VIEW_MARKERS.read,
+        },
         createElement(ReadBlock, {
           label: model.label,
           lines: model.lines,

@@ -21,6 +21,10 @@ One scaffold serves every variant; adding one is four steps.
 - File pointers: `EDIT_TOOLVIEW_PRIORITY` / `READ_TOOLVIEW_PRIORITY` in
   `src/client/toolview.ts`; the `apply` rows in `src/client/index.ts`.
 - Cold replay re-derives from persisted metadata identically; never depend on live call state.
+- Every variant MUST set `data-dsh-better-edit-view` on its root — `diff`, `read`, or `generic`
+  (`TOOLVIEW_VIEW_ATTRIBUTE` / `TOOLVIEW_VIEW_MARKERS` in `src/client/toolview.ts`). The marker is
+  the only way a live check can tell "declined to the generic row" from "never mounted"; class
+  names are not a substitute.
 
 ## Steps
 
@@ -33,7 +37,8 @@ One scaffold serves every variant; adding one is four steps.
 3. **Add the result-kind branch.** Add a pure `<x>CardModel(meta)` in `toolview.ts` that narrows
    through the variant's narrower and returns props or `undefined`, and a component in
    `src/client/index.ts` that renders the host atom for a settled non-error result and falls back
-   to the generic/pending row otherwise.
+   to the generic/pending row otherwise. Every branch that renders also sets its variant's marker
+   (`data-dsh-better-edit-view="<variant>"`) on the root.
 4. **Pin the tests.** Key + rank, chat/details caps, labels, mapping, the decline matrix (future
    version, foreign kind, non-record, throwing getter, empty payload, error result), and the
    bundle shape (`test/arch/client-bundle.test.ts`).
@@ -46,5 +51,28 @@ throw, never blank the row. `test/arch/toolview-decline-matrix.test.ts` is the m
 ## Build and verification
 
 `pnpm run build` emits one loader-wrapped `lib/client.js` (`window.__ModuleLoader__.load`), with
-React and the UI primitives externalized to the host. The live-DOM screenshot against a restored
-`0.2.1-rc.2` web profile is an operator-run follow-up (#245 / #25), not a CI gate.
+React and the UI primitives externalized to the host.
+
+### Live verification (pinned `0.2.1-rc.2`)
+
+Verified 2026-11-30 (#250): the operator check #245 / #25 deferred.
+
+- Boot the bundle and confirm `window.__ModuleLoader__.mode === "live"`,
+  `pendingQueue.length === 0`, and zero console errors.
+- Open the session with a real click on `div[role=treeitem][data-row-key^="session:"]`. A DOM
+  `.click()` on a workspace/tree parent is a silent no-op, and an unopened session yields zero
+  `dsh-better-edit` nodes — a probe fault, not a rendering failure.
+- Expand the turn-process toggle (`button[data-turn-process]` with `aria-expanded="false"`,
+  labelled "Completed in Ns"). It clears `data-turn-process-hidden` / `hidden="until-found"` on
+  the flow items and the rows become visible; the inner `button.O_Ebla_title` activity groups
+  ("Searched code, ran commands, read files" / "Edited files") do not reveal them on their own.
+  While collapsed the card is in the DOM but `checkVisibility()` is `false` (collapsed ancestors
+  also carry `content-visibility: hidden; height: 0`) and `elementFromPoint()` hits the assistant
+  markdown.
+- After a read and an edit, assert exactly one `[data-dsh-better-edit-view="read"]` and one
+  `[data-dsh-better-edit-view="diff"]`, both `checkVisibility() === true`; the ReadBlock banner
+  (text, title, numbered gutter) plus the "showing N of M" line when truncated, and the DiffBlock
+  `+n -n` totals, path header, del/add rows and fold.
+- Cold reload re-renders both cards identically from persisted metadata.
+- A `[data-dsh-better-edit-view="generic"]` row is a decline (old record or malformed payload),
+  NOT a registration failure; zero nodes mean the view never mounted (stale boot or wrong session).

@@ -70,7 +70,7 @@ making old records safe.
 - New variants are additive: a new key + optional metadata + a result branch + tests, with no new
   scaffold.
 - The live-DOM screenshot against a restored `0.2.1-rc.2` web profile is an operator-run follow-up
-  (#245 / #25), not a claim of this lane.
+  (#245 / #25); verified live on 2026-11-30 (#250 — see the amendment below).
 
 ## What this deliberately does not do
 
@@ -80,6 +80,39 @@ making old records safe.
   the same scaffold.
 - It does not revalidate persisted history against the output schema.
 - It does not move the upstream absorption cursor.
+
+## Amendment 2026-11-30 — live verification passes; view markers (#250)
+
+- **Outcome.** B1 is verified live on the pinned host (`0.2.1-rc.2`, profile `tview-245`) with a
+  client bundle byte-identical to the `lib/client.js` built from `2de0a36d`: the loader runs in
+  `live` mode with an empty pending queue and no console error, and a cold replay of session
+  `a602b296-f33c-4773-ba52-a4b3dd345c4a` renders one `div.dsh-better-edit-read` and one
+  `div.dsh-better-edit-diff` from persisted metadata alone. The #250 "zero nodes / externals throw"
+  report is **refuted**: `require("react")` and
+  `require("@deepseek-ai/dsh-client-ui-primitives")` resolve through the host module system (the
+  first-party `dsh-client-ui-trajectory` bundle uses the same bare requires), the factory executes,
+  `apply` registers both keys at rank `-1`, and the host atoms render. Keys, ranks, the
+  phase/decline rule, and the externalized React/primitives decision are unchanged.
+- **Why the false negative.** Two probe traps, not a registration fault. Tool rows stay hidden
+  until the per-turn process toggle is expanded: clicking `button[data-turn-process]` with
+  `aria-expanded="false"` (labelled "Completed in Ns") clears `data-turn-process-hidden` /
+  `hidden="until-found"` on the flow items, and the inner `button.O_Ebla_title` activity groups
+  ("Edited files" / "Searched code, ran commands, read files") are not enough. While collapsed the
+  card is in the DOM but `checkVisibility()` is `false` (collapsed ancestors also carry
+  `content-visibility: hidden; height: 0`) and `elementFromPoint()` hits the assistant markdown.
+  And opening a session needs a real click on `div[role=treeitem][data-row-key^="session:"]`;
+  a DOM `.click()` on a workspace/tree parent is a silent no-op, and an unopened session yields
+  zero `dsh-better-edit` nodes. Both traps are recorded in the checklist's live-verification
+  section.
+- **View markers (new, additive).** Every rendered root carries
+  `data-dsh-better-edit-view="diff" | "read" | "generic"` (`TOOLVIEW_VIEW_ATTRIBUTE` /
+  `TOOLVIEW_VIEW_MARKERS` in `src/client/toolview.ts`). `generic` proves the view mounted and
+  declined; the attribute's absence proves it never mounted. The rationale is verifiability, not
+  styling: class names are unchanged, and the persisted metadata contract is unchanged
+  (`src/presentation-meta.ts` remains the version owner).
+- **Consequence update.** The earlier operator-run follow-up bullet is satisfied: the live check
+  ran on 2026-11-30 (see the checklist's "Live verification (pinned `0.2.1-rc.2`)"), so no
+  screenshot claim is outstanding for this lane.
 
 ## References
 

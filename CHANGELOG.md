@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
+* **toolview:** mark rendered `edit`/`read` rows with `data-dsh-better-edit-view` (`diff`/`read`/`generic`) so a live check can tell a declined row from a never-mounted one; record the pinned-host live verification and its two probe traps (#250)
 * **toolview:** register the `read` ReadBlock card on the same loader-wrapped bundle (key `read`, shadowing priority `-1`, 8-row chat cap) with `readCardModel` label/lines/totalLines/lang and a decline-to-generic rule, plus the `yaml` language mapping. (#248)
 * **toolview:** register the `edit` DiffBlock card on a loader-wrapped web-client bundle (key `edit`, shadowing priority `-1`, 9-row chat cap), with the pure `editCardModel` seam and its decline-to-generic rule; the live-DOM screenshot is deferred to an operator-run 0.2.1-rc.2 check (T4, #245). (#247)
 * **toolview:** emit replay-safe semantic metadata from `edit`/`read` — per-file `diffs` and a versioned `presentationMeta` the future slot view narrows on cold replay (#246)

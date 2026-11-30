@@ -5,6 +5,15 @@
  */
 import { narrowEditPresentation, narrowReadPresentation } from "../presentation-meta.js";
 
+/**
+ * The DOM view markers: one attribute carrying which branch drew the row. `generic` proves the view
+ * mounted and declined, `diff`/`read` name the card, and the attribute's absence proves the view
+ * never mounted — the three-way distinction the live checklist's selector needs, because a declined
+ * row is otherwise a plain div indistinguishable from one whose view never mounted at all.
+ */
+export const TOOLVIEW_VIEW_ATTRIBUTE = "data-dsh-better-edit-view";
+export const TOOLVIEW_VIEW_MARKERS = { diff: "diff", read: "read", generic: "generic" } as const;
+export type ToolviewView = keyof typeof TOOLVIEW_VIEW_MARKERS;
 export const EDIT_TOOLVIEW_KEY = "edit";
 
 /**
