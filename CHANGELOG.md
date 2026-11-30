@@ -35,7 +35,7 @@ All notable changes to this project will be documented in this file.
 
 ### Documentation
 
-* **toolview:** record the B1 inline diff/read card decision (ADR-0059), the one-row-per-variant extension checklist, and the decline-safety matrix; note the deferred operator-run live-DOM screenshot (T4, #245 / #25). (#249)
+* **toolview:** record the B1 inline diff/read card decision (ADR-0059), the one-row-per-variant extension checklist, and the decline-safety matrix; note the deferred operator-run live-DOM screenshot (T4, #245 / #25). (#249) (#251)
 * **lifecycle:** record the store lifecycle port (T5) (#237)
 * **docs:** record the 4-char, digit-reserved, file-scoped anchor model — ADR-0058, the divergence ledger (`D-09` reclassified `ADAPTED-PORT`), the absorption-plan lane section, `AGENTS.md` and the guard inventory. (#244)
 
