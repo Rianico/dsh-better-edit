@@ -3,6 +3,8 @@ import { genDiff } from "./edit-diff.js";
 import { formatWarning } from "./domain-errors.js";
 import { truncateHead, formatSize } from "./file-view.js";
 import { clipLine } from "./utils.js";
+import { buildEditPresentation } from "./presentation-meta.js";
+import type { DiffHunk, EditPresentation } from "./presentation-meta.js";
 
 export type EditDetails = {
   diff: string;
@@ -20,6 +22,8 @@ export type EditDetails = {
   driftNotice?: string;
   /** A dry run: the diff is hypothetical and no anchor was served. */
   dryRun?: boolean;
+  /** The replayable card source: one hunk per edited file, empty for an all-noop batch. */
+  presentation: EditPresentation;
 };
 type TResult = {
   content: Array<{ type: "text"; text: string }>;
@@ -102,7 +106,13 @@ export function finalizeResult(input: FinalizeInput): string {
   return base;
 }
 
-export function finalizeToolResult(details: EditDetails): {
+/** The `EditDetails` fields `finalizeToolResult` reads; the card source is not one of them. */
+export type FinalizeToolResultInput = Pick<
+  EditDetails,
+  "diff" | "warnings" | "driftNotice" | "servedRows"
+>;
+
+export function finalizeToolResult(details: FinalizeToolResultInput): {
   content: Array<{ type: "text"; text: string }>;
   servedRows: ServedRow[] | undefined;
 } {
@@ -160,6 +170,7 @@ export function buildNoop(input: NoopInput): TResult {
       metrics,
       ...(warnings !== undefined && warnings.length > 0 ? { warnings } : {}),
       ...(driftNotice === undefined ? {} : { driftNotice }),
+      presentation: buildEditPresentation([]),
     },
   };
 }
@@ -221,6 +232,11 @@ export function buildBatchResult(sections: BatchSection[], dryRun = false): TRes
     .map((s) => s.driftNotice)
     .filter((d): d is string => d !== undefined && d.length > 0);
   const driftNotice = notices.length > 0 ? notices.join("\n\n") : undefined;
+  const presentationDiffs: DiffHunk[] = appliedFiles.map((s) => ({
+    path: s.path,
+    oldText: s.originalNormalized,
+    newText: s.result,
+  }));
 
   if (allNoop) {
     const text = dryRun
@@ -240,6 +256,7 @@ export function buildBatchResult(sections: BatchSection[], dryRun = false): TRes
         ...(warnings.length > 0 ? { warnings } : {}),
         ...(dryRun ? { dryRun: true, servedRows: [], servedByPath: [] } : {}),
         ...(driftNotice === undefined ? {} : { driftNotice }),
+        presentation: buildEditPresentation([]),
       },
     };
   }
@@ -290,6 +307,7 @@ export function buildBatchResult(sections: BatchSection[], dryRun = false): TRes
       servedRows: servedByPath.flatMap((e) => e.servedRows),
       servedByPath,
       ...(driftNotice === undefined ? {} : { driftNotice }),
+      presentation: buildEditPresentation(presentationDiffs),
     },
   };
 }

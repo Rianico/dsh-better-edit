@@ -27,6 +27,7 @@ import { saveUndo } from "./undo-edit.js";
 import { restoreEndings } from "./edit-diff.js";
 import { buildBatchResult } from "./edit-response.js";
 import type { BatchSection } from "./edit-response.js";
+import type { EditPresentation } from "./presentation-meta.js";
 import { getEncodingState, prepareForSave } from "./file-encoding-state.js";
 import type { EncodingMigration, FileEncodingState } from "./file-encoding-state.js";
 import { resolveEncodingMigrationConsent } from "./encoding-consent.js";
@@ -193,11 +194,17 @@ export async function persistUndoAndWrite(opts: PersistWriteOptions): Promise<Ap
   return appliedMigrations;
 }
 
+/** The canonical `edit` value: the model-facing text plus the replayable card source. */
+export interface EditExecutionResult {
+  text: string;
+  presentation: EditPresentation;
+}
+
 /**
  * Deep seam: execute the full mutation lifecycle.
  *
  * Owns: runFileEdits → branch (single/multi × noop/applied) → commit →
- * buildBatchResult → recordServedTruncated → return text.
+ * buildBatchResult → recordServedTruncated → return the canonical edit value.
  *
  * The tool layer (adapter) only validates and delegates; all
  * lifecycle branching concentrates here (locality). One interface serves N
@@ -219,7 +226,7 @@ export async function execute(opts: {
   dryRun?: boolean;
   /** Per-call encoding-migration consent from the payload (#209); absent means the config decides. */
   allowEncodingMigration?: EncodingMigrationConsent;
-}): Promise<string> {
+}): Promise<EditExecutionResult> {
   const { io, items, sessionKey, signal, exec, sandbox, sandboxPolicy, dryRun = false } = opts;
 
   const fileResult = await runFileEdits(io, items, { signal, sessionKey, dryRun });
@@ -312,7 +319,10 @@ export async function execute(opts: {
     if (fileResult.appliedCount === 0) {
       const built = buildBatchResult([toSection()], dryRun);
       const serveLanded = await publishServe(built);
-      return withServeNotice(built.content[0]!.text, serveLanded);
+      return {
+        text: withServeNotice(built.content[0]!.text, serveLanded),
+        presentation: built.details.presentation,
+      };
     }
     if (!dryRun) {
       const migrations = await persistUndoAndWrite({
@@ -334,7 +344,10 @@ export async function execute(opts: {
 
     const built = buildBatchResult([toSection()], dryRun);
     const serveLanded = await publishServe(built);
-    return withServeNotice(built.content[0]!.text, serveLanded);
+    return {
+      text: withServeNotice(built.content[0]!.text, serveLanded),
+      presentation: built.details.presentation,
+    };
   }
 
   if (fileResult.appliedCount === 0 && fileResult.noopCount > 0) {
@@ -360,5 +373,8 @@ export async function execute(opts: {
 
   const built = buildBatchResult([toSection()], dryRun);
   const serveLanded = await publishServe(built);
-  return withServeNotice(built.content[0]!.text, serveLanded);
+  return {
+    text: withServeNotice(built.content[0]!.text, serveLanded),
+    presentation: built.details.presentation,
+  };
 }

@@ -14,6 +14,9 @@ import { READ_DESCRIPTION } from "./prompts.js";
 import { normalizeEncoding, SUPPORTED_ENCODINGS_LABEL } from "./encoding.js";
 import { DomainError } from "./domain-errors.js";
 import { MAX_READ_WINDOWS } from "./file-view.js";
+import { MAX_READ_LINE_BYTES } from "./constants.js";
+import { buildReadPresentation, capReadLine, langForPath } from "./presentation-meta.js";
+import { visLines } from "./utils.js";
 
 import type { FileIO } from "./fs-bridge.js";
 import { renderTextWarning } from "./render-text-warning.js";
@@ -70,11 +73,45 @@ export function buildReadTool(io: FileIO) {
     output: {
       schema: {
         type: "object",
-        properties: { text: { type: "string", required: true }, warning: { type: "string" } },
+        properties: {
+          text: { type: "string", required: true },
+          warning: { type: "string" },
+          presentation: {
+            type: "object",
+            required: true,
+            additionalProperties: false,
+            properties: {
+              label: { type: "string", required: true },
+              totalLines: { type: "integer", required: true },
+              lang: { type: "string" },
+              lines: {
+                type: "array",
+                required: true,
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: {
+                    number: { type: "integer", required: true },
+                    text: { type: "string", required: true },
+                  },
+                },
+              },
+              presentationMeta: {
+                type: "object",
+                required: true,
+                additionalProperties: false,
+                properties: {
+                  version: { type: "integer", required: true },
+                  kind: { type: "string", required: true },
+                },
+              },
+            },
+          },
+        },
         additionalProperties: false,
       },
-      render: (_args, value) =>
-        renderTextWarning(value as { text: string; warning?: string } | string),
+      render: (_args, value) => renderTextWarning(value),
+      presentationMeta: (_args, value) => value.presentation,
     },
     async execute(args, exec) {
       return withWorkspace(execCwd(exec), async () => {
@@ -94,17 +131,38 @@ export function buildReadTool(io: FileIO) {
         assertReadRequest(canonical);
         const rawPath = canonical.path;
 
-        const { text, absolutePath, warning } = await readAndServe(io, rawPath, cwd, {
-          sessionKey,
-          signal,
-          offset: canonical.offset,
-          limit: canonical.limit,
-          windows: canonical.windows,
-          encoding: encoding as string | undefined,
-        });
+        const { text, absolutePath, warning, served, normalized, totalLines } = await readAndServe(
+          io,
+          rawPath,
+          cwd,
+          {
+            sessionKey,
+            signal,
+            offset: canonical.offset,
+            limit: canonical.limit,
+            windows: canonical.windows,
+            encoding: encoding as string | undefined,
+          },
+        );
         await io.emitObserved(absolutePath, exec, signal);
 
-        return warning ? { text, warning } : { text };
+        const fileLines = visLines(normalized);
+        const lines = [...served]
+          .sort((a, b) => a.position - b.position)
+          .filter((row) => row.position < totalLines)
+          .map((row) => ({
+            number: row.position + 1,
+            text: capReadLine(fileLines[row.position] ?? "", MAX_READ_LINE_BYTES),
+          }));
+        const lang = langForPath(rawPath);
+        const presentation = buildReadPresentation({
+          label: rawPath,
+          lines,
+          totalLines,
+          ...(lang === undefined ? {} : { lang }),
+        });
+
+        return warning ? { text, warning, presentation } : { text, presentation };
       });
     },
   });

@@ -12,6 +12,7 @@ import {
   lineHashesPure,
 } from "../../src/hashline/index.js";
 import { finalizeResult, type EditDetails } from "../../src/edit-response.js";
+import { buildEditPresentation } from "../../src/presentation-meta.js";
 
 function codeOfThrow(fn: () => unknown): string | undefined {
   try {
@@ -160,7 +161,12 @@ describe("structured error codes (#55 S1)", () => {
   });
 
   it("EditDetails accepts structured errCode/unservedKind", () => {
-    const details: EditDetails = { diff: "", errCode: "E_BAD_PAYLOAD", unservedKind: "boundary" };
+    const details: EditDetails = {
+      diff: "",
+      errCode: "E_BAD_PAYLOAD",
+      unservedKind: "boundary",
+      presentation: buildEditPresentation([]),
+    };
     expect(details.errCode).toBe("E_BAD_PAYLOAD");
   });
 });

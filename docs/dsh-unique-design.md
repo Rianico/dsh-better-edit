@@ -336,6 +336,36 @@ and drift. The mutation pipeline reads the evidence, never a second copy.
 **Evidence.** `src/hashline/served-evidence.ts`, `src/file-view.ts`, `src/session-view.ts`,
 ADR-0035, ADR-0037, ADR-0045.
 
+### U-17 Inline diff/read cards through the keyed toolview slot
+
+**Problem.** `edit`/`read` results reached the DSH Web chat as generic text. A live-only
+`presentResult` presenter is not part of the persisted log, so it regresses on cold history replay
+(#25).
+
+**Design.** T1 persists semantic metadata on the canonical result value (`diffs` for `edit`;
+`label`/`lines`/`totalLines`/`lang` for `read`, both behind a versioned `presentationMeta`). The
+browser half — `src/client/index.ts` plus the DOM-free `src/client/toolview.ts` — composes the host
+`DiffBlock`/`ReadBlock` atoms from that persisted metadata alone. There is no live-call dependency,
+so cold replay re-derives the identical card.
+
+**Invariants.**
+
+- The slot key is the wire tool name (`edit`, `read`); a distinct key never renders.
+- A numerically lower rank shadows the built-in row (the lowest live entry renders, and a second
+  registration at the same key + rank throws).
+- One browser entry and one DOM-free seam serve every variant; a new variant is one registration
+  row, not a new component or build.
+- Narrowing is defensive: an unknown/future version, a foreign kind, a malformed shape, or a
+  throwing getter declines and never throws.
+- preparing/start, error results, and an empty payload fall back to the persisted content text, so
+  no row is ever blanked.
+- The write-time output schema requires `presentation`, but persisted history is never revalidated
+  against it (ADR-0059).
+
+**Evidence.** `src/presentation-meta.ts`, `src/client/toolview.ts`, `src/client/index.ts`,
+ADR-0059, [`toolview-extension-checklist.md`](toolview-extension-checklist.md),
+`test/arch/toolview-decline-matrix.test.ts`, `test/arch/client-bundle.test.ts`.
+
 ## 8. Undo
 
 ### U-16 Undo as a transaction, at the edit's EOL, naming the abandoned codec
@@ -388,7 +418,7 @@ These are host-boundary decisions, not missing work. Revisit only with a new ADR
 | Bash view interception     | dsh owns the `bash` tool; this plugin shadows only file tools and a write hook. Intercepting bash would need a host event this plugin does not own. |
 | Search hook                | Same boundary: dsh's search surface is not this plugin's tool.                                                                                      |
 | pi-lens IO bridge          | pi-lens is a pi extension; dsh has no equivalent bridge service here.                                                                               |
-| TUI preview / presenter    | The dsh tool result is a string; the plugin does not own the TUI.                                                                                   |
+| TUI preview / presenter    | The plugin does not own the TUI presenter; the Web client is served separately through the keyed `tool.call.toolview` slot (ADR-0059).              |
 | Read expansion providers   | Would require an AST/symbol service in dsh; not present in the pinned host surface.                                                                 |
 | `text_ref` cut transaction | The downstream contract never absorbed the cut path; there is no `cut_intent` table or repair state.                                                |
 
