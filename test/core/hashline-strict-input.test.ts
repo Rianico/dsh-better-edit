@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { applyEdit, lineHashes, resEdit, type HTEdit } from "../../src/hashline/index.js";
-import { useTestHome } from "../support/fixtures.js";
-
-const home = useTestHome();
+import { applyEdit, lineHashesPure, resEdit, type HTEdit } from "../../src/hashline/index.js";
 
 describe("edit input validation", () => {
   it("rejects bare HASH| prefix in content with E_MALFORMED_ANCHOR", async () => {
     const file = "foo\nbar";
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const toolEdit: HTEdit = {
       anchor_from: hashes[0]!,
       anchor_to: hashes[0]!,
@@ -20,9 +17,9 @@ describe("edit input validation", () => {
 
   it("rejects array replace_with before patch-prefix validation", () => {
     const toolEdit: HTEdit = {
-      anchor_from: "ZZZ",
-      anchor_to: "ZZZ",
-      replace_with: ["+ZZZ:foo"],
+      anchor_from: "ZZZZ",
+      anchor_to: "ZZZZ",
+      replace_with: ["+ZZZZ:foo"],
     } as unknown as HTEdit;
     expect(() => resEdit(toolEdit)).toThrow(
       /must be a string with \\n line separators, not an array/i,
@@ -31,8 +28,8 @@ describe("edit input validation", () => {
 
   it("passes through numbered deletion rows as literal content", () => {
     const toolEdit: HTEdit = {
-      anchor_from: "ZZZ",
-      anchor_to: "ZZZ",
+      anchor_from: "ZZZZ",
+      anchor_to: "ZZZZ",
       replace_with: "-1    foo",
     };
     const resolved = resEdit(toolEdit);
@@ -40,15 +37,15 @@ describe("edit input validation", () => {
   });
 
   it("accepts plain literal content unchanged", () => {
-    const toolEdit: HTEdit = { anchor_from: "ZZZ", anchor_to: "ZZZ", replace_with: "bar" };
+    const toolEdit: HTEdit = { anchor_from: "ZZZZ", anchor_to: "ZZZZ", replace_with: "bar" };
     const resolved = resEdit(toolEdit);
     expect(resolved.content_lines).toEqual(["bar"]);
   });
 
   it("preserves '#' comment lines that do not match the strict prefix", () => {
     const toolEdit: HTEdit = {
-      anchor_from: "ZZZ",
-      anchor_to: "ZZZ",
+      anchor_from: "ZZZZ",
+      anchor_to: "ZZZZ",
       replace_with: "# keep me",
     };
     const resolved = resEdit(toolEdit);
@@ -64,7 +61,7 @@ describe("partial hash prefixes copied into content (issue #24)", () => {
   }
 
   it("rejects a bare prefix that matches an existing file line hash", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const anchor = hashes[0]!;
     const betaHash = hashes[1]!;
     const toolEdit: HTEdit = {
@@ -78,7 +75,7 @@ describe("partial hash prefixes copied into content (issue #24)", () => {
   });
 
   it("rejects a bare prefix whose hash exists in the file hash set", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const anchor = hashes[0]!;
     const gammaHash = hashes[2]!;
     const toolEdit: HTEdit = {
@@ -91,35 +88,35 @@ describe("partial hash prefixes copied into content (issue #24)", () => {
   });
 
   it("writes 0-matched bare prefixes through literally — supersedes #24's 0-matched arm per #63", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const anchor = hashes[0]!;
     const toolEdit: HTEdit = {
       anchor_from: anchor,
       anchor_to: anchor,
-      replace_with: "ZZZ│one\nZZP│two",
+      replace_with: "ZZZZ│one\nZZZP│two",
     };
     const result = applyTool(toolEdit, hashes);
-    expect(result.content).toBe("ZZZ│one\nZZP│two\nbeta\ngamma\ndelta");
+    expect(result.content).toBe("ZZZZ│one\nZZZP│two\nbeta\ngamma\ndelta");
     expect(result.neverServedCount).toBe(2);
     expect(result.warnings ?? []).toEqual([]);
   });
 
   it("writes a mixed 0-matched replacement through literally — supersedes #24 per #63", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const anchor = hashes[0]!;
     const toolEdit: HTEdit = {
       anchor_from: anchor,
       anchor_to: anchor,
-      replace_with: "ZZZ│one\nreal\nZZP│two",
+      replace_with: "ZZZZ│one\nreal\nZZZP│two",
     };
     const result = applyTool(toolEdit, hashes);
-    expect(result.content).toBe("ZZZ│one\nreal\nZZP│two\nbeta\ngamma\ndelta");
+    expect(result.content).toBe("ZZZZ│one\nreal\nZZZP│two\nbeta\ngamma\ndelta");
     expect(result.neverServedCount).toBe(2);
     expect(result.warnings ?? []).toEqual([]);
   });
 
   it("rejects indented prefix with E_MALFORMED_ANCHOR", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const anchor = hashes[0]!;
     const toolEdit: HTEdit = {
       anchor_from: anchor,
@@ -130,7 +127,7 @@ describe("partial hash prefixes copied into content (issue #24)", () => {
   });
 
   it("accepts a single legit 'TS: TypeScript' line without warning", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const anchor = hashes[0]!;
     const result = applyTool(
       { anchor_from: anchor, anchor_to: anchor, replace_with: "TS: TypeScript" },
@@ -141,7 +138,7 @@ describe("partial hash prefixes copied into content (issue #24)", () => {
   });
 
   it("does not false-positive on shorter valid-content prefixes like '#' or '+'", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const anchor = hashes[0]!;
     const result = applyTool(
       { anchor_from: anchor, anchor_to: anchor, replace_with: "# heading" },
@@ -151,7 +148,7 @@ describe("partial hash prefixes copied into content (issue #24)", () => {
   });
 
   it("rejects prefixes on long lines with E_MALFORMED_ANCHOR", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const anchor = hashes[0]!;
     const betaHash = hashes[1]!;
     const longLine = `${betaHash}│${"y".repeat(500)}`;
@@ -168,7 +165,7 @@ describe("diff preview rows copied into content", () => {
   }
 
   it("rejects +HASH│ addition rows with E_MALFORMED_ANCHOR", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const anchor = hashes[0]!;
     const toolEdit: HTEdit = {
       anchor_from: anchor,
@@ -181,19 +178,19 @@ describe("diff preview rows copied into content", () => {
   });
 
   it("rejects -HASH│ and -   │ deletion rows with E_MALFORMED_ANCHOR", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const anchor = hashes[0]!;
     const toolEdit: HTEdit = {
       anchor_from: anchor,
       anchor_to: anchor,
-      replace_with: `-${hashes[1]!}│one\n-   │two`,
+      replace_with: `-${hashes[1]!}│one\n-    │two`,
     };
     expect(() => applyTool(toolEdit, hashes)).toThrow(/\[E_MALFORMED_ANCHOR\]/);
     expect(() => applyTool(toolEdit, hashes)).toThrow(/replace_with line 1, replace_with line 2/);
   });
 
   it("leaves numbered deletion rows as literal content without warning", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const anchor = hashes[0]!;
     const result = applyTool(
       { anchor_from: anchor, anchor_to: anchor, replace_with: "-1    foo" },
@@ -204,7 +201,7 @@ describe("diff preview rows copied into content", () => {
   });
 
   it("leaves plain +x / -x unified-diff lines as literal content without warning", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const anchor = hashes[0]!;
     const result = applyTool(
       { anchor_from: anchor, anchor_to: anchor, replace_with: "+added\n-removed" },
@@ -223,7 +220,7 @@ describe("diff-prefix false-positive guards (tightened shapes)", () => {
   }
 
   it("leaves literal '+ HASH│' content with a space after the plus untouched", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const anchor = hashes[0]!;
     const result = applyTool(
       { anchor_from: anchor, anchor_to: anchor, replace_with: `+ ${hashes[1]!}│one` },
@@ -234,7 +231,7 @@ describe("diff-prefix false-positive guards (tightened shapes)", () => {
   });
 
   it("leaves literal '- HASH│' content with a space after the minus untouched", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const anchor = hashes[0]!;
     const result = applyTool(
       { anchor_from: anchor, anchor_to: anchor, replace_with: `- ${hashes[1]!}│one` },
@@ -245,7 +242,7 @@ describe("diff-prefix false-positive guards (tightened shapes)", () => {
   });
 
   it("leaves literal '+ abc│' / '- xyz│' lines untouched", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const anchor = hashes[0]!;
     const result = applyTool(
       { anchor_from: anchor, anchor_to: anchor, replace_with: "+ abc│def\n- xyz│uvw" },
@@ -256,7 +253,7 @@ describe("diff-prefix false-positive guards (tightened shapes)", () => {
   });
 
   it("rejects exact +HASH│ rows without a space", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const anchor = hashes[0]!;
     const toolEdit: HTEdit = {
       anchor_from: anchor,
@@ -268,12 +265,12 @@ describe("diff-prefix false-positive guards (tightened shapes)", () => {
   });
 
   it("rejects exact -HASH│ and -   │ rows", async () => {
-    const hashes = await lineHashes(file, home.testPath);
+    const hashes = lineHashesPure(file);
     const anchor = hashes[0]!;
     const toolEdit: HTEdit = {
       anchor_from: anchor,
       anchor_to: anchor,
-      replace_with: `-${hashes[1]!}│one\n-   │two`,
+      replace_with: `-${hashes[1]!}│one\n-    │two`,
     };
     expect(() => applyTool(toolEdit, hashes)).toThrow(/\[E_MALFORMED_ANCHOR\]/);
     expect(() => applyTool(toolEdit, hashes)).toThrow(/stripped diff-preview marker/);

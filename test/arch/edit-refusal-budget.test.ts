@@ -164,7 +164,7 @@ describe("edit refusal budget (#217, spec #214)", () => {
     const messages = [
       ...GENERIC_ARM_INPUTS.map(refusalOf),
       ...SPECIFIC_ARM_INPUTS.map(refusalOf),
-      catchOf(() => parseHashRef("5aB3")).message,
+      catchOf(() => parseHashRef("5aB33")).message,
       catchOf(() => parseHashRef("abc│content")).message,
       catchOf(() => parseHashRef("")).message,
     ];
@@ -190,7 +190,7 @@ describe("edit refusal budget (#217, spec #214)", () => {
 });
 
 describe("anchor reasons join the registry terminator exactly once", () => {
-  const REF_PROBES = ["", "ab", "5aB3", "aB3:trailing", "abc│content", "x│"];
+  const REF_PROBES = ["", "ab", "5aB33", "aB3:trailing", "abc│content", "x│"];
 
   for (const probe of REF_PROBES) {
     it(`parseHashRef(${JSON.stringify(probe)}) carries no reason period and one message terminator`, () => {

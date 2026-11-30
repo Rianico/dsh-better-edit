@@ -1,4 +1,4 @@
-# ADR-0058 — Inline diff/read cards on the Web client via the keyed toolview slot
+# ADR-0059 — Inline diff/read cards on the Web client via the keyed toolview slot
 
 Date: 2026-11-29
 

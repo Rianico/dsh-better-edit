@@ -186,7 +186,7 @@ describe("final-push store-lifecycle and mutation branches", () => {
 describe("final-push hash-store branches", () => {
   it("hash-store validators and corruption handling", async () => {
     const { isValidHashList } = await import("../../src/hashline/hash.js");
-    expect(isValidHashList(["abc"])).toBe(true);
+    expect(isValidHashList(["abca"])).toBe(true);
     expect(isValidHashList(["ab"])).toBe(false);
     expect(isValidHashList(null)).toBe(false);
     const { loadHashStore } = await import("../../src/hash-store.js");

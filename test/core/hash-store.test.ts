@@ -119,7 +119,7 @@ describe("hash-store — concurrency (issue #10)", () => {
   it("preserves snapshots written by a separately-opened connection", async () => {
     await withTempHome(async (home) => {
       const store = await loadHashStore();
-      await put(store, "/a.ts", "alpha\n", ["AAB"]);
+      await put(store, "/a.ts", "alpha\n", ["AABX"]);
 
       const second = new DatabaseSync(sqlitePath(home), {
         defensive: false,
@@ -137,29 +137,29 @@ describe("hash-store — concurrency (issue #10)", () => {
         splitLines("beta\n").length,
         Date.now(),
       ) as { lastInsertRowid: number | bigint };
-      insLine.run(Number(inserted.lastInsertRowid), "BBC");
+      insLine.run(Number(inserted.lastInsertRowid), "BBCX");
       second.exec("COMMIT");
       second.close();
       shutdownHashStore();
       const reloaded = await loadHashStore();
-      expect(reloaded.getSnapshot("/a.ts", "alpha\n")).toEqual(["AAB"]);
-      expect(reloaded.getSnapshot("/b.ts", "beta\n")).toEqual(["BBC"]);
+      expect(reloaded.getSnapshot("/a.ts", "alpha\n")).toEqual(["AABX"]);
+      expect(reloaded.getSnapshot("/b.ts", "beta\n")).toEqual(["BBCX"]);
     });
   });
 
   it("a fresh reopen sees snapshots written by a prior session", async () => {
     await withTempHome(async () => {
       const a = await loadHashStore();
-      await put(a, "/first.ts", "one\n", ["111"]);
+      await put(a, "/first.ts", "one\n", ["1111"]);
       shutdownHashStore();
 
       const b = await loadHashStore();
-      await put(b, "/second.ts", "two\n", ["222"]);
+      await put(b, "/second.ts", "two\n", ["2222"]);
       shutdownHashStore();
 
       const c = await loadHashStore();
-      expect(c.getSnapshot("/first.ts", "one\n")).toEqual(["111"]);
-      expect(c.getSnapshot("/second.ts", "two\n")).toEqual(["222"]);
+      expect(c.getSnapshot("/first.ts", "one\n")).toEqual(["1111"]);
+      expect(c.getSnapshot("/second.ts", "two\n")).toEqual(["2222"]);
     });
   });
 });
@@ -173,7 +173,7 @@ describe("hash-store — incremental writes (issue #8)", () => {
       await put(store, "/big.ts", bigContent, bigHashes);
       const before = store.getSnapshot("/big.ts", bigContent);
 
-      await put(store, "/other.ts", "y\n", ["YYZ"]);
+      await put(store, "/other.ts", "y\n", ["YYZX"]);
 
       expect(store.getSnapshot("/big.ts", bigContent)).toEqual(before);
     });
@@ -184,7 +184,7 @@ describe("hash-store — WAL checkpoint on shutdown", () => {
   it("truncates the WAL file after shutdownHashStore", async () => {
     await withTempHome(async (home) => {
       const store = await loadHashStore();
-      await put(store, "/p.ts", "x\n", ["XYZ"]);
+      await put(store, "/p.ts", "x\n", ["XYZW"]);
 
       const walPath = sqlitePath(home) + "-wal";
       expect(existsSync(walPath)).toBe(true);
@@ -205,8 +205,8 @@ describe("hash-store — corrupt database recovery", () => {
       const store = await loadHashStore();
       expect(store.getSnapshot("/x.ts", "a\n")).toBeUndefined();
 
-      store.upsertSnapshot("/x.ts", contentChecksum("a\n"), 1, ["AAA"], "a\n");
-      expect(store.getSnapshot("/x.ts", "a\n")).toEqual(["AAA"]);
+      store.upsertSnapshot("/x.ts", contentChecksum("a\n"), 1, ["AAAA"], "a\n");
+      expect(store.getSnapshot("/x.ts", "a\n")).toEqual(["AAAA"]);
     });
   });
 
@@ -226,8 +226,8 @@ describe("hash-store — corrupt database recovery", () => {
   it("keeps working when the store is healthy", async () => {
     await withTempHome(async (home) => {
       const store = await loadHashStore();
-      store.upsertSnapshot("/p.ts", contentChecksum("b\n"), 1, ["BBB"], "b\n");
-      expect(store.getSnapshot("/p.ts", "b\n")).toEqual(["BBB"]);
+      store.upsertSnapshot("/p.ts", contentChecksum("b\n"), 1, ["BBBB"], "b\n");
+      expect(store.getSnapshot("/p.ts", "b\n")).toEqual(["BBBB"]);
       const entries = await readdir(configHome(home));
       expect(entries.some((name) => name.includes(".corrupt-"))).toBe(false);
     });
@@ -238,7 +238,7 @@ describe("hash-store — schema versioning", () => {
   it("writes the current version on first open", async () => {
     await withTempHome(async (home) => {
       const store = await loadHashStore();
-      await put(store, "/p.ts", "x\n", ["XYZ"]);
+      await put(store, "/p.ts", "x\n", ["XYZW"]);
       shutdownHashStore();
 
       const db = new DatabaseSync(sqlitePath(home), {
@@ -412,7 +412,7 @@ describe("hash-store — schema versioning", () => {
   it("replays the v6 statement set against a v7-created store", async () => {
     await withTempHome(async (home) => {
       const store = await loadHashStore();
-      await put(store, "/p.ts", "x\n", ["XYZ"]);
+      await put(store, "/p.ts", "x\n", ["XYZW"]);
       shutdownHashStore();
 
       const db = new DatabaseSync(sqlitePath(home), {
@@ -423,25 +423,25 @@ describe("hash-store — schema versioning", () => {
         "INSERT INTO snapshots (path, checksum, line_count, hashes, updated_at) VALUES (?, ?, ?, ?, ?) " +
           "ON CONFLICT(path) DO UPDATE SET checksum = excluded.checksum, line_count = excluded.line_count, " +
           "hashes = excluded.hashes, updated_at = excluded.updated_at",
-      ).run("/v.ts", "ck", 2, JSON.stringify(["AAA", "BBB"]), now);
+      ).run("/v.ts", "ck", 2, JSON.stringify(["AAAA", "BBBB"]), now);
       db.prepare(
         "INSERT INTO undo (path, content, bom, ending, hashes, result_content, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) " +
           "ON CONFLICT(path) DO UPDATE SET content = excluded.content, bom = excluded.bom, ending = excluded.ending, " +
           "hashes = excluded.hashes, result_content = excluded.result_content, updated_at = excluded.updated_at",
-      ).run("/v2.ts", "c", "", "\n", JSON.stringify(["DDD"]), "r", now);
+      ).run("/v2.ts", "c", "", "\n", JSON.stringify(["DDDD"]), "r", now);
       db.prepare(
         "INSERT INTO served (session_id, path, hashes, updated_at) VALUES (?, ?, ?, ?) " +
           "ON CONFLICT(session_id, path) DO UPDATE SET hashes = excluded.hashes, updated_at = excluded.updated_at",
-      ).run("sessionB", "/v.ts", JSON.stringify(["CCC"]), now);
+      ).run("sessionB", "/v.ts", JSON.stringify(["CCCC"]), now);
 
       const vSnap = db
         .prepare("SELECT hashes FROM snapshots WHERE path = ? AND checksum = ? AND line_count = ?")
         .get("/v.ts", "ck", 2) as { hashes: string };
-      expect(JSON.parse(vSnap.hashes)).toEqual(["AAA", "BBB"]);
+      expect(JSON.parse(vSnap.hashes)).toEqual(["AAAA", "BBBB"]);
       const vUndo = db.prepare("SELECT hashes FROM undo WHERE path = ?").get("/v2.ts") as {
         hashes: string;
       };
-      expect(JSON.parse(vUndo.hashes)).toEqual(["DDD"]);
+      expect(JSON.parse(vUndo.hashes)).toEqual(["DDDD"]);
       const vServed = db
         .prepare(
           "SELECT hashes, reported, retired, canons, cards FROM served WHERE session_id = ? AND path = ?",
@@ -453,7 +453,7 @@ describe("hash-store — schema versioning", () => {
         canons: null;
         cards: null;
       };
-      expect(JSON.parse(vServed.hashes)).toEqual(["CCC"]);
+      expect(JSON.parse(vServed.hashes)).toEqual(["CCCC"]);
       expect(vServed).toMatchObject({
         reported: null,
         retired: null,
@@ -471,7 +471,7 @@ describe("hash-store — schema versioning", () => {
       db.close();
 
       const reopened = await loadHashStore();
-      expect(reopened.getSnapshot("/p.ts", "x\n")).toEqual(["XYZ"]);
+      expect(reopened.getSnapshot("/p.ts", "x\n")).toEqual(["XYZW"]);
       expect(reopened.getUndo("/v2.ts")).toBeUndefined();
       shutdownHashStore();
     });
@@ -536,13 +536,13 @@ describe("hash-store — schema versioning", () => {
         .prepare(
           "INSERT INTO snapshots (path, checksum, line_count, hashes, updated_at) VALUES (?, ?, ?, ?, ?)",
         )
-        .run("/p.ts", "ck", 1, JSON.stringify(["XYZ"]), now);
+        .run("/p.ts", "ck", 1, JSON.stringify(["XYZW"]), now);
       fixture
         .prepare(
           "INSERT INTO undo (path, content, bom, ending, hashes, result_content, updated_at) " +
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
-        .run("/u.ts", "old", "", "\n", JSON.stringify(["UVW"]), "new", now);
+        .run("/u.ts", "old", "", "\n", JSON.stringify(["UVWX"]), "new", now);
       fixture
         .prepare(
           "INSERT INTO served (session_id, path, hashes, reported, retired, canons, snapshotId, cards, updated_at) " +
@@ -551,7 +551,7 @@ describe("hash-store — schema versioning", () => {
         .run(
           "sessionA",
           "/p.ts",
-          JSON.stringify(["XYZ"]),
+          JSON.stringify(["XYZW"]),
           null,
           null,
           null,
@@ -577,20 +577,20 @@ describe("hash-store — schema versioning", () => {
         "INSERT INTO snapshots (path, checksum, line_count, hashes, updated_at) VALUES (?, ?, ?, ?, ?) " +
           "ON CONFLICT(path) DO UPDATE SET checksum = excluded.checksum, line_count = excluded.line_count, " +
           "hashes = excluded.hashes, updated_at = excluded.updated_at",
-      ).run("/v.ts", "ck", 2, JSON.stringify(["AAA"]), Date.now());
+      ).run("/v.ts", "ck", 2, JSON.stringify(["AAAA"]), Date.now());
       db.prepare(
         "INSERT INTO undo (path, content, bom, ending, hashes, result_content, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) " +
           "ON CONFLICT(path) DO UPDATE SET content = excluded.content, bom = excluded.bom, ending = excluded.ending, " +
           "hashes = excluded.hashes, result_content = excluded.result_content, updated_at = excluded.updated_at",
-      ).run("/v2.ts", "c", "", "\n", JSON.stringify(["DDD"]), "r", Date.now());
+      ).run("/v2.ts", "c", "", "\n", JSON.stringify(["DDDD"]), "r", Date.now());
       db.prepare(
         "INSERT INTO served (session_id, path, hashes, updated_at) VALUES (?, ?, ?, ?) " +
           "ON CONFLICT(session_id, path) DO UPDATE SET hashes = excluded.hashes, updated_at = excluded.updated_at",
-      ).run("sessionB", "/v.ts", JSON.stringify(["CCC"]), Date.now());
+      ).run("sessionB", "/v.ts", JSON.stringify(["CCCC"]), Date.now());
       const cycleServed = db
         .prepare("SELECT hashes FROM served WHERE session_id = ? AND path = ?")
         .get("sessionB", "/v.ts") as { hashes: string };
-      expect(JSON.parse(cycleServed.hashes)).toEqual(["CCC"]);
+      expect(JSON.parse(cycleServed.hashes)).toEqual(["CCCC"]);
       db.prepare("DELETE FROM snapshots WHERE path = ?").run("/v.ts");
       db.prepare("DELETE FROM undo WHERE path = ?").run("/v2.ts");
       db.prepare("DELETE FROM served WHERE session_id = ?").run("sessionB");
@@ -649,13 +649,13 @@ describe("hash-store — schema versioning", () => {
         .prepare(
           "INSERT INTO snapshots (path, checksum, line_count, hashes, updated_at) VALUES (?, ?, ?, ?, ?)",
         )
-        .run("/p.ts", contentChecksum("x\n"), 1, JSON.stringify(["XYZ"]), now);
+        .run("/p.ts", contentChecksum("x\n"), 1, JSON.stringify(["XYZW"]), now);
       fixture
         .prepare(
           "INSERT INTO undo (path, content, bom, ending, hashes, result_content, updated_at) " +
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
-        .run("/u.ts", "old", "", "\n", JSON.stringify(["UVW"]), "new", now);
+        .run("/u.ts", "old", "", "\n", JSON.stringify(["UVWX"]), "new", now);
       fixture
         .prepare(
           "INSERT INTO served (session_id, path, hashes, reported, retired, canons, snapshotId, cards, updated_at) " +
@@ -664,7 +664,7 @@ describe("hash-store — schema versioning", () => {
         .run(
           "sessionA",
           "/p.ts",
-          JSON.stringify(["XYZ"]),
+          JSON.stringify(["XYZW"]),
           null,
           null,
           null,
@@ -729,15 +729,15 @@ describe("hash-store — schema versioning", () => {
     await withTempHome(async (home) => {
       const CURRENT = HASH_STORE_VERSION;
       const store = await loadHashStore();
-      await put(store, "/p.ts", "x\n", ["XYZ"]);
+      await put(store, "/p.ts", "x\n", ["XYZW"]);
       insertV6Undo(home, "/u.ts", {
         content: "old",
         bom: "",
         ending: "\n",
-        hashes: ["UVW"],
+        hashes: ["UVWX"],
         resultContent: "new",
       });
-      (await loadServedStore()).upsertServed("sessionA", "/p.ts", JSON.stringify(["XYZ"]));
+      (await loadServedStore()).upsertServed("sessionA", "/p.ts", JSON.stringify(["XYZW"]));
       shutdownHashStore();
 
       const rawConn = (): DatabaseSync =>
@@ -758,7 +758,7 @@ describe("hash-store — schema versioning", () => {
 
       armTrigger();
       const current = await loadHashStore();
-      expect(current.getSnapshot("/p.ts", "x\n")).toEqual(["XYZ"]);
+      expect(current.getSnapshot("/p.ts", "x\n")).toEqual(["XYZW"]);
       shutdownHashStore();
       dropTrigger();
 
@@ -796,15 +796,15 @@ describe("hash-store — schema versioning", () => {
   it("survives a v6 downgrade: v6 rows intact, live v7 rows kept, shell served copied", async () => {
     await withTempHome(async (home) => {
       const store = await loadHashStore();
-      await put(store, "/p.ts", "x\n", ["XYZ"]);
+      await put(store, "/p.ts", "x\n", ["XYZW"]);
       insertV6Undo(home, "/u.ts", {
         content: "old",
         bom: "",
         ending: "\n",
-        hashes: ["UVW"],
+        hashes: ["UVWX"],
         resultContent: "new",
       });
-      (await loadServedStore()).upsertServed("sessionA", "/p.ts", JSON.stringify(["XYZ"]));
+      (await loadServedStore()).upsertServed("sessionA", "/p.ts", JSON.stringify(["XYZW"]));
       shutdownHashStore();
 
       const rawConn = (): DatabaseSync =>
@@ -825,7 +825,7 @@ describe("hash-store — schema versioning", () => {
       stampDb.prepare("UPDATE meta SET value = '6' WHERE key = 'version'").run();
       stampDb
         .prepare("INSERT INTO served (session_id, path, hashes, updated_at) VALUES (?, ?, ?, ?)")
-        .run("v6-session", "/v6.ts", JSON.stringify(["V6A"]), Date.now());
+        .run("v6-session", "/v6.ts", JSON.stringify(["V6AX"]), Date.now());
       stampDb.close();
 
       const beforeSnapshots = rowsOf("snapshots");
@@ -855,27 +855,27 @@ describe("hash-store — schema versioning", () => {
   it("keeps snapshots when the stored version matches", async () => {
     await withTempHome(async () => {
       const store = await loadHashStore();
-      await put(store, "/p.ts", "x\n", ["XYZ"]);
+      await put(store, "/p.ts", "x\n", ["XYZW"]);
       shutdownHashStore();
 
       const reloaded = await loadHashStore();
-      expect(reloaded.getSnapshot("/p.ts", "x\n")).toEqual(["XYZ"]);
+      expect(reloaded.getSnapshot("/p.ts", "x\n")).toEqual(["XYZW"]);
     });
   });
 
   it("refuses to open a store written by a newer version and writes nothing", async () => {
     await withTempHome(async (home) => {
       const store = await loadHashStore();
-      await put(store, "/p.ts", "x\n", ["XYZ"]);
+      await put(store, "/p.ts", "x\n", ["XYZW"]);
       insertV6Undo(home, "/u.ts", {
         content: "old",
         bom: "",
         ending: "\n",
-        hashes: ["UVW"],
+        hashes: ["UVWX"],
         resultContent: "new",
       });
       const served = await loadServedStore();
-      served.upsertServed("sessionA", "/p.ts", JSON.stringify(["XYZ"]));
+      served.upsertServed("sessionA", "/p.ts", JSON.stringify(["XYZW"]));
       shutdownHashStore();
 
       const db = new DatabaseSync(sqlitePath(home), {
@@ -910,7 +910,7 @@ describe("hash-store — schema versioning", () => {
       const metaRow = check
         .prepare("SELECT hashes FROM served_session_meta WHERE session_id = ? AND file_path = ?")
         .get("sessionA", "/p.ts") as { hashes: string };
-      expect(JSON.parse(metaRow.hashes)).toEqual(["XYZ"]);
+      expect(JSON.parse(metaRow.hashes)).toEqual(["XYZW"]);
       check.close();
 
       const entries = await readdir(configHome(home));
@@ -921,17 +921,17 @@ describe("hash-store — schema versioning", () => {
   it("migrates an older store forward and preserves every row family", async () => {
     await withTempHome(async (home) => {
       const store = await loadHashStore();
-      await put(store, "/p.ts", "x\n", ["XYZ"]);
+      await put(store, "/p.ts", "x\n", ["XYZW"]);
       const { saveUndo } = await import("../../src/undo-edit.js");
       await saveUndo("/u.ts", {
         content: "old",
         bom: "",
         originalEnding: "\n",
-        hashes: ["UVW"],
+        hashes: ["UVWX"],
         resultContent: "new",
       });
       const served = await loadServedStore();
-      served.upsertServed("sessionA", "/p.ts", JSON.stringify(["XYZ"]));
+      served.upsertServed("sessionA", "/p.ts", JSON.stringify(["XYZW"]));
       shutdownHashStore();
 
       const db = new DatabaseSync(sqlitePath(home), {
@@ -941,9 +941,9 @@ describe("hash-store — schema versioning", () => {
       db.close();
 
       const reloaded = await loadHashStore();
-      expect(reloaded.getSnapshot("/p.ts", "x\n")).toEqual(["XYZ"]);
-      expect(reloaded.getUndo("/u.ts")?.hashes).toEqual(["UVW"]);
-      expect((await loadServedStore()).getServed("sessionA", "/p.ts")).toEqual(["XYZ"]);
+      expect(reloaded.getSnapshot("/p.ts", "x\n")).toEqual(["XYZW"]);
+      expect(reloaded.getUndo("/u.ts")?.hashes).toEqual(["UVWX"]);
+      expect((await loadServedStore()).getServed("sessionA", "/p.ts")).toEqual(["XYZW"]);
       shutdownHashStore();
 
       const check = new DatabaseSync(sqlitePath(home), {
@@ -960,16 +960,16 @@ describe("hash-store — schema versioning", () => {
   it("treats a repeated forward migration as a no-op and leaves a current store untouched", async () => {
     await withTempHome(async (home) => {
       const store = await loadHashStore();
-      await put(store, "/p.ts", "x\n", ["XYZ"]);
+      await put(store, "/p.ts", "x\n", ["XYZW"]);
       const { saveUndo } = await import("../../src/undo-edit.js");
       await saveUndo("/u.ts", {
         content: "old",
         bom: "",
         originalEnding: "\n",
-        hashes: ["UVW"],
+        hashes: ["UVWX"],
         resultContent: "new",
       });
-      (await loadServedStore()).upsertServed("sessionA", "/p.ts", JSON.stringify(["XYZ"]));
+      (await loadServedStore()).upsertServed("sessionA", "/p.ts", JSON.stringify(["XYZW"]));
       shutdownHashStore();
 
       const raw = (): DatabaseSync =>
@@ -1026,19 +1026,19 @@ describe("hash-store — schema versioning", () => {
         .prepare("SELECT hashes FROM served_session_meta WHERE session_id = ? AND file_path = ?")
         .get("sessionA", "/p.ts") as { hashes: string };
       blockedServed.close();
-      expect(JSON.parse(blockedRow.hashes)).toEqual(["XYZ"]);
+      expect(JSON.parse(blockedRow.hashes)).toEqual(["XYZW"]);
       const blockedEntries = await readdir(configHome(home));
       expect(blockedEntries.some((name) => name.includes(".corrupt-"))).toBe(false);
 
       dropTrigger();
       await loadHashStore();
-      expect(await readAll()).toEqual({ snapshots: 1, undo: true, served: ["XYZ"] });
+      expect(await readAll()).toEqual({ snapshots: 1, undo: true, served: ["XYZW"] });
       shutdownHashStore();
       expect(stamp()).toBe(String(HASH_STORE_VERSION));
 
       armTrigger();
       const current = await loadHashStore();
-      expect(current.getSnapshot("/p.ts", "x\n")).toEqual(["XYZ"]);
+      expect(current.getSnapshot("/p.ts", "x\n")).toEqual(["XYZW"]);
       shutdownHashStore();
       dropTrigger();
 
@@ -1053,7 +1053,7 @@ describe("hash-store — schema versioning", () => {
   it("treats a non-integer version stamp as unknown and migrates forward", async () => {
     await withTempHome(async (home) => {
       const store = await loadHashStore();
-      await put(store, "/p.ts", "x\n", ["XYZ"]);
+      await put(store, "/p.ts", "x\n", ["XYZW"]);
       shutdownHashStore();
 
       const db = new DatabaseSync(sqlitePath(home), {
@@ -1063,7 +1063,7 @@ describe("hash-store — schema versioning", () => {
       db.close();
 
       const reloaded = await loadHashStore();
-      expect(reloaded.getSnapshot("/p.ts", "x\n")).toEqual(["XYZ"]);
+      expect(reloaded.getSnapshot("/p.ts", "x\n")).toEqual(["XYZW"]);
       shutdownHashStore();
 
       const check = new DatabaseSync(sqlitePath(home), {
@@ -1080,7 +1080,7 @@ describe("hash-store — schema versioning", () => {
   it("keeps snapshots from a pre-versioning database and writes the version", async () => {
     await withTempHome(async (home) => {
       const store = await loadHashStore();
-      await put(store, "/p.ts", "x\n", ["XYZ"]);
+      await put(store, "/p.ts", "x\n", ["XYZW"]);
       shutdownHashStore();
 
       const db = new DatabaseSync(sqlitePath(home), {
@@ -1090,7 +1090,7 @@ describe("hash-store — schema versioning", () => {
       db.close();
 
       const reloaded = await loadHashStore();
-      expect(reloaded.getSnapshot("/p.ts", "x\n")).toEqual(["XYZ"]);
+      expect(reloaded.getSnapshot("/p.ts", "x\n")).toEqual(["XYZW"]);
 
       const check = new DatabaseSync(sqlitePath(home), {
         defensive: false,
@@ -1151,27 +1151,27 @@ describe("hash-store — pre-retired upgrade preserves rows", () => {
         .prepare(
           "INSERT INTO snapshots (path, checksum, line_count, hashes, updated_at) VALUES (?, ?, ?, ?, ?)",
         )
-        .run("/p.ts", "ck", 1, JSON.stringify(["XYZ"]), now);
+        .run("/p.ts", "ck", 1, JSON.stringify(["XYZW"]), now);
       fixture
         .prepare(
           "INSERT INTO undo (path, content, bom, ending, hashes, result_content, updated_at) " +
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
-        .run("/u.ts", "old", "", "\n", JSON.stringify(["UVW"]), "new", now);
+        .run("/u.ts", "old", "", "\n", JSON.stringify(["UVWX"]), "new", now);
       fixture
         .prepare(
           "INSERT INTO served (session_id, path, hashes, reported, canons, snapshotId, cards, updated_at) " +
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
-        .run("sessionA", "/p.ts", JSON.stringify(["XYZ"]), null, null, null, null, now);
+        .run("sessionA", "/p.ts", JSON.stringify(["XYZW"]), null, null, null, null, now);
       const beforeSnapshots = fixture.prepare("SELECT * FROM snapshots ORDER BY path").all();
       const beforeUndo = fixture.prepare(`${V6_UNDO_SELECT} FROM undo ORDER BY path`).all();
       fixture.close();
 
       await loadHashStore();
       const served = await loadServedStore();
-      served.upsertServed("sessionB", "/q.ts", JSON.stringify(["AAA"]));
-      expect(served.getServed("sessionB", "/q.ts")).toEqual(["AAA"]);
+      served.upsertServed("sessionB", "/q.ts", JSON.stringify(["AAAA"]));
+      expect(served.getServed("sessionB", "/q.ts")).toEqual(["AAAA"]);
       expect(served.getServed("sessionA", "/p.ts")).toEqual([]);
       shutdownHashStore();
 
@@ -1198,17 +1198,17 @@ describe("hash-store — v7 snapshot materialization", () => {
       internal.commitSnapshot({
         path: "/a.ts",
         content: "alpha\nbeta\n",
-        hashes: ["AAa", "AAb"],
+        hashes: ["AAaX", "AAbX"],
       });
-      expect(internal.getSnapshot("/a.ts", "alpha\nbeta\n")).toEqual(["AAa", "AAb"]);
+      expect(internal.getSnapshot("/a.ts", "alpha\nbeta\n")).toEqual(["AAaX", "AAbX"]);
     });
   });
 
   it("(b) legacy row present, no lineage returns legacy anchors", async () => {
     await withTempHome(async () => {
       const store = await loadHashStore();
-      await put(store, "/b.ts", "x\n", ["XYZ"]);
-      expect(store.getSnapshot("/b.ts", "x\n")).toEqual(["XYZ"]);
+      await put(store, "/b.ts", "x\n", ["XYZW"]);
+      expect(store.getSnapshot("/b.ts", "x\n")).toEqual(["XYZW"]);
     });
   });
 
@@ -1222,24 +1222,24 @@ describe("hash-store — v7 snapshot materialization", () => {
   it("(d-i) no-context serve of a legacy-only row grants no lease", async () => {
     await withTempHome(async () => {
       const internal = (await loadHashStore()) as unknown as InternalHashStore;
-      await put(internal, "/d.ts", "x\n", ["XYZ"]);
-      expect(internal.getSnapshot("/d.ts", "x\n")).toEqual(["XYZ"]);
-      await recordServed("cp3-sess", "/d.ts", [{ position: 0, hash: "XYZ" }], 1);
-      expect(internal.leaseFor("cp3-sess", "/d.ts", "XYZ")).toBeUndefined();
+      await put(internal, "/d.ts", "x\n", ["XYZW"]);
+      expect(internal.getSnapshot("/d.ts", "x\n")).toEqual(["XYZW"]);
+      await recordServed("cp3-sess", "/d.ts", [{ position: 0, hash: "XYZW" }], 1);
+      expect(internal.leaseFor("cp3-sess", "/d.ts", "XYZW")).toBeUndefined();
     });
   });
 
   it("(d-ii) content-present serve of a legacy-only row materializes lineage and grants", async () => {
     await withTempHome(async () => {
       const internal = (await loadHashStore()) as unknown as InternalHashStore;
-      await put(internal, "/d2.ts", "x\n", ["XYZ"]);
-      await recordServed("cp3-sess2", "/d2.ts", [{ position: 0, hash: "XYZ" }], 1, {
-        hashes: ["XYZ"],
+      await put(internal, "/d2.ts", "x\n", ["XYZW"]);
+      await recordServed("cp3-sess2", "/d2.ts", [{ position: 0, hash: "XYZW" }], 1, {
+        hashes: ["XYZW"],
         content: "x\n",
         fullRead: true,
       });
-      expect(internal.getSnapshot("/d2.ts", "x\n")).toEqual(["XYZ"]);
-      const lease = internal.leaseFor("cp3-sess2", "/d2.ts", "XYZ");
+      expect(internal.getSnapshot("/d2.ts", "x\n")).toEqual(["XYZW"]);
+      const lease = internal.leaseFor("cp3-sess2", "/d2.ts", "XYZW");
       expect(lease).toBeDefined();
       expect(lease?.lineId).toBe(1);
       expect(lease?.lineNumber).toBe(1);
@@ -1249,8 +1249,8 @@ describe("hash-store — v7 snapshot materialization", () => {
   it("(e) the v7 snapshot key names the current epoch and has no legacy mirror", async () => {
     await withTempHome(async (home) => {
       const store = await loadHashStore();
-      store.upsertSnapshot("/e.ts", contentChecksum("x\n"), 1, ["XYZ"], "x\n");
-      expect(store.getSnapshot("/e.ts", "x\n")).toEqual(["XYZ"]);
+      store.upsertSnapshot("/e.ts", contentChecksum("x\n"), 1, ["XYZW"], "x\n");
+      expect(store.getSnapshot("/e.ts", "x\n")).toEqual(["XYZW"]);
       const keyed = new DatabaseSync(sqlitePath(home), {
         defensive: false,
       } as any);
@@ -1285,8 +1285,8 @@ describe("hash-store — v7 snapshot materialization", () => {
     await withTempHome(async () => {
       const internal = (await loadHashStore()) as unknown as InternalHashStore;
       const content = "alpha\nbeta\n";
-      const h1 = ["AAa", "AAb"];
-      const h2 = ["BBa", "BBb"];
+      const h1 = ["AAaX", "AAbX"];
+      const h2 = ["BBaX", "BBbX"];
       internal.upsertSnapshot("/f.ts", contentChecksum(content), 2, h1, content);
       internal.commitSnapshot({ path: "/f.ts", content, hashes: h2 });
       expect(internal.getSnapshot("/f.ts", content)).toEqual(h2);
@@ -1297,7 +1297,7 @@ describe("hash-store — v7 snapshot materialization", () => {
     await withTempHome(async (home) => {
       const internal = (await loadHashStore()) as unknown as InternalHashStore;
       const content = "alpha\nbeta\n";
-      internal.commitSnapshot({ path: "/c.ts", content, hashes: ["AAa", "AAb"] });
+      internal.commitSnapshot({ path: "/c.ts", content, hashes: ["AAaX", "AAbX"] });
       shutdownHashStore();
       const raw = new DatabaseSync(sqlitePath(home), {
         defensive: false,
@@ -1307,14 +1307,14 @@ describe("hash-store — v7 snapshot materialization", () => {
       const reopened = (await loadHashStore()) as unknown as InternalHashStore;
 
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      reopened.commitSnapshot({ path: "/c.ts", content, hashes: ["AAa", "AAb"] });
+      reopened.commitSnapshot({ path: "/c.ts", content, hashes: ["AAaX", "AAbX"] });
       const warned = warn.mock.calls.map((call) => String(call[0])).join(" ");
       warn.mockRestore();
 
       expect({
         snapshot: reopened.getSnapshot("/c.ts", content),
         warned: /stored lineage has 1 rows for 2 lines/.test(warned),
-      }).toEqual({ snapshot: ["AAa", "AAb"], warned: true });
+      }).toEqual({ snapshot: ["AAaX", "AAbX"], warned: true });
     });
   });
 
@@ -1330,7 +1330,7 @@ describe("hash-store — v7 snapshot materialization", () => {
       );
       setup.close();
       const content = "alpha\nbeta\n";
-      const hashes = ["AAa", "AAb"];
+      const hashes = ["AAaX", "AAbX"];
       expect(() =>
         store.upsertSnapshot("/g.ts", contentChecksum(content), 2, hashes, content),
       ).toThrow("injected");
@@ -1386,11 +1386,11 @@ it("#6 served ↔ served_leases: a lease fault leaves the served row at its pre-
     const store = await loadServedStore();
     const sessionKey = "t3a-p6";
     const filePath = "/p6.ts";
-    await recordServed(sessionKey, filePath, [{ position: 0, hash: "ZzZ" }], 1);
-    expect(store.getServed(sessionKey, filePath)).toEqual(["ZzZ"]);
+    await recordServed(sessionKey, filePath, [{ position: 0, hash: "ZzZX" }], 1);
+    expect(store.getServed(sessionKey, filePath)).toEqual(["ZzZX"]);
 
     const content = "alpha\nbeta\n";
-    const hashes = ["AAa", "AAb"];
+    const hashes = ["AAaX", "AAbX"];
     const setup = new DatabaseSync(sqlitePath(home), { defensive: false } as any);
     setup.exec(
       "CREATE TRIGGER t3a_lease_fault BEFORE INSERT ON served_leases " +
@@ -1409,7 +1409,7 @@ it("#6 served ↔ served_leases: a lease fault leaves the served row at its pre-
       { hashes, content, fullRead: true },
     );
 
-    expect(store.getServed(sessionKey, filePath)).toEqual(["ZzZ"]);
+    expect(store.getServed(sessionKey, filePath)).toEqual(["ZzZX"]);
     const check = new DatabaseSync(sqlitePath(home), { defensive: false } as any);
     const leases = (
       check
@@ -1426,11 +1426,11 @@ it("#6 truncated served ↔ served_leases: a lease fault leaves the served row a
     const store = await loadServedStore();
     const sessionKey = "t3a-p6t";
     const filePath = "/p6t.ts";
-    await recordServed(sessionKey, filePath, [{ position: 0, hash: "ZzZ" }], 1);
-    expect(store.getServed(sessionKey, filePath)).toEqual(["ZzZ"]);
+    await recordServed(sessionKey, filePath, [{ position: 0, hash: "ZzZX" }], 1);
+    expect(store.getServed(sessionKey, filePath)).toEqual(["ZzZX"]);
 
     const content = "alpha\nbeta\n";
-    const hashes = ["AAa", "AAb"];
+    const hashes = ["AAaX", "AAbX"];
     const setup = new DatabaseSync(sqlitePath(home), { defensive: false } as any);
     setup.exec(
       "CREATE TRIGGER t3a_lease_fault_trunc BEFORE INSERT ON served_leases " +
@@ -1451,7 +1451,7 @@ it("#6 truncated served ↔ served_leases: a lease fault leaves the served row a
       { hashes, content },
     );
 
-    expect(store.getServed(sessionKey, filePath)).toEqual(["ZzZ"]);
+    expect(store.getServed(sessionKey, filePath)).toEqual(["ZzZX"]);
     const check = new DatabaseSync(sqlitePath(home), { defensive: false } as any);
     const leases = (
       check
@@ -1467,7 +1467,7 @@ it("adopt on an orphan snapshot row repairs it; the serve path grants leases aga
   await withTempHome(async (home) => {
     const internal = (await loadHashStore()) as unknown as InternalHashStore;
     const content = "alpha\nbeta\n";
-    const hashes = ["AAa", "AAb"];
+    const hashes = ["AAaX", "AAbX"];
     internal.commitSnapshot({ path: "/o.ts", content, hashes });
     shutdownHashStore();
     const cut = new DatabaseSync(sqlitePath(home), {
@@ -1481,8 +1481,8 @@ it("adopt on an orphan snapshot row repairs it; the serve path grants leases aga
       "cp3-orphan",
       "/o.ts",
       [
-        { position: 0, hash: "AAa" },
-        { position: 1, hash: "AAb" },
+        { position: 0, hash: "AAaX" },
+        { position: 1, hash: "AAbX" },
       ],
       2,
       { hashes, content, fullRead: true },
@@ -1493,10 +1493,10 @@ it("adopt on an orphan snapshot row repairs it; the serve path grants leases aga
     const reopened = (await loadHashStore()) as unknown as InternalHashStore;
     expect({
       served: reopened.getServed("cp3-orphan", "/o.ts"),
-      lease: reopened.leaseFor("cp3-orphan", "/o.ts", "AAa") !== undefined,
+      lease: reopened.leaseFor("cp3-orphan", "/o.ts", "AAaX") !== undefined,
       lineage: reopened.lineageFor("/o.ts", snapshotHashFor(content)).length,
       warned: /repairing corrupt lineage/.test(warned) && /no lineage/.test(warned),
-    }).toEqual({ served: ["AAa", "AAb"], lease: true, lineage: 2, warned: true });
+    }).toEqual({ served: ["AAaX", "AAbX"], lease: true, lineage: 2, warned: true });
   });
 });
 
@@ -1504,7 +1504,7 @@ it("lineage with a corrupt anchor falls back instead of serving it", async () =>
   await withTempHome(async (home) => {
     const internal = (await loadHashStore()) as unknown as InternalHashStore;
     const content = "alpha\nbeta\n";
-    const hashes = ["AAa", "AAb"];
+    const hashes = ["AAaX", "AAbX"];
     internal.commitSnapshot({ path: "/k.ts", content, hashes });
     shutdownHashStore();
     const cut = new DatabaseSync(sqlitePath(home), {
@@ -1526,7 +1526,7 @@ it("file_undo row mirrors the legacy undo row with the snapshot pin", async () =
       content: "old\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "new\n",
     };
     const saved = await saveUndo("/u4.ts", entry);
@@ -1535,7 +1535,7 @@ it("file_undo row mirrors the legacy undo row with the snapshot pin", async () =
     const v7 = internal.getFileUndo("/u4.ts");
     expect(v7).toBeDefined();
     expect(v7?.snapshotHash).toBe(snapshotHashFor("old\n"));
-    expect(v7?.hashes).toEqual(["H01"]);
+    expect(v7?.hashes).toEqual(["H01X"]);
     expect(v7?.resultContent).toBe("new\n");
     await clearUndo("/u4.ts");
     expect(internal.getFileUndo("/u4.ts")).toBeUndefined();
@@ -1550,7 +1550,7 @@ it("getFileUndo maps updatedAt from the stored file_undo.updated_at", async () =
       content: "a\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "b\n",
     });
     const internal = (await loadHashStore()) as unknown as InternalHashStore;
@@ -1576,7 +1576,7 @@ it("getFileUndo heals a shape-corrupt row and deletes the pair", async () => {
       content: "a\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "b\n",
     });
     const internal = (await loadHashStore()) as unknown as InternalHashStore;
@@ -1605,14 +1605,14 @@ it("edits to a shape-corrupt path keep succeeding after the row heals", async ()
     const edit = (content: string, resultContent: string, hashes: string[]) =>
       saveUndo(path, { content, bom: "", originalEnding: "\n", hashes, resultContent });
 
-    expect((await edit("a\n", "b\n", ["H01"])).persisted).toBe(true);
+    expect((await edit("a\n", "b\n", ["H01X"])).persisted).toBe(true);
 
     const corrupt = new DatabaseSync(sqlitePath(home));
     corrupt.prepare("UPDATE file_undo SET updated_at = 'nope' WHERE path = ?").run(path);
     corrupt.close();
 
-    expect((await edit("b\n", "c\n", ["H02"])).persisted).toBe(true);
-    expect((await edit("c\n", "d\n", ["H03"])).persisted).toBe(true);
+    expect((await edit("b\n", "c\n", ["H02X"])).persisted).toBe(true);
+    expect((await edit("c\n", "d\n", ["H03X"])).persisted).toBe(true);
 
     const internal = (await loadHashStore()) as unknown as InternalHashStore;
     const final = internal.getFileUndo(path);
@@ -1653,7 +1653,7 @@ it("getFileUndo propagates infrastructure failures instead of healing the pair a
             content: "a\n",
             bom: "",
             originalEnding: "\n",
-            hashes: ["H01"],
+            hashes: ["H01X"],
             resultContent: "b\n",
           })
         ).persisted,
@@ -1681,7 +1681,7 @@ it("getFileUndo propagates infrastructure failures instead of healing the pair a
           content: "b\n",
           bom: "",
           originalEnding: "\n",
-          hashes: ["H02"],
+          hashes: ["H02X"],
           resultContent: "c\n",
         })
       ).persisted;
@@ -1707,7 +1707,7 @@ it("restore puts the prior v7 row back content-identical with a fresh pair stamp
       content: "one\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "two\n",
     });
     expect(first.persisted).toBe(true);
@@ -1716,7 +1716,7 @@ it("restore puts the prior v7 row back content-identical with a fresh pair stamp
       content: "two\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H02"],
+      hashes: ["H02X"],
       resultContent: "three\n",
     });
     expect(second.persisted).toBe(true);
@@ -1744,7 +1744,7 @@ it("v7 write fault leaves the previous undo readable and reports failure", async
       content: "one\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "two\n",
     };
     const t0 = Date.now();
@@ -1762,7 +1762,7 @@ it("v7 write fault leaves the previous undo readable and reports failure", async
       content: "two\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H02"],
+      hashes: ["H02X"],
       resultContent: "three\n",
     });
     expect(failed.persisted).toBe(false);
@@ -1795,18 +1795,18 @@ it("pre-v7 NULL pin reads as null and is overwritten cleanly", async () => {
         "INSERT INTO file_undo (path, content, bom, ending, hashes, result_content, snapshot_hash, updated_at) " +
           "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       )
-      .run("/n.ts", "old\n", "", "\n", JSON.stringify(["H01"]), "new\n", null, Date.now());
+      .run("/n.ts", "old\n", "", "\n", JSON.stringify(["H01X"]), "new\n", null, Date.now());
     raw.close();
     const row = internal.getFileUndo("/n.ts");
     expect(row?.snapshotHash).toBeNull();
-    expect(row?.hashes).toEqual(["H01"]);
+    expect(row?.hashes).toEqual(["H01X"]);
     const { saveUndo } = await import("../../src/undo-edit.js");
     const { snapshotHashFor } = await import("../../src/snapshot-store/lineage-store.js");
     await saveUndo("/n.ts", {
       content: "a\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H02"],
+      hashes: ["H02X"],
       resultContent: "b\n",
     });
     expect(internal.getFileUndo("/n.ts")?.snapshotHash).toBe(snapshotHashFor("a\n"));
@@ -1820,7 +1820,7 @@ it("a corrupt undo row heals (one row, one contract)", async () => {
       content: "a\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "b\n",
     });
     const internal = (await loadHashStore()) as unknown as InternalHashStore;
@@ -1847,10 +1847,10 @@ it("pruneMissing deletes file_undo rows for missing paths", async () => {
       content: "a\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "b\n",
     });
-    await recordServed("cp3-prune", "/gone.ts", [{ position: 0, hash: "H01" }], 1);
+    await recordServed("cp3-prune", "/gone.ts", [{ position: 0, hash: "H01X" }], 1);
     expect(internal.getFileUndo("/gone.ts")).toBeDefined();
     await (await loadHashStore()).pruneMissing();
     expect(internal.getFileUndo("/gone.ts")).toBeUndefined();
@@ -1865,7 +1865,7 @@ it("store getUndo heals both rows on bad JSON", async () => {
       content: "a\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "b\n",
     });
     const store = await loadHashStore();
@@ -1891,7 +1891,7 @@ it("store getUndo heals both rows on non-hashlist", async () => {
       content: "a\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "b\n",
     });
     const store = await loadHashStore();
@@ -1917,7 +1917,7 @@ it("store getFileUndo heals both rows on bad JSON", async () => {
       content: "a\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "b\n",
     });
     const store = await loadHashStore();
@@ -1943,7 +1943,7 @@ it("store getFileUndo heals both rows on non-hashlist", async () => {
       content: "a\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "b\n",
     });
     const store = await loadHashStore();
@@ -1970,7 +1970,7 @@ it("prune keeps the undo row when its stamp is newer than the cutoff", async () 
       content: "a\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "b\n",
     });
     const raw = new DatabaseSync(sqlitePath(home));
@@ -1991,7 +1991,7 @@ it("prune deletes the undo row when its stamp is older than the cutoff", async (
       content: "a\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "b\n",
     });
     const raw = new DatabaseSync(sqlitePath(home));
@@ -2017,12 +2017,12 @@ it("pruneMissing deletes the whole v7 lineage family for missing paths", async (
     (store as unknown as InternalHashStore).commitSnapshot({
       path: "/gone-fam.ts",
       content: "a\nb\n",
-      hashes: ["H01", "H02"],
+      hashes: ["H01X", "H02X"],
       leases: {
         sessionKey: "s1",
         rows: [
-          { position: 0, hash: "H01" },
-          { position: 1, hash: "H02" },
+          { position: 0, hash: "H01X" },
+          { position: 1, hash: "H02X" },
         ],
       },
     });
@@ -2030,37 +2030,37 @@ it("pruneMissing deletes the whole v7 lineage family for missing paths", async (
       content: "a\nb\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01", "H02"],
+      hashes: ["H01X", "H02X"],
       resultContent: "c\n",
     });
     await recordServed(
       "s1",
       "/gone-fam.ts",
       [
-        { position: 0, hash: "H01" },
-        { position: 1, hash: "H02" },
+        { position: 0, hash: "H01X" },
+        { position: 1, hash: "H02X" },
       ],
       2,
     );
     (store as unknown as InternalHashStore).commitSnapshot({
       path: "/gone-pure.ts",
       content: "p\n",
-      hashes: ["P01"],
-      leases: { sessionKey: "s1", rows: [{ position: 0, hash: "P01" }] },
+      hashes: ["P01X"],
+      leases: { sessionKey: "s1", rows: [{ position: 0, hash: "P01X" }] },
     });
     const keep = join(home, "keep-fam.ts");
     await writeFile(keep, "x\ny\n", "utf-8");
     (store as unknown as InternalHashStore).commitSnapshot({
       path: keep,
       content: "x\ny\n",
-      hashes: ["K01", "K02"],
-      leases: { sessionKey: "s1", rows: [{ position: 0, hash: "K01" }] },
+      hashes: ["K01X", "K02X"],
+      leases: { sessionKey: "s1", rows: [{ position: 0, hash: "K01X" }] },
     });
     await saveUndo(keep, {
       content: "x\ny\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["K01", "K02"],
+      hashes: ["K01X", "K02X"],
       resultContent: "z\n",
     });
     await store.pruneMissing();
@@ -2092,21 +2092,21 @@ it("pruneMissing rolls back every table when a later delete faults", async () =>
   await withTempHome(async (home) => {
     const store = await loadHashStore();
     const { saveUndo } = await import("../../src/undo-edit.js");
-    store.upsertSnapshot("/gone-rb.ts", contentChecksum("a\n"), 1, ["H01"], "a\n");
+    store.upsertSnapshot("/gone-rb.ts", contentChecksum("a\n"), 1, ["H01X"], "a\n");
     (store as unknown as InternalHashStore).commitSnapshot({
       path: "/gone-rb.ts",
       content: "a\n",
-      hashes: ["H01"],
-      leases: { sessionKey: "s1", rows: [{ position: 0, hash: "H01" }] },
+      hashes: ["H01X"],
+      leases: { sessionKey: "s1", rows: [{ position: 0, hash: "H01X" }] },
     });
     await saveUndo("/gone-rb.ts", {
       content: "a\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "b\n",
     });
-    await recordServed("s1", "/gone-rb.ts", [{ position: 0, hash: "H01" }], 1);
+    await recordServed("s1", "/gone-rb.ts", [{ position: 0, hash: "H01X" }], 1);
     const setup = new DatabaseSync(sqlitePath(home), {
       defensive: false,
     } as any);
@@ -2154,7 +2154,7 @@ it("reopen janitor prunes the undo row when the TTL elapsed", async () => {
       content: "a\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "b\n",
     });
     const raw = new DatabaseSync(sqlitePath(home));
@@ -2187,7 +2187,7 @@ it("reopen janitor keeps the undo row when its stamp is newer than the TTL", asy
       content: "a\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "b\n",
     });
     const raw = new DatabaseSync(sqlitePath(home));
@@ -2202,7 +2202,7 @@ it("reopen janitor keeps the undo row when its stamp is newer than the TTL", asy
       content: "a\n",
       bom: "",
       ending: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "b\n",
       snapshotHash: snapshotHashFor("a\n"),
       updatedAt: youngStamp,
@@ -2221,7 +2221,7 @@ it("deleteByPath removes only the lineage family and leaves the other families i
     const { snapshotHashFor } = await import("../../src/snapshot-store/lineage-store.js");
     const path = "/narrow.ts";
     const content = "alpha\nbeta\n";
-    const hashes = ["AAA", "AAB"];
+    const hashes = ["AAAA", "AABX"];
 
     internal.upsertSnapshot(path, contentChecksum(content), 2, hashes, content);
     internal.commitSnapshot({ path, content, hashes });
@@ -2229,10 +2229,10 @@ it("deleteByPath removes only the lineage family and leaves the other families i
       content: "old\n",
       bom: "",
       originalEnding: "\n",
-      hashes: ["H01"],
+      hashes: ["H01X"],
       resultContent: "new\n",
     });
-    await recordServed("narrow-session", path, [{ position: 0, hash: "AAA" }], 2);
+    await recordServed("narrow-session", path, [{ position: 0, hash: "AAAA" }], 2);
 
     const beforeUndo = internal.getUndo(path);
     const beforeV7 = internal.getFileUndo(path);
@@ -2245,7 +2245,7 @@ it("deleteByPath removes only the lineage family and leaves the other families i
     expect(internal.lineageFor(path, snapshotHashFor(content))).toEqual([]);
     expect(internal.getUndo(path)).toEqual(beforeUndo);
     expect(internal.getFileUndo(path)).toEqual(beforeV7);
-    expect(await loadServed("narrow-session", path)).toEqual(["AAA"]);
+    expect(await loadServed("narrow-session", path)).toEqual(["AAAA"]);
     expect(internal.getSnapshot(path, content)).toBeUndefined();
   });
 });
@@ -2255,7 +2255,7 @@ it("getSnapshot is a miss when the lineage family is corrupt (no legacy fallback
     const internal = (await loadHashStore()) as unknown as InternalHashStore;
     const path = "/fallback.ts";
     const content = "alpha\nbeta\n";
-    const hashes = ["AAA", "AAB"];
+    const hashes = ["AAAA", "AABX"];
     internal.upsertSnapshot(path, contentChecksum(content), 2, hashes, content);
 
     const db = new DatabaseSync(sqlitePath(home));

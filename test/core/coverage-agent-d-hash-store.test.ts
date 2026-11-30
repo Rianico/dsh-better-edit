@@ -37,16 +37,16 @@ async function withTempHome(run: (home: string) => Promise<void>) {
 
 describe("coverage-agent-d hash-store validators", () => {
   it("isValidHashList branches", () => {
-    expect(isValidHashList(["abc", "def"])).toBe(true);
+    expect(isValidHashList(["abca", "defa"])).toBe(true);
     expect(isValidHashList([])).toBe(true);
     expect(isValidHashList("not array" as any)).toBe(false);
     expect(isValidHashList([42 as any])).toBe(false);
     expect(isValidHashList(["ZZ"] as any)).toBe(false);
-    expect(isValidHashList(["abc", "abc"])).toBe(true);
+    expect(isValidHashList(["abca", "abca"])).toBe(true);
   });
   it("isValidServedList", () => {
     expect(isValidServedList([])).toBe(true);
-    expect(isValidServedList([null, "abc"])).toBe(true);
+    expect(isValidServedList([null, "abca"])).toBe(true);
     expect(isValidServedList(["ZZ"] as any)).toBe(false);
     expect(isValidServedList("not array" as any)).toBe(false);
     expect(isValidServedList([42 as any])).toBe(false);
@@ -72,7 +72,7 @@ describe("coverage-agent-d hash-store operations", () => {
         content: "c",
         bom: "",
         originalEnding: "\n",
-        hashes: ["aaa"],
+        hashes: ["aaaa"],
         resultContent: "r",
       });
       expect(store.getUndo("/u.ts")).toBeDefined();
@@ -93,14 +93,14 @@ describe("coverage-agent-d hash-store operations", () => {
       const store = await loadHashStore();
       const _served = await import("../../src/hash-store.js");
       const sp = store as any;
-      sp.upsertServed("sess1", "/p.ts", JSON.stringify(["aaa", null]));
-      expect(sp.getServed("sess1", "/p.ts")).toEqual(["aaa", null]);
-      sp.upsertServedReported("sess1", "/p.ts", JSON.stringify(["aaa"]));
-      expect(sp.getServedReported("sess1", "/p.ts").has("aaa")).toBe(true);
+      sp.upsertServed("sess1", "/p.ts", JSON.stringify(["aaaa", null]));
+      expect(sp.getServed("sess1", "/p.ts")).toEqual(["aaaa", null]);
+      sp.upsertServedReported("sess1", "/p.ts", JSON.stringify(["aaaa"]));
+      expect(sp.getServedReported("sess1", "/p.ts").has("aaaa")).toBe(true);
       sp.clearServedReported("sess1", "/p.ts");
       sp.deleteServed("sess1", "/p.ts");
       expect(sp.getServed("sess1", "/p.ts")).toEqual([]);
-      sp.upsertServed("sess1", "/a.ts", JSON.stringify(["aaa"]));
+      sp.upsertServed("sess1", "/a.ts", JSON.stringify(["aaaa"]));
       sp.wipeServed("sess1");
       expect(sp.getServed("sess1", "/a.ts")).toEqual([]);
     });
@@ -117,22 +117,22 @@ describe("coverage-agent-d hash-store operations", () => {
     await withTempHome(async () => {
       const store = await loadHashStore();
       withStore(() => {
-        store.upsertSnapshot("/t.ts", contentChecksum("t\n"), 1, ["ttt"], "t\n");
+        store.upsertSnapshot("/t.ts", contentChecksum("t\n"), 1, ["tttt"], "t\n");
       });
-      expect(store.getSnapshot("/t.ts", "t\n")).toEqual(["ttt"]);
+      expect(store.getSnapshot("/t.ts", "t\n")).toEqual(["tttt"]);
     });
   });
   it("pruneMissing and pruneUndoOlderThan", async () => {
     await withTempHome(async () => {
       const store = (await loadHashStore()) as any;
-      store.upsertSnapshot("/missing-file-xyz.ts", contentChecksum("x\n"), 1, ["abc"], "x\n");
+      store.upsertSnapshot("/missing-file-xyz.ts", contentChecksum("x\n"), 1, ["abca"], "x\n");
       await store.pruneMissing();
       expect(store.getSnapshot("/missing-file-xyz.ts", "x\n")).toBeUndefined();
       await saveUndo("/u2.ts", {
         content: "c",
         bom: "",
         originalEnding: "\n",
-        hashes: ["aaa"],
+        hashes: ["aaaa"],
         resultContent: "r",
       });
       store.pruneUndoOlderThan(Date.now() + 1000);
@@ -142,8 +142,8 @@ describe("coverage-agent-d hash-store operations", () => {
   it("allKnownPaths includes all families", async () => {
     await withTempHome(async () => {
       const store = await loadHashStore();
-      store.upsertSnapshot("/k1.ts", contentChecksum("k\n"), 1, ["aaa"], "k\n");
-      (store as any).upsertServed("s", "/k2.ts", JSON.stringify(["bbb"]));
+      store.upsertSnapshot("/k1.ts", contentChecksum("k\n"), 1, ["aaaa"], "k\n");
+      (store as any).upsertServed("s", "/k2.ts", JSON.stringify(["bbbb"]));
       const paths = store.allKnownPaths().map((r) => r.path);
       expect(paths).toEqual(expect.arrayContaining(["/k1.ts", "/k2.ts"]));
     });

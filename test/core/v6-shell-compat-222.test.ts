@@ -131,23 +131,23 @@ describe("v6 shells — a full v7 cycle never writes them", () => {
       before.close();
       expect(shellsBefore).toEqual({ snapshots: 0, undo: 0, served: 0 });
 
-      await recordServed("cycle-session", "/cycle.ts", [{ position: 0, hash: "C01" }], 1, {
-        hashes: ["C01"],
+      await recordServed("cycle-session", "/cycle.ts", [{ position: 0, hash: "Cy01" }], 1, {
+        hashes: ["Cy01"],
         content: "cycle\n",
         fullRead: true,
       });
-      store.upsertSnapshot("/cycle.ts", contentChecksum("cycle\n"), 1, ["C01"], "cycle\n");
+      store.upsertSnapshot("/cycle.ts", contentChecksum("cycle\n"), 1, ["Cy01"], "cycle\n");
       await saveUndo("/cycle.ts", {
         content: "before\n",
         bom: "",
         originalEnding: "\n",
-        hashes: ["B01"],
+        hashes: ["By01"],
         resultContent: "cycle\n",
       });
 
       const populated = raw();
       try {
-        expect(served.getServed("cycle-session", "/cycle.ts")).toEqual(["C01"]);
+        expect(served.getServed("cycle-session", "/cycle.ts")).toEqual(["Cy01"]);
         expect(store.getUndo("/cycle.ts")).toBeDefined();
         expect(
           (
@@ -167,23 +167,23 @@ describe("v6 shells — a full v7 cycle never writes them", () => {
         populated.close();
       }
 
-      await recordServed("cycle-session", "/cycle.ts", [{ position: 0, hash: "C01" }], 1, {
-        hashes: ["C01"],
+      await recordServed("cycle-session", "/cycle.ts", [{ position: 0, hash: "Cy01" }], 1, {
+        hashes: ["Cy01"],
         content: "cycle\n",
         fullRead: true,
       });
       served.wipeServed("cycle-session");
       expect(served.getServed("cycle-session", "/cycle.ts")).toEqual([]);
 
-      await recordServed("cycle-session", "/cycle.ts", [{ position: 0, hash: "C01" }], 1, {
-        hashes: ["C01"],
+      await recordServed("cycle-session", "/cycle.ts", [{ position: 0, hash: "Cy01" }], 1, {
+        hashes: ["Cy01"],
         content: "cycle\n",
         fullRead: true,
       });
       served.pruneServedOlderThan(Date.now() + 60_000);
       expect(served.getServed("cycle-session", "/cycle.ts")).toEqual([]);
 
-      await recordServed("cycle-session", "/gone.ts", [{ position: 0, hash: "G01" }], 1);
+      await recordServed("cycle-session", "/gone.ts", [{ position: 0, hash: "Go01" }], 1);
       await store.pruneMissing();
       expect(served.getServed("cycle-session", "/gone.ts")).toEqual([]);
 

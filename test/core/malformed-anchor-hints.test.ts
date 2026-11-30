@@ -1,7 +1,7 @@
 /**
  * #108 — a multi-line anchor paste must be refused by SHAPE alone.
  *
- * The deleted bare-arm extraction mined a 3-char alnum run out of the pasted block
+ * The deleted bare-arm extraction mined a short alnum run out of the pasted block
  * and told the model `use bare "<run>" next time`. That token is not a coordinate the
  * read served, so following the hint could edit an unrelated line. Regression: the
  * refusal names no coordinate, writes nothing, and mints no quoted anchor-shaped token.
@@ -15,11 +15,11 @@ import { parseHashRef, resEdit } from "../../src/hashline/anchor-pipeline.js";
 import { initHasher } from "../../src/hashline/hash-assign.js";
 
 /** The one anchored-shape token the message may quote: the documented example. */
-const DOCUMENTED_EXAMPLE = "aB3";
+const DOCUMENTED_EXAMPLE = "aB3c";
 
-/** Quoted 3-char anchor-shaped tokens, minus the documented example. */
+/** Quoted anchor-shaped tokens at the live width, minus the documented example. */
 function unlistedQuotedAnchors(message: string): string[] {
-  return [...message.matchAll(/"([A-Za-z0-9]{3})"/g)]
+  return [...message.matchAll(/"([A-Za-z0-9]{4})"/g)]
     .map((m) => m[1]!)
     .filter((token) => token !== DOCUMENTED_EXAMPLE);
 }
@@ -28,7 +28,7 @@ function unlistedQuotedAnchors(message: string): string[] {
 function servedByContent(text: string): Map<string, string> {
   const map = new Map<string, string>();
   for (const line of text.split("\n")) {
-    const m = line.match(/^([ +]?)([A-Za-z0-9]{3})│(.*)$/);
+    const m = line.match(/^([ +]?)([A-Za-z0-9]{4})│(.*)$/);
     if (m) map.set(m[3]!, m[2]!);
   }
   return map;
@@ -45,13 +45,13 @@ beforeAll(async () => {
 
 describe("#108 multi-line anchor paste — shape refusal, no minted coordinate", () => {
   it("the token extractor is refutable (it finds a quoted pseudo-anchor when one exists)", () => {
-    expect(unlistedQuotedAnchors('Invalid anchor "set": use bare "set" next time')).toEqual([
-      "set",
-      "set",
+    expect(unlistedQuotedAnchors('Invalid anchor "sets": use bare "sets" next time')).toEqual([
+      "sets",
+      "sets",
     ]);
     expect(
       unlistedQuotedAnchors(
-        `Expected a 3-char alphanumeric anchor (e.g. "${DOCUMENTED_EXAMPLE}").`,
+        `Expected a 4-char alphanumeric anchor (e.g. "${DOCUMENTED_EXAMPLE}").`,
       ),
     ).toEqual([]);
   });
@@ -71,7 +71,7 @@ describe("#108 multi-line anchor paste — shape refusal, no minted coordinate",
       }
 
       expect(message).toContain("[E_MALFORMED_ANCHOR]");
-      expect(message).toMatch(/must be a single bare 3-char hash/);
+      expect(message).toMatch(/must be a single bare 4-char hash/);
       expect(message).toMatch(/4-line block/);
       expect(message).toContain('Invalid anchor "4-line block"');
       expect(message).not.toContain("settlementStatus");
@@ -89,7 +89,7 @@ describe("#108 multi-line anchor paste — shape refusal, no minted coordinate",
       const { readTool, editTool } = setupIntegrationTest(cwd);
       const served = servedByContent(getText(await readTool.execute("r1", { path: "app.ts" })));
       const beta = served.get("const beta = 2;")!;
-      expect(beta).toMatch(/^[A-Za-z0-9]{3}$/);
+      expect(beta).toMatch(/^[A-Za-z0-9]{4}$/);
 
       let message = "";
       try {
@@ -129,7 +129,7 @@ describe("#108 diagRef — no fabricated coordinate on a │ + newline paste", (
   });
 
   it("a pipe-free newline paste still reaches the generic shape tail", () => {
-    expect(() => parseHashRef("x\ny")).toThrow(/Expected a 3-char/);
+    expect(() => parseHashRef("x\ny")).toThrow(/Expected a 4-char/);
   });
 
   it("the tool's refusal for the paste names no coordinate and writes nothing", async () => {
@@ -160,7 +160,7 @@ describe("#108 diagRef — no fabricated coordinate on a │ + newline paste", (
       try {
         await editTool.execute("e4", {
           path: "app.ts",
-          edits: [{ anchor_from: "wUp", anchor_to: "AU6", replace_with: "REPLACED" }],
+          edits: [{ anchor_from: "wUpX", anchor_to: "AU6X", replace_with: "REPLACED" }],
         });
         expect.unreachable("unserved anchors must not apply");
       } catch (error) {

@@ -22,7 +22,7 @@ type Harness = ReturnType<typeof setupIntegrationTest>;
 function rowAnchors(text: string): string[] {
   const out: string[] = [];
   for (const line of text.split("\n")) {
-    const m = /^([A-Za-z0-9]{3})│/.exec(line);
+    const m = /^([A-Za-z0-9]{4})│/.exec(line);
     if (m) out.push(m[1]!);
   }
   return out;
@@ -40,7 +40,7 @@ function rangeBlockAnchors(message: string): string[] {
   if (start === -1) return [];
   const out: string[] = [];
   for (let i = start + 1; i < lines.length; i += 1) {
-    const m = /^\s*([A-Za-z0-9]{3})│/.exec(lines[i]!);
+    const m = /^\s*([A-Za-z0-9]{4})│/.exec(lines[i]!);
     if (!m) break;
     out.push(m[1]!);
   }
@@ -54,7 +54,7 @@ function contextBlockAnchors(message: string): string[] {
   if (start === -1) return [];
   const out: string[] = [];
   for (let i = start + 1; i < lines.length; i += 1) {
-    const m = /^\s+\d+:\s+([A-Za-z0-9]{3})│/.exec(lines[i]!);
+    const m = /^\s+\d+:\s+([A-Za-z0-9]{4})│/.exec(lines[i]!);
     if (!m) break;
     out.push(m[1]!);
   }
@@ -297,7 +297,7 @@ describe("range-family retry truth (T4)", () => {
       expect(attempt.message.match(/^\s*Current range:$/gm)).toHaveLength(1);
       const rowLines = attempt.message
         .split("\n")
-        .filter((line) => /^\s*[A-Za-z0-9]{3}│/.test(line));
+        .filter((line) => /^\s*[A-Za-z0-9]{4}│/.test(line));
       expect(rowLines).toHaveLength(4);
       const glued = attempt.message
         .split("\n")

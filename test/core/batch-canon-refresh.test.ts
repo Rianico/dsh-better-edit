@@ -11,7 +11,7 @@ beforeAll(async () => {
 function servedByContent(text: string): Map<string, string> {
   const map = new Map<string, string>();
   for (const line of text.split("\n")) {
-    const m = line.match(/^([ +]?)([A-Za-z0-9]{3})│(.*)$/);
+    const m = line.match(/^([ +]?)([A-Za-z0-9]{4})│(.*)$/);
     if (m) map.set(m[3]!, m[2]!);
   }
   return map;
@@ -25,8 +25,8 @@ describe("batch edit serves stay fresh for immediate retry (#53)", () => {
       const served1 = servedByContent(readText);
       const h2 = served1.get("2")!;
       const h3 = served1.get("3")!;
-      expect(h2).toMatch(/^[A-Za-z0-9]{3}$/);
-      expect(h3).toMatch(/^[A-Za-z0-9]{3}$/);
+      expect(h2).toMatch(/^[A-Za-z0-9]{4}$/);
+      expect(h3).toMatch(/^[A-Za-z0-9]{4}$/);
 
       const out1 = getText(
         (await harness.editTool.execute("edit", {

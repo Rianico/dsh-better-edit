@@ -17,6 +17,9 @@ All notable changes to this project will be documented in this file.
 * **toolview:** register the `read` ReadBlock card on the same loader-wrapped bundle (key `read`, shadowing priority `-1`, 8-row chat cap) with `readCardModel` label/lines/totalLines/lang and a decline-to-generic rule, plus the `yaml` language mapping. (#248)
 * **toolview:** register the `edit` DiffBlock card on a loader-wrapped web-client bundle (key `edit`, shadowing priority `-1`, 9-row chat cap), with the pure `editCardModel` seam and its decline-to-generic rule; the live-DOM screenshot is deferred to an operator-run 0.2.1-rc.2 check (T4, #245). (#247)
 * **toolview:** emit replay-safe semantic metadata from `edit`/`read` — per-file `diffs` and a versioned `presentationMeta` the future slot view narrows on cold replay (#246)
+* **anchor:** widen line hashes to 4 base62 characters and reserve the 10,000 all-digit spellings, so a bare anchor can never be misread as a line number. The base index is `xxh32(rawLine, xxh32(canonicalAbsolutePath)) % HASH_SPACE`, so identical bytes in two files derive different anchors and a cross-file paste fails `E_STALE_ANCHOR` instead of resolving. `ANCHOR_GENERATION` moves 2 → 3 (epoch key `4:3:<checksum>`), so every pre-generation-3 row is reclaimed at store open while `HASH_STORE_VERSION` stays 9 (ADR-0058, closes #240). (#244)
+* **anchor:** split the allocator's ceiling from the read path's admission bound. `read` and `edit` admit 200,000 lines (`[E_LARGE_FILE]` with `limitKind: "lines"`), while allocation exhausts the 14,766,336 usable spellings (`limitKind: "hash-space"`), and every shipped string names the width from `HASH_LEN` (ADR-0058, closes #241). (#244)
+* **anchor:** hold the model to three arch guards — one width owner, one occupancy initializer that seeds every allocation path with the digit reservation, and one test oracle derived from the canonical absolute path — with core and tool-seam cells for the epoch, geometry, seeding and cross-file refusals (ADR-0058, closes #242). (#244)
 * **lifecycle:** public releaseHashStore + root dispose (T4) (#237)
 * **lifecycle:** attach agents on tool calls, detach on dispose (T3) (#237)
 * **lifecycle:** wire per-store slots into the store map (T2) (#237)
@@ -32,8 +35,9 @@ All notable changes to this project will be documented in this file.
 
 ### Documentation
 
-* **toolview:** record the B1 inline diff/read card decision (ADR-0058), the one-row-per-variant extension checklist, and the decline-safety matrix; note the deferred operator-run live-DOM screenshot (T4, #245 / #25). (#249)
+* **toolview:** record the B1 inline diff/read card decision (ADR-0059), the one-row-per-variant extension checklist, and the decline-safety matrix; note the deferred operator-run live-DOM screenshot (T4, #245 / #25). (#249)
 * **lifecycle:** record the store lifecycle port (T5) (#237)
+* **docs:** record the 4-char, digit-reserved, file-scoped anchor model — ADR-0058, the divergence ledger (`D-09` reclassified `ADAPTED-PORT`), the absorption-plan lane section, `AGENTS.md` and the guard inventory. (#244)
 
 ## [1.3.1] - 2026-11-26
 

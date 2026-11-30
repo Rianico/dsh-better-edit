@@ -90,8 +90,8 @@ function cp1251Bytes(text: string): Uint8Array {
 }
 
 function anchorsByContent(text: string): Map<string, string> {
-  const rows = text.split("\n").filter((line) => /^[A-Za-z0-9]{3}│/.test(line));
-  return new Map(rows.map((row) => [row.split("│")[1]!, row.slice(0, 3)]));
+  const rows = text.split("\n").filter((line) => /^[A-Za-z0-9]{4}│/.test(line));
+  return new Map(rows.map((row) => [row.split("│")[1]!, row.slice(0, 4)]));
 }
 
 /** The memo is keyed by the canonical path (macOS /var resolves under /private). */

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  ANCHOR_LEN,
   HASH_PROBE_STRIDE,
   HASH_SPACE,
+  USABLE_HASH_SPACE,
   lineHashesPure,
   lineHashes,
 } from "../../src/hashline/index.js";
@@ -18,13 +20,21 @@ function gcd(a: number, b: number): number {
   return a;
 }
 
-function allCharsDiffer(a: string, b: string): boolean {
-  return a[0] !== b[0] && a[1] !== b[1] && a[2] !== b[2];
+/**
+ * The stride is smaller than `62 ** (ANCHOR_LEN - 1)`, so a probe step advances every digit it
+ * touches (the low `ANCHOR_LEN - 1`) and never the seed-derived top digit.
+ */
+function allStrideDigitsDiffer(a: string, b: string): boolean {
+  for (let i = 1; i < ANCHOR_LEN; i++) {
+    if (a[i] === b[i]) return false;
+  }
+  return true;
 }
 
 describe("hash probe stride", () => {
-  it("is coprime with the hash space so probing visits every index", () => {
+  it("is coprime with the hash space and the usable space so probing visits every index", () => {
     expect(gcd(HASH_PROBE_STRIDE, HASH_SPACE)).toBe(1);
+    expect(gcd(HASH_PROBE_STRIDE, USABLE_HASH_SPACE)).toBe(1);
   });
 
   it("changes all three characters between consecutive allocations", () => {
@@ -42,7 +52,7 @@ describe("hash probe stride", () => {
     const content = Array.from({ length: 20 }, () => "").join("\n");
     const hashes = lineHashesPure(content);
     for (let i = 1; i < hashes.length; i++) {
-      expect(allCharsDiffer(hashes[i - 1]!, hashes[i]!)).toBe(true);
+      expect(allStrideDigitsDiffer(hashes[i - 1]!, hashes[i]!)).toBe(true);
     }
   });
 
@@ -50,7 +60,7 @@ describe("hash probe stride", () => {
     const content = Array.from({ length: 20 }, () => "}").join("\n");
     const hashes = lineHashesPure(content);
     for (let i = 1; i < hashes.length; i++) {
-      expect(allCharsDiffer(hashes[i - 1]!, hashes[i]!)).toBe(true);
+      expect(allStrideDigitsDiffer(hashes[i - 1]!, hashes[i]!)).toBe(true);
     }
   });
 
@@ -58,7 +68,7 @@ describe("hash probe stride", () => {
     const content = Array.from({ length: 20 }, () => "").join("\n");
     const hashes = await lineHashes(content, home.testPath);
     for (let i = 1; i < hashes.length; i++) {
-      expect(allCharsDiffer(hashes[i - 1]!, hashes[i]!)).toBe(true);
+      expect(allStrideDigitsDiffer(hashes[i - 1]!, hashes[i]!)).toBe(true);
     }
   });
 
@@ -77,7 +87,7 @@ describe("hash probe stride", () => {
       hashes: oldHashes,
     });
     for (let i = 1; i < newHashes.length; i++) {
-      expect(allCharsDiffer(newHashes[i - 1]!, newHashes[i]!)).toBe(true);
+      expect(allStrideDigitsDiffer(newHashes[i - 1]!, newHashes[i]!)).toBe(true);
     }
   });
 });

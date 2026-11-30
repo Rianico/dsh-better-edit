@@ -44,7 +44,7 @@ async function primeAnchor(harness: Harness, marker: string): Promise<string> {
 function addedAnchorsFromToolOutput(text: string): string[] {
   const anchors: string[] = [];
   for (const line of text.split("\n")) {
-    const match = /^\+\s*(?:\d+\s+)?([A-Za-z0-9]{3})│/.exec(line);
+    const match = /^\+\s*(?:\d+\s+)?([A-Za-z0-9]{4})│/.exec(line);
     if (match?.[1] !== undefined) anchors.push(match[1]);
   }
   return anchors;
@@ -186,7 +186,7 @@ function guidanceLine(guidance: ToolGuidance, needle: string): string {
 function shownAnchorsFromReadText(text: string): string[] {
   const anchors: string[] = [];
   for (const line of text.split("\n")) {
-    const match = /^([A-Za-z0-9]{3})│/.exec(line);
+    const match = /^([A-Za-z0-9]{4})│/.exec(line);
     if (match?.[1] !== undefined) anchors.push(match[1]);
   }
   return anchors;

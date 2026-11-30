@@ -75,25 +75,28 @@ Evidence (upstream): `index.ts`, `src/config-dir.ts` (`settingsRoot`, `stateRoot
 
 ## 2. Anchor and line-identity model
 
-| Aspect              | Downstream                                                                                               | Upstream                                                                           | Class          |
-| ------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | -------------- |
-| Anchor width        | **3 chars**, base62, `62³ = 238,328` usable spellings                                                    | **4 chars**, base62; all-digit spellings reserved, `62⁴ − 10⁴ = 14,766,336` usable | `DESIGN`       |
-| Anchor seeding      | Content-only: `xxh32(line)`; no path seed                                                                | File-scoped: `fileBaseIndex(line, pathSeed)`; content-only fallback                | `DESIGN`       |
-| Cross-file identity | Same line text can produce the same anchor in two files; `E_FOREIGN_ANCHOR` comes from the served record | Same text derives different anchors per file                                       | `DESIGN`       |
-| Canon version       | `CANON_VERSION = 4`, trim-only over the frozen 28-code-point class                                       | `CANON_VERSION = 4`, same trim-only rule                                           | `ADAPTED-PORT` |
-| Anchor generation   | `ANCHOR_GENERATION = 2`, raw-byte identity                                                               | `ANCHOR_GENERATION = 2`, raw-byte identity                                         | `ADAPTED-PORT` |
-| Snapshot key        | `${CANON_VERSION}:${ANCHOR_GENERATION}:${checksum}`                                                      | Same key shape                                                                     | `ADAPTED-PORT` |
-| Probe stride        | `62² + 62 + 1 = 3,907` over a bitset                                                                     | Same stride over a bitset that also reserves digit anchors                         | `DESIGN`       |
-| Exhaustion handling | Retired-anchor promotion, then `E_LARGE_FILE` (`limitKind: "hash-space"`)                                | Same refusal family; capacity is the 4-char space                                  | `ADAPTED-PORT` |
+| Aspect              | Downstream                                                                                                                                                                               | Upstream                                                                                      | Class          |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | -------------- |
+| Anchor width        | **4 chars**, base62; all-digit spellings reserved, `62⁴ − 10⁴ = 14,766,336` usable                                                                                                       | **4 chars**, base62; all-digit spellings reserved, `62⁴ − 10⁴ = 14,766,336` usable            | `ADAPTED-PORT` |
+| Anchor seeding      | File-scoped: `xxh32(rawLine, xxh32(canonicalAbsolutePath))`; content-only `xxh32(line)` only as the documented pathless fallback                                                         | File-scoped: `fileBaseIndex(line, pathSeed)` over bare `resolve(path)`; content-only fallback | `ADAPTED-PORT` |
+| Cross-file identity | Same text derives different anchors per file; a cross-file paste fails `E_STALE_ANCHOR`, and `E_FOREIGN_ANCHOR` needs the anchor to resolve in the target yet be leased elsewhere        | Same text derives different anchors per file                                                  | `ADAPTED-PORT` |
+| Canon version       | `CANON_VERSION = 4`, trim-only over the frozen 28-code-point class                                                                                                                       | `CANON_VERSION = 4`, same trim-only rule                                                      | `ADAPTED-PORT` |
+| Anchor generation   | `ANCHOR_GENERATION = 3` — the raw-byte base, the path seed, the width/space/reservation and the stride                                                                                   | `ANCHOR_GENERATION = 2` — the same axis                                                       | `DESIGN`       |
+| Snapshot key        | `${CANON_VERSION}:${ANCHOR_GENERATION}:${checksum}`, live prefix `4:3:`                                                                                                                  | Same key shape, live prefix `4:2:`                                                            | `ADAPTED-PORT` |
+| Probe stride        | `62² + 62 + 1 = 3,907` over a bitset that starts with the digit indices reserved                                                                                                         | Same stride over a bitset that also reserves digit anchors                                    | `ADAPTED-PORT` |
+| Exhaustion handling | Retired-anchor promotion, then `E_LARGE_FILE` (`limitKind: "hash-space"`, `MAX_HASH_LINES`); read and edit admission is the separate `SERVED_MAX_LINES = 200,000` (`limitKind: "lines"`) | Same refusal family; capacity is the 4-char space                                             | `ADAPTED-PORT` |
 
-Downstream ADRs: `docs/adr/0040-canon-v4-trim-only.md`,
-`docs/adr/0041-anchor-identity-from-raw-bytes.md`, `docs/adr/0017-content-addressed-line-identity.md`.
+Downstream ADRs: `docs/adr/0058-anchor-model-4-char-digit-reserved-file-scoped.md`,
+`docs/adr/0040-canon-v4-trim-only.md`, `docs/adr/0041-anchor-identity-from-raw-bytes.md`,
+`docs/adr/0017-content-addressed-line-identity.md`.
 Upstream references: `docs/adr/0002-tokenizer-stable-4-character-anchors-canon-v3.md`,
 `docs/adr/0013-anchor-identity-derives-from-raw-bytes.md`.
 
-Consequence to keep in mind: any port that hard-codes `4-character` anchors, digit-anchor
-reservation, or a path seed must be re-derived for the 3-char content-only model. The
-downstream `HASH_SPACE` cap is ~62x smaller, so line-count and promotion behavior differ.
+Consequence to keep in mind: the model is the 4-char, digit-reserved, file-scoped one on both
+sides, so a port that hard-codes a `4-character` width, a content-only derivation, or the
+`62³ = 238,328` space must be re-derived for it. The downstream space is no longer ~62x
+smaller — 14,766,336 allocatable spellings per file — and the admission bound is a separate
+fact: `SERVED_MAX_LINES = 200,000` lines, independent of the allocator's ceiling.
 
 ## 3. Tool wire contracts
 
@@ -270,37 +273,37 @@ different invariants (for example, `blocked-hash-vocabulary.test.ts` keeps the l
 
 Use this table as the port checklist. `D-*` ids are stable; add rows, do not renumber.
 
-| ID   | Divergence                                                        | Class               | Decision / evidence                                   |
-| ---- | ----------------------------------------------------------------- | ------------------- | ----------------------------------------------------- |
-| D-01 | Cordis plugin vs pi `ExtensionAPI`                                | `PLATFORM`          | `src/index.ts`, `cordis.patch.yml`                    |
-| D-02 | Agent-scope shadow vs process-global replacement                  | `PLATFORM`          | ADR-0015, ADR-0032                                    |
-| D-03 | Contested-name reclaim + self-heal                                | `PLATFORM`          | `src/reclaim.ts`, `src/self-heal.ts`                  |
-| D-04 | Preset tool-policy gate                                           | `PLATFORM`          | ADR-0032                                              |
-| D-05 | Per-preset guidance override files                                | `DESIGN`            | ADR-0001, ADR-0052                                    |
-| D-06 | `ctx.fs` bridge + `fs/*` event participation                      | `PLATFORM`          | `src/fs-bridge.ts`, ADR-0030                          |
-| D-07 | Sandbox escalation parity                                         | `PLATFORM`          | `src/sandbox.ts`                                      |
-| D-08 | `str_replace_editor` governed shadow                              | `PLATFORM`          | ADR-0015                                              |
-| D-09 | 3-char content-only anchors vs 4-char file-scoped anchors         | `DESIGN`            | `src/hashline/hash-assign.ts`, upstream ADR-0002/0013 |
-| D-10 | Canon v4 + generation 2 (shared rule)                             | `ADAPTED-PORT`      | ADR-0040, ADR-0041                                    |
-| D-11 | Read payload: `path`/paging/`encoding` vs `file`/`windows`/`mode` | `PLATFORM`+`DESIGN` | `src/contract.ts`, `src/tool-read.ts`                 |
-| D-12 | Edit payload: `replace_with` vs `text`/`text_ref`/`at`            | `DESIGN`            | `src/contract.ts`                                     |
-| D-13 | No cut/copy span transaction                                      | `UPSTREAM-ONLY`     | Upstream `cut-repair.ts`; no `cut_intent` here        |
-| D-14 | Encoding admission + migration consent + codec-aware undo         | `DESIGN`            | ADR-0012, ADR-0052                                    |
-| D-15 | YAML + `DSH_BETTER_EDIT_*` vs JSON + `PI_BETTER_EDIT_*`           | `PLATFORM`          | `src/store-config.ts`, upstream `src/config-dir.ts`   |
-| D-16 | Store tenancy: central/workspace/custom + `.wsPath`               | `DESIGN`            | `src/store-tenancy.ts`                                |
-| D-17 | Store schema: v8, legacy tables retained; no `cut_intent`         | `DESIGN`            | `src/constants.ts`, `src/hash-store.ts`               |
-| D-18 | Read expansion / outline / `around_anchor`                        | `UPSTREAM-ONLY`     | Upstream `src/read-expansion/*`                       |
-| D-19 | Bash view interception + search hook                              | `UPSTREAM-ONLY`     | Upstream `src/bash-*`, `src/search-hook.ts`           |
-| D-20 | pi-lens IO bridge                                                 | `UPSTREAM-ONLY`     | Upstream `src/integrations/pi-lens/*`                 |
-| D-21 | TUI preview / presenter                                           | `UPSTREAM-ONLY`     | Upstream `src/preview-controller.ts`                  |
-| D-22 | Invisible-codepoint disclosure                                    | `UPSTREAM-ONLY`     | Upstream ADR-0009/0011                                |
-| D-23 | Selection-range note                                              | `UPSTREAM-ONLY`     | Upstream ADR-0012/0014                                |
-| D-24 | Multi-window merge contract                                       | `DESIGN`            | ADR-0029                                              |
-| D-25 | EOL ladder + normalized undo                                      | `DESIGN`            | ADR-0047                                              |
-| D-26 | Rejection rows are a fresh read                                   | `ADAPTED-PORT`      | ADR-0022/0042/0043                                    |
-| D-27 | Prebuilt `dist` bundle vs `tsc lib/` + bundle patch               | `PLATFORM`          | `test/arch/install-surface.test.ts`                   |
-| D-28 | Coverage/knip/dist gates absent here                              | `DESIGN`            | `package.json`, upstream `package.json`               |
-| D-29 | Upstream backlog beyond the cursor                                | `DEBT`              | `AGENTS.md`, `docs/absorption-plan.md`                |
+| ID   | Divergence                                                                                                                                | Class               | Decision / evidence                                                 |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ------------------------------------------------------------------- |
+| D-01 | Cordis plugin vs pi `ExtensionAPI`                                                                                                        | `PLATFORM`          | `src/index.ts`, `cordis.patch.yml`                                  |
+| D-02 | Agent-scope shadow vs process-global replacement                                                                                          | `PLATFORM`          | ADR-0015, ADR-0032                                                  |
+| D-03 | Contested-name reclaim + self-heal                                                                                                        | `PLATFORM`          | `src/reclaim.ts`, `src/self-heal.ts`                                |
+| D-04 | Preset tool-policy gate                                                                                                                   | `PLATFORM`          | ADR-0032                                                            |
+| D-05 | Per-preset guidance override files                                                                                                        | `DESIGN`            | ADR-0001, ADR-0052                                                  |
+| D-06 | `ctx.fs` bridge + `fs/*` event participation                                                                                              | `PLATFORM`          | `src/fs-bridge.ts`, ADR-0030                                        |
+| D-07 | Sandbox escalation parity                                                                                                                 | `PLATFORM`          | `src/sandbox.ts`                                                    |
+| D-08 | `str_replace_editor` governed shadow                                                                                                      | `PLATFORM`          | ADR-0015                                                            |
+| D-09 | 4-char file-scoped anchors with digit spellings reserved (the upstream rule, adopted); the remaining deviation is the canonical-path seed | `ADAPTED-PORT`      | `src/hashline/geometry.ts`, `src/hashline/hash-assign.ts`, ADR-0058 |
+| D-10 | Canon v4 shared; anchor generation 3 downstream vs 2 upstream                                                                             | `ADAPTED-PORT`      | ADR-0040, ADR-0041, ADR-0058                                        |
+| D-11 | Read payload: `path`/paging/`encoding` vs `file`/`windows`/`mode`                                                                         | `PLATFORM`+`DESIGN` | `src/contract.ts`, `src/tool-read.ts`                               |
+| D-12 | Edit payload: `replace_with` vs `text`/`text_ref`/`at`                                                                                    | `DESIGN`            | `src/contract.ts`                                                   |
+| D-13 | No cut/copy span transaction                                                                                                              | `UPSTREAM-ONLY`     | Upstream `cut-repair.ts`; no `cut_intent` here                      |
+| D-14 | Encoding admission + migration consent + codec-aware undo                                                                                 | `DESIGN`            | ADR-0012, ADR-0052                                                  |
+| D-15 | YAML + `DSH_BETTER_EDIT_*` vs JSON + `PI_BETTER_EDIT_*`                                                                                   | `PLATFORM`          | `src/store-config.ts`, upstream `src/config-dir.ts`                 |
+| D-16 | Store tenancy: central/workspace/custom + `.wsPath`                                                                                       | `DESIGN`            | `src/store-tenancy.ts`                                              |
+| D-17 | Store schema: v8, legacy tables retained; no `cut_intent`                                                                                 | `DESIGN`            | `src/constants.ts`, `src/hash-store.ts`                             |
+| D-18 | Read expansion / outline / `around_anchor`                                                                                                | `UPSTREAM-ONLY`     | Upstream `src/read-expansion/*`                                     |
+| D-19 | Bash view interception + search hook                                                                                                      | `UPSTREAM-ONLY`     | Upstream `src/bash-*`, `src/search-hook.ts`                         |
+| D-20 | pi-lens IO bridge                                                                                                                         | `UPSTREAM-ONLY`     | Upstream `src/integrations/pi-lens/*`                               |
+| D-21 | TUI preview / presenter                                                                                                                   | `UPSTREAM-ONLY`     | Upstream `src/preview-controller.ts`                                |
+| D-22 | Invisible-codepoint disclosure                                                                                                            | `UPSTREAM-ONLY`     | Upstream ADR-0009/0011                                              |
+| D-23 | Selection-range note                                                                                                                      | `UPSTREAM-ONLY`     | Upstream ADR-0012/0014                                              |
+| D-24 | Multi-window merge contract                                                                                                               | `DESIGN`            | ADR-0029                                                            |
+| D-25 | EOL ladder + normalized undo                                                                                                              | `DESIGN`            | ADR-0047                                                            |
+| D-26 | Rejection rows are a fresh read                                                                                                           | `ADAPTED-PORT`      | ADR-0022/0042/0043                                                  |
+| D-27 | Prebuilt `dist` bundle vs `tsc lib/` + bundle patch                                                                                       | `PLATFORM`          | `test/arch/install-surface.test.ts`                                 |
+| D-28 | Coverage/knip/dist gates absent here                                                                                                      | `DESIGN`            | `package.json`, upstream `package.json`                             |
+| D-29 | Upstream backlog beyond the cursor                                                                                                        | `DEBT`              | `AGENTS.md`, `docs/absorption-plan.md`                              |
 
 ## 11. Port decision checklist
 
@@ -309,8 +312,9 @@ Before absorbing an upstream commit:
 1. **Classify the host seam.** If it touches extension registration, TUI, bash, search, or
    pi-lens, decide whether dsh has a carrier at all. No carrier means `UPSTREAM-ONLY`, not
    "port later by default".
-2. **Re-derive anchor math.** Any 4-char, digit-reservation, path-seed, or 14.7M-space
-   assumption must be recomputed for 3-char content-only anchors.
+2. **Re-derive anchor math.** A width change requires an `ANCHOR_GENERATION` bump, and the
+   digit-reservation arithmetic derives from `HASH_LEN`; any 3-char, content-only, or
+   `238,328` assumption must be recomputed for the 4-char file-scoped model.
 3. **Check the payload lineage.** Downstream accepts `replace_with` plus legacy folds and
    has no `text_ref`/`at`. An upstream payload change may be a contract break here, not a
    rename.
@@ -327,7 +331,6 @@ Before absorbing an upstream commit:
 
 - This file does not restate `docs/absorption-plan.md` per-commit verdicts.
 - It does not claim upstream is ahead in every row. Downstream has capabilities upstream
-  cannot have (agent-scope reclaim, presets, guidance, fs policy) and one capability
-  upstream chose not to take (3-char anchors).
+  cannot have (agent-scope reclaim, presets, guidance, fs policy).
 - It does not treat a missing upstream feature as a defect. `UPSTREAM-ONLY` is a state, not a
   verdict.

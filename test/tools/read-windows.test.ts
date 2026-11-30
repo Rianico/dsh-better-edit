@@ -49,12 +49,12 @@ const TWO_HUNDRED = lines(200);
 function rowsOf(text: string): string[] {
   return text
     .split("\n")
-    .filter((line) => /^[A-Za-z0-9]{3}│/.test(line))
+    .filter((line) => /^[A-Za-z0-9]{4}│/.test(line))
     .map((line) => line.split("│")[1]!);
 }
 
 function anchorsByLine(text: string): Map<string, string> {
-  const rows = text.split("\n").filter((line) => /^[A-Za-z0-9]{3}│/.test(line));
+  const rows = text.split("\n").filter((line) => /^[A-Za-z0-9]{4}│/.test(line));
   return new Map(rows.map((row) => [row.split("│")[1]!, extractHash(row)]));
 }
 
@@ -71,7 +71,7 @@ async function internalStore(): Promise<InternalHashStore> {
 async function seedFullReadOwned(sessionKey: string, path: string): Promise<void> {
   const store = await internalStore();
   store.clearRetiredAnchors(sessionKey, path);
-  store.upsertRetiredAnchors(sessionKey, path, JSON.stringify([{ hash: "ZZZ", deathPos: null }]));
+  store.upsertRetiredAnchors(sessionKey, path, JSON.stringify([{ hash: "ZZZZ", deathPos: null }]));
   store.clearCards(sessionKey, path);
   store.upsertCards(sessionKey, path, JSON.stringify([999]));
   store.upsertServedCanons(
@@ -481,19 +481,19 @@ describe("read tool — windows", () => {
     await withTempFile("empty-windows.ts", TWELVE, async ({ cwd, path }) => {
       const sessionKey = sessionKeyFor("fu6-empty-windows");
 
-      await markDriftReported(sessionKey, path, ["abc"]);
+      await markDriftReported(sessionKey, path, ["abca"]);
       await readAndServe(localIO(), "empty-windows.ts", cwd, { sessionKey, windows: [] });
       expect(await driftReported(sessionKey, path)).toEqual(new Set());
 
-      await markDriftReported(sessionKey, path, ["abc"]);
+      await markDriftReported(sessionKey, path, ["abca"]);
       await readAndServe(localIO(), "empty-windows.ts", cwd, {
         sessionKey,
         offset: 1,
         limit: 2,
       });
-      expect(await driftReported(sessionKey, path)).toEqual(new Set(["abc"]));
+      expect(await driftReported(sessionKey, path)).toEqual(new Set(["abca"]));
 
-      await markDriftReported(sessionKey, path, ["abc"]);
+      await markDriftReported(sessionKey, path, ["abca"]);
       const sparse = await readAndServe(localIO(), "empty-windows.ts", cwd, {
         sessionKey,
         windows: [
@@ -502,7 +502,7 @@ describe("read tool — windows", () => {
         ],
       });
       expect(sparse.served.map((row) => row.position)).toEqual([0, 1, 10, 11]);
-      expect(await driftReported(sessionKey, path)).toEqual(new Set(["abc"]));
+      expect(await driftReported(sessionKey, path)).toEqual(new Set(["abca"]));
 
       const store = await internalStore();
       await seedFullReadOwned(sessionKey, path);
@@ -519,7 +519,9 @@ describe("read tool — windows", () => {
       expect(whole.served.map((row) => row.position)).toEqual([
         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
       ]);
-      expect(store.getRetiredEntries(sessionKey, path).map((entry) => entry.hash)).toContain("ZZZ");
+      expect(store.getRetiredEntries(sessionKey, path).map((entry) => entry.hash)).toContain(
+        "ZZZZ",
+      );
       expect([...store.getCards(sessionKey, path)]).toContain(999);
       expect(store.getServedCanons(sessionKey, path)).toHaveLength(20);
     });
@@ -530,7 +532,7 @@ describe("read tool — windows", () => {
       const { readTool } = setupIntegrationTest(cwd);
       const sessionKey = "test-session";
       await withWorkspace(cwd, async () => {
-        await markDriftReported(sessionKey, path, ["abc"]);
+        await markDriftReported(sessionKey, path, ["abca"]);
         const result = await readTool.execute("r1", { path: "echo-windows.ts", windows: [] });
         const text = getText(result);
         expect(text).not.toContain("=== Lines");
@@ -602,7 +604,7 @@ describe("read tool — multi-window budget vs intrinsic line cap", () => {
         await readTool.execute("r2", { path: "two-cap.txt", offset: 3, limit: 1 }),
       );
       expect(alone).toContain(MID);
-      const row = alone.split("\n").find((line) => /^[A-Za-z0-9]{3}│/.test(line));
+      const row = alone.split("\n").find((line) => /^[A-Za-z0-9]{4}│/.test(line));
       expect(row).toBeDefined();
       const anchor = extractHash(row!);
 

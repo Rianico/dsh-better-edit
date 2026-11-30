@@ -26,7 +26,7 @@ const MARK = "[W_MIXED_EOL]";
 const SESSION = "read-mixed-eol-session";
 
 /** A served row: three anchor characters, the separator, then the line's text. */
-const ANCHOR_ROW = /^([A-Za-z0-9]{3})│(.*)$/;
+const ANCHOR_ROW = /^([A-Za-z0-9]{4})│(.*)$/;
 
 beforeAll(async () => {
   await initHasher();

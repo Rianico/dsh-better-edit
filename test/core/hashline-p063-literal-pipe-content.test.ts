@@ -12,21 +12,21 @@ beforeAll(async () => {
  * Deciding cell for GitHub issue #63 — "`edit` rejects any `HASH│`-prefixed line in
  * replacement_text (over-broad guard misfires on legitimate content)".
  *
- * The issue's acceptance criteria, verbatim, are the assertions:
+ * The issue's acceptance criteria, verbatim, are the assertions (the literals below are
+ * widened from the issue's 3-char spelling so the prefix stays anchor-shaped at width 4):
  *
- *  1. TREATMENT: a 3-line target file; an edit whose `replace_with` contains the literal
- *     lines `abc│text` / `KEY│value` — 3-char prefixes NOT anchors of the file (`0 matched`
- *     per the issue) — must WRITE THROUGH unchanged. The guard may reject only when the
- *     line-start hash is a real anchor matching the served echo at that position
- *     (`E_SERVED_ECHO` semantics), not on the bare pattern.
+ *  1. TREATMENT: a 3-line target file; an edit whose `replace_with` contains the literal lines
+ *     `abc│text` / `KEY│value` — 3-char prefixes NOT anchors of the file (`0 matched`) — must
+ *     WRITE THROUGH unchanged. The guard may reject only when the line-start hash is a real anchor
+ *     matching the served echo there (`E_SERVED_ECHO`), not on the bare pattern.
  */
 
 const SOURCE = "alpha\nbeta\ngamma\n";
-const LITERAL_LINES = ["abc│text", "KEY│value"];
+const LITERAL_LINES = ["abcd│text", "KEYS│value"];
 const LITERAL_REPLACEMENT = LITERAL_LINES.join("\n");
 
 describe("P0-63 — literal HASH│-shaped replacement content must write through (issue #63)", () => {
-  it("writes 0-matched literal `abc│text`/`KEY│value` through unchanged (treatment, acceptance criterion 1)", async () => {
+  it("writes 0-matched literal `abcd│text`/`KEYS│value` through unchanged (treatment, acceptance criterion 1)", async () => {
     await withTempFile("target.txt", SOURCE, async ({ cwd, path }) => {
       const { readTool, editTool } = setupIntegrationTest(cwd);
 
@@ -40,7 +40,7 @@ describe("P0-63 — literal HASH│-shaped replacement content must write throug
         .map((l) => extractHash(l));
       expect(fileAnchors).toHaveLength(3);
       for (const line of LITERAL_LINES) {
-        const prefix = line.slice(0, 3);
+        const prefix = line.slice(0, 4);
         expect(fileAnchors, `literal prefix '${prefix}' must not be a real anchor`).not.toContain(
           prefix,
         );

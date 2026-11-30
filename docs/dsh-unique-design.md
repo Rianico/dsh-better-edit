@@ -360,10 +360,10 @@ so cold replay re-derives the identical card.
 - preparing/start, error results, and an empty payload fall back to the persisted content text, so
   no row is ever blanked.
 - The write-time output schema requires `presentation`, but persisted history is never revalidated
-  against it (ADR-0058).
+  against it (ADR-0059).
 
 **Evidence.** `src/presentation-meta.ts`, `src/client/toolview.ts`, `src/client/index.ts`,
-ADR-0058, [`toolview-extension-checklist.md`](toolview-extension-checklist.md),
+ADR-0059, [`toolview-extension-checklist.md`](toolview-extension-checklist.md),
 `test/arch/toolview-decline-matrix.test.ts`, `test/arch/client-bundle.test.ts`.
 
 ## 8. Undo
@@ -418,10 +418,9 @@ These are host-boundary decisions, not missing work. Revisit only with a new ADR
 | Bash view interception     | dsh owns the `bash` tool; this plugin shadows only file tools and a write hook. Intercepting bash would need a host event this plugin does not own. |
 | Search hook                | Same boundary: dsh's search surface is not this plugin's tool.                                                                                      |
 | pi-lens IO bridge          | pi-lens is a pi extension; dsh has no equivalent bridge service here.                                                                               |
-| TUI preview / presenter    | The plugin does not own the TUI presenter; the Web client is served separately through the keyed `tool.call.toolview` slot (ADR-0058).              |
+| TUI preview / presenter    | The plugin does not own the TUI presenter; the Web client is served separately through the keyed `tool.call.toolview` slot (ADR-0059).              |
 | Read expansion providers   | Would require an AST/symbol service in dsh; not present in the pinned host surface.                                                                 |
 | `text_ref` cut transaction | The downstream contract never absorbed the cut path; there is no `cut_intent` table or repair state.                                                |
-| 4-char anchors             | The 3-char content-only model is the local contract; changing it is a stored-state migration, not a formatting choice.                              |
 
 ## 11. Maintenance rules
 

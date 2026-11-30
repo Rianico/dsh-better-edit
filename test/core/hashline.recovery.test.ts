@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { applyEdit, lineHashes, resEdit } from "../../src/hashline/index.js";
-import { useTestHome } from "../support/fixtures.js";
-
-const home = useTestHome();
+import { applyEdit, lineHashesPure, resEdit } from "../../src/hashline/index.js";
 
 describe("applyEdit — recovery scenarios", () => {
   it("autocorrects reversed range (start > end)", async () => {
     const content = "a\nb\nc\nd\ne";
-    const hashes = await lineHashes(content, home.testPath);
+    const hashes = lineHashesPure(content);
     const result = applyEdit(
       content,
       resEdit({ anchor_from: hashes[3]!, anchor_to: hashes[1]!, replace_with: "X" }),
@@ -20,7 +17,7 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("rejects stale anchor", async () => {
     const content = "a\nb\nc\nd\ne";
-    const hashes = await lineHashes(content, home.testPath);
+    const hashes = lineHashesPure(content);
     expect(() =>
       applyEdit(
         content,
@@ -33,8 +30,8 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("shows current context around the resolved anchor when only one anchor of a range is stale", async () => {
     const content = "a\nb\nc\nd\ne";
-    const hashes = await lineHashes(content, home.testPath);
-    const staleStart = "ZZZ";
+    const hashes = lineHashesPure(content);
+    const staleStart = "ZZZZ";
     let caught: Error | undefined;
     try {
       applyEdit(
@@ -46,7 +43,7 @@ describe("applyEdit — recovery scenarios", () => {
     }
     expect(caught).toBeDefined();
     expect(caught!.message).toBe(
-      `[TO MODEL] [E_STALE_ANCHOR] 1 stale anchor: "ZZZ". Re-read for fresh anchors.\n\n` +
+      `[TO MODEL] [E_STALE_ANCHOR] 1 stale anchor: "ZZZZ". Re-read for fresh anchors.\n\n` +
         `  Current context around resolved anchor "${hashes[2]}" (line 3):\n` +
         `    2: ${hashes[1]}│b\n` +
         `    3: ${hashes[2]}│c\n` +
@@ -58,8 +55,8 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("shows context anchored on the start when only the end is stale", async () => {
     const content = "a\nb\nc\nd\ne";
-    const hashes = await lineHashes(content, home.testPath);
-    const staleEnd = "ZZZ";
+    const hashes = lineHashesPure(content);
+    const staleEnd = "ZZZZ";
     let caught: Error | undefined;
     try {
       applyEdit(
@@ -78,7 +75,7 @@ describe("applyEdit — recovery scenarios", () => {
     const content = "a\nb\nc";
     let caught: Error | undefined;
     try {
-      applyEdit(content, resEdit({ anchor_from: "ZZZ", anchor_to: "YYY", replace_with: "X" }));
+      applyEdit(content, resEdit({ anchor_from: "ZZZZ", anchor_to: "YYYY", replace_with: "X" }));
     } catch (error) {
       caught = error as Error;
     }
@@ -88,7 +85,7 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("rejects ambiguous anchor", async () => {
     const content = "a\nb\nc\nd\ne";
-    const hashes = await lineHashes(content, home.testPath);
+    const hashes = lineHashesPure(content);
     const forgedHashes = [hashes[0]!, hashes[0]!, hashes[0]!, hashes[0]!, hashes[0]!];
     expect(() =>
       applyEdit(
@@ -102,8 +99,8 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("rejects unknown fields in edit items", () => {
     const edit = {
-      anchor_from: "ZZZ",
-      anchor_to: "ZZZ",
+      anchor_from: "ZZZZ",
+      anchor_to: "ZZZZ",
       replace_with: "x",
       extra: true,
     } as any;
@@ -111,19 +108,19 @@ describe("applyEdit — recovery scenarios", () => {
   });
 
   it("rejects missing replace_with", () => {
-    const edit = { anchor_from: "ZZZ", anchor_to: "ZZZ" } as any;
+    const edit = { anchor_from: "ZZZZ", anchor_to: "ZZZZ" } as any;
     expect(() => resEdit(edit)).toThrow(/requires a "replace_with" field/);
   });
 
   it("rejects null replace_with", () => {
-    const edit = { anchor_from: "ZZZ", anchor_to: "ZZZ", replace_with: null } as any;
+    const edit = { anchor_from: "ZZZZ", anchor_to: "ZZZZ", replace_with: null } as any;
     expect(() => resEdit(edit)).toThrow(/must be a string with \\n line separators, not an array/);
   });
 
   it("rejects array replace_with", () => {
     const edit = {
-      anchor_from: "ZZZ",
-      anchor_to: "ZZZ",
+      anchor_from: "ZZZZ",
+      anchor_to: "ZZZZ",
       replace_with: ["hello", "world"],
     } as any;
     expect(() => resEdit(edit)).toThrow(/must be a string with \\n line separators, not an array/);
@@ -131,8 +128,8 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("accepts string replace_with with line separators", () => {
     const edit = {
-      anchor_from: "ZZZ",
-      anchor_to: "ZZZ",
+      anchor_from: "ZZZZ",
+      anchor_to: "ZZZZ",
       replace_with: "hello\nworld\n",
     } as any;
     const resolved = resEdit(edit);
@@ -146,7 +143,7 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("rejects bare hash prefix in content_lines with E_MALFORMED_ANCHOR", async () => {
     const content = "a\nb\nc\nd\ne";
-    const hashes = await lineHashes(content, home.testPath);
+    const hashes = lineHashesPure(content);
     expect(() =>
       applyEdit(
         content,
@@ -171,7 +168,7 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("rejects diff preview rows in content_lines with E_MALFORMED_ANCHOR", async () => {
     const content = "a\nb\nc";
-    const hashes = await lineHashes(content, home.testPath);
+    const hashes = lineHashesPure(content);
     expect(() =>
       applyEdit(
         content,
@@ -196,7 +193,7 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("warns on unicode escape sequences in content", async () => {
     const content = "a\nb\nc";
-    const hashes = await lineHashes(content, home.testPath);
+    const hashes = lineHashesPure(content);
     const result = applyEdit(
       content,
       resEdit({ anchor_from: hashes[1]!, anchor_to: hashes[1]!, replace_with: "\\uDDDD" }),
@@ -207,7 +204,7 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("handles tab characters in content_lines", async () => {
     const content = "a\nb\nc";
-    const hashes = await lineHashes(content, home.testPath);
+    const hashes = lineHashesPure(content);
     const result = applyEdit(
       content,
       resEdit({ anchor_from: hashes[2]!, anchor_to: hashes[2]!, replace_with: "\t\treplaced" }),
@@ -217,7 +214,7 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("preserves literal tab in content_lines", async () => {
     const content = "a\nb\nc";
-    const hashes = await lineHashes(content, home.testPath);
+    const hashes = lineHashesPure(content);
     const result = applyEdit(
       content,
       resEdit({ anchor_from: hashes[2]!, anchor_to: hashes[2]!, replace_with: "\t\treplaced" }),
@@ -227,7 +224,7 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("detects noop when content unchanged", async () => {
     const content = "a\nb\nc";
-    const hashes = await lineHashes(content, home.testPath);
+    const hashes = lineHashesPure(content);
     const result = applyEdit(
       content,
       resEdit({ anchor_from: hashes[1]!, anchor_to: hashes[1]!, replace_with: "b" }),
@@ -237,7 +234,7 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("detects noop for range", async () => {
     const content = "a\nb\nc\nd";
-    const hashes = await lineHashes(content, home.testPath);
+    const hashes = lineHashesPure(content);
     const result = applyEdit(
       content,
       resEdit({ anchor_from: hashes[1]!, anchor_to: hashes[2]!, replace_with: "b\nc" }),
@@ -247,7 +244,7 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("handles single-line file", async () => {
     const content = "hello";
-    const hashes = await lineHashes(content, home.testPath);
+    const hashes = lineHashesPure(content);
     const result = applyEdit(
       content,
       resEdit({ anchor_from: hashes[0]!, anchor_to: hashes[0]!, replace_with: "world" }),
@@ -257,7 +254,7 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("handles append to last line", async () => {
     const content = "a\nb";
-    const hashes = await lineHashes(content, home.testPath);
+    const hashes = lineHashesPure(content);
     const result = applyEdit(
       content,
       resEdit({ anchor_from: hashes[1]!, anchor_to: hashes[1]!, replace_with: "b\nc" }),
@@ -267,7 +264,7 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("handles delete of first line", async () => {
     const content = "a\nb\nc";
-    const hashes = await lineHashes(content, home.testPath);
+    const hashes = lineHashesPure(content);
     const result = applyEdit(
       content,
       resEdit({ anchor_from: hashes[0]!, anchor_to: hashes[0]!, replace_with: "" }),
@@ -277,7 +274,7 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("handles delete of last line", async () => {
     const content = "a\nb\nc";
-    const hashes = await lineHashes(content, home.testPath);
+    const hashes = lineHashesPure(content);
     const result = applyEdit(
       content,
       resEdit({ anchor_from: hashes[2]!, anchor_to: hashes[2]!, replace_with: "" }),
@@ -287,7 +284,7 @@ describe("applyEdit — recovery scenarios", () => {
 
   it("handles edit of entire file", async () => {
     const content = "a\nb\nc";
-    const hashes = await lineHashes(content, home.testPath);
+    const hashes = lineHashesPure(content);
     const result = applyEdit(
       content,
       resEdit({ anchor_from: hashes[0]!, anchor_to: hashes[2]!, replace_with: "x\ny" }),

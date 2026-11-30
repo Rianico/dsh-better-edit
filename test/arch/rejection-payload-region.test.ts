@@ -5,6 +5,7 @@ import type { ServedRow } from "../../src/domain-errors.js";
 import { localIO, mapFsError } from "../../src/fs-bridge.js";
 import { initHasher } from "../../src/hashline/hash-assign.js";
 import { lineHashesPure } from "../../src/hashline/index.js";
+import { seededHashes } from "../support/anchors.js";
 import { loadServed } from "../../src/session-view.js";
 import { sessionKeyFor, withWorkspace } from "../../src/workspace-context.js";
 import { loadHashStore, type InternalHashStore } from "../../src/hash-store.js";
@@ -26,7 +27,7 @@ beforeAll(async () => {
  * `fileHashes`/`fileLines` are the current on-disk snapshot; each row must reproduce them
  * exactly at its own position.
  */
-const SERVED_LINE_RE = /^[A-Za-z0-9]{3}│/m;
+const SERVED_LINE_RE = /^[A-Za-z0-9]{4}│/m;
 /** The deleted retry affordance. Its reappearance anywhere in a payload is a regression. */
 const RETRY_AFFORDANCE = "Retry with these anchors";
 
@@ -172,7 +173,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
       }
       assertRegionPayload({
         error: caught,
-        fileHashes: lineHashesPure(disk),
+        fileHashes: await seededHashes(disk, path),
         fileLines: disk.split("\n").slice(0, -1),
         liveStart: 1,
         liveEnd: 5,
@@ -193,7 +194,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
         .find((l) => l.includes("│"))!
         .split("│")[0]!;
       const disk = await readFile(path, "utf-8");
-      const to = lineHashesPure(disk.trimEnd())[2]!;
+      const to = (await seededHashes(disk.trimEnd(), path))[2]!;
       let caught: unknown;
       try {
         await harness.editTool.execute("edit", {
@@ -237,7 +238,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
       }
       assertRegionPayload({
         error: caught,
-        fileHashes: lineHashesPure(disk.trimEnd()),
+        fileHashes: await seededHashes(disk.trimEnd(), path),
         fileLines: disk.split("\n").slice(0, -1),
         liveStart: 1,
         liveEnd: 3,
@@ -472,7 +473,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
         caught = error;
       }
       const fileLines = disk.split("\n").slice(0, -1);
-      const fileHashes = lineHashesPure(disk.trimEnd());
+      const fileHashes = await seededHashes(disk.trimEnd(), path);
       assertRegionPayload({
         error: caught,
         fileHashes,
@@ -525,7 +526,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
           caught = error;
         }
         const fileLines = disk.split("\n").slice(0, -1);
-        const fileHashes = lineHashesPure(disk.trimEnd());
+        const fileHashes = await seededHashes(disk.trimEnd(), path);
         assertRegionPayload({
           error: caught,
           fileHashes,
@@ -579,7 +580,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
         expect(String((caught as Error).message)).toContain("[E_STALE_RANGE]");
         const payload = caught as Payloadish;
         const after = await withWorkspace(cwd, () => loadServed("test-session", path));
-        const currentHashes = lineHashesPure(disk.trimEnd());
+        const currentHashes = await seededHashes(disk.trimEnd(), path);
         expect(payload.servedRows.map((row) => row.position)).toEqual([0, 1, 2]);
         expect(after.slice(0, 3)).toEqual(currentHashes.slice(0, 3));
         expect(after.slice(3).every((slot) => slot === null)).toBe(true);
@@ -672,7 +673,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
       const disk = await readFile(path, "utf-8");
       assertRegionPayload({
         error: caught,
-        fileHashes: lineHashesPure(disk.trimEnd()),
+        fileHashes: await seededHashes(disk.trimEnd(), path),
         fileLines: disk.split("\n").slice(0, -1),
         liveStart: 1,
         liveEnd: 4,
@@ -681,7 +682,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
       });
       const after = await withWorkspace(cwd, () => loadServed(fullKey, path));
       expect(after.slice(1, 3).every((slot) => slot !== null)).toBe(true);
-      expect(after).toEqual(lineHashesPure(disk.trimEnd()));
+      expect(after).toEqual(await seededHashes(disk.trimEnd(), path));
     });
   });
 });

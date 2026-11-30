@@ -2,7 +2,7 @@
 
 Durable record of the operator-run live check that refutes the #250 "zero nodes / externals throw"
 report, and the evidence behind the 2026-11-30 amendment in
-[ADR-0058](../adr/0058-toolview-inline-diff-read-cards.md). Every reading below was captured on
+[ADR-0059](../adr/0059-toolview-inline-diff-read-cards.md). Every reading below was captured on
 2026-11-30; the one section marked as design is not a capture.
 
 ## Environment

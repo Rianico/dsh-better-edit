@@ -89,7 +89,7 @@ async function undoFaulting(harness: Harness): Promise<unknown> {
 function restoredAnchorsFromToolOutput(text: string): string[] {
   const anchors: string[] = [];
   for (const line of text.split("\n")) {
-    const match = /^\+\s*(?:\d+\s+)?([A-Za-z0-9]{3})│/.exec(line);
+    const match = /^\+\s*(?:\d+\s+)?([A-Za-z0-9]{4})│/.exec(line);
     if (match?.[1] !== undefined) anchors.push(match[1]);
   }
   return anchors;

@@ -13,7 +13,7 @@ import { assertUndoRequest } from "./contract.js";
 import { normalizeRequest as normReq } from "./contract.js";
 import { loadHashStore, withStore, type InternalHashStore } from "./hash-store.js";
 import {
-  HASH_SPACE,
+  MAX_HASH_LINES,
   canon,
   contentChecksum,
   isPromotableAnchorSpaceExhaustion,
@@ -58,7 +58,7 @@ async function hashWithAnchorSpacePromotion(
       return await fn();
     } catch (retryError) {
       if (isPromotableAnchorSpaceExhaustion(retryError))
-        throw new DomainError("E_LARGE_FILE", { limitKind: "hash-space", limit: HASH_SPACE });
+        throw new DomainError("E_LARGE_FILE", { limitKind: "hash-space", limit: MAX_HASH_LINES });
       throw retryError;
     }
   }

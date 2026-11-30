@@ -3,21 +3,21 @@ import { resEdit, type Anchor, type HTEdit } from "../../src/hashline/index.js";
 
 describe("resEdit", () => {
   it("resolves replace with anchor_from/anchor_to", () => {
-    const edit: HTEdit = { anchor_from: "ZZP", anchor_to: "PPW", replace_with: "a\nb" };
+    const edit: HTEdit = { anchor_from: "ZZPX", anchor_to: "PPWX", replace_with: "a\nb" };
     const resolved = resEdit(edit);
     expect(resolved).toHaveProperty("hash_bounds");
     expect(resolved).toHaveProperty("content_lines");
   });
 
   it("resolves a 1-line edit (same anchor)", () => {
-    const edit: HTEdit = { anchor_from: "MQX", anchor_to: "MQX", replace_with: "new" };
+    const edit: HTEdit = { anchor_from: "MQXX", anchor_to: "MQXX", replace_with: "new" };
     const resolved = resEdit(edit);
     const r = resolved as {
       hash_bounds: [Anchor, Anchor];
       content_lines: string[];
     };
-    expect(r.hash_bounds[0].hash).toBe("MQX");
-    expect(r.hash_bounds[1].hash).toBe("MQX");
+    expect(r.hash_bounds[0].hash).toBe("MQXX");
+    expect(r.hash_bounds[1].hash).toBe("MQXX");
   });
 
   it("throws on replace with no anchor_from/anchor_to (E_BAD_PAYLOAD)", () => {
@@ -36,8 +36,8 @@ describe("resEdit", () => {
 
   it("rejects array replace_with input", () => {
     const edit = {
-      anchor_from: "ZZP",
-      anchor_to: "ZZP",
+      anchor_from: "ZZPX",
+      anchor_to: "ZZPX",
       replace_with: ["hello", "world"],
     } as unknown as HTEdit;
     expect(() => resEdit(edit)).toThrow(/must be a string with \\n line separators, not an array/i);
@@ -45,8 +45,8 @@ describe("resEdit", () => {
 
   it("splits string replace_with on line separators", () => {
     const edit = {
-      anchor_from: "ZZP",
-      anchor_to: "ZZP",
+      anchor_from: "ZZPX",
+      anchor_to: "ZZPX",
       replace_with: "line1\nline2\n",
     } as unknown as HTEdit;
     const resolved = resEdit(edit);
@@ -55,8 +55,8 @@ describe("resEdit", () => {
 
   it("normalizes CRLF in replace_with", () => {
     const edit = {
-      anchor_from: "ZZP",
-      anchor_to: "ZZP",
+      anchor_from: "ZZPX",
+      anchor_to: "ZZPX",
       replace_with: "a\r\nb",
     } as unknown as HTEdit;
     const resolved = resEdit(edit);
@@ -65,8 +65,8 @@ describe("resEdit", () => {
 
   it("rejects null replace_with input", () => {
     const edit = {
-      anchor_from: "ZZP",
-      anchor_to: "ZZP",
+      anchor_from: "ZZPX",
+      anchor_to: "ZZPX",
       replace_with: null,
     } as unknown as HTEdit;
     expect(() => resEdit(edit)).toThrow(/must be a string with \\n line separators, not an array/i);
@@ -74,8 +74,8 @@ describe("resEdit", () => {
 
   it("rejects unknown fields", () => {
     const edit = {
-      anchor_from: "ZZP",
-      anchor_to: "ZZP",
+      anchor_from: "ZZPX",
+      anchor_to: "ZZPX",
       replace_with: "x",
       extra: true,
     } as any;
@@ -83,14 +83,14 @@ describe("resEdit", () => {
   });
 
   it("rejects missing replace_with", () => {
-    const edit = { anchor_from: "ZZP", anchor_to: "ZZP" } as any;
+    const edit = { anchor_from: "ZZPX", anchor_to: "ZZPX" } as any;
     expect(() => resEdit(edit)).toThrow(/requires a "replace_with" field/i);
   });
 
   it("rejects a HASH│content row pasted into anchor_from/anchor_to with E_MALFORMED_ANCHOR", () => {
     const edit: HTEdit = {
-      anchor_from: "MQX│const x = 1;",
-      anchor_to: "MQX│const x = 1;",
+      anchor_from: "MQXX│const x = 1;",
+      anchor_to: "MQXX│const x = 1;",
       replace_with: "new",
     };
     const warnings: string[] = [];
@@ -102,16 +102,16 @@ describe("resEdit", () => {
 
   it("rejects diff-preview rows pasted into anchor_from/anchor_to with E_MALFORMED_ANCHOR", () => {
     const edit: HTEdit = {
-      anchor_from: "+MQX│const x = 1;",
-      anchor_to: "-MQX│const x = 1;",
+      anchor_from: "+MQXX│const x = 1;",
+      anchor_to: "-MQXX│const x = 1;",
       replace_with: "new",
     };
     const warnings: string[] = [];
     expect(() => resEdit(edit, warnings)).toThrow(/\[E_MALFORMED_ANCHOR\]/);
     expect(() => resEdit(edit, warnings)).toThrow("stripped diff-preview marker");
     const edit2: HTEdit = {
-      anchor_from: "-MQX│const x = 1;",
-      anchor_to: "MQX",
+      anchor_from: "-MQXX│const x = 1;",
+      anchor_to: "MQXX",
       replace_with: "new",
     };
     expect(() => resEdit(edit2, warnings)).toThrow('leading "-" marker');
@@ -119,17 +119,17 @@ describe("resEdit", () => {
   });
 
   it("leaves bare anchors untouched and emits no warning", () => {
-    const edit: HTEdit = { anchor_from: "MQX", anchor_to: "MQX", replace_with: "new" };
+    const edit: HTEdit = { anchor_from: "MQXX", anchor_to: "MQXX", replace_with: "new" };
     const warnings: string[] = [];
     const resolved = resEdit(edit, warnings);
-    expect(resolved.hash_bounds[0].hash).toBe("MQX");
+    expect(resolved.hash_bounds[0].hash).toBe("MQXX");
     expect(warnings).toHaveLength(0);
   });
 
   it("still rejects rows without a leading hash", () => {
     const edit: HTEdit = {
       anchor_from: "│const x = 1;",
-      anchor_to: "MQX",
+      anchor_to: "MQXX",
       replace_with: "new",
     };
     expect(() => resEdit(edit)).toThrow(/\[E_MALFORMED_ANCHOR\]/);

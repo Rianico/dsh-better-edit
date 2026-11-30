@@ -1,7 +1,7 @@
 # Adding a toolview card variant
 
 `edit`/`read` results render as inline diff/read cards in the DSH Web client through the keyed
-`tool.call.toolview` slot. The decision record is [ADR-0058](adr/0058-toolview-inline-diff-read-cards.md).
+`tool.call.toolview` slot. The decision record is [ADR-0059](adr/0059-toolview-inline-diff-read-cards.md).
 One scaffold serves every variant; adding one is four steps.
 
 ## Reuse rule
@@ -33,7 +33,7 @@ One scaffold serves every variant; adding one is four steps.
 2. **Extend the metadata.** Add **optional** fields to the variant's presentation interface in
    `src/presentation-meta.ts`; bump `PRESENTATION_META_VERSION` only for an incompatible shape.
    The write-time output schema may require the field; persisted history is never revalidated
-   against it (ADR-0058).
+   against it (ADR-0059).
 3. **Add the result-kind branch.** Add a pure `<x>CardModel(meta)` in `toolview.ts` that narrows
    through the variant's narrower and returns props or `undefined`, and a component in
    `src/client/index.ts` that renders the host atom for a settled non-error result and falls back

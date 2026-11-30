@@ -1,17 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { applyEdit, resEdit, type HEdit } from "../../src/hashline/index.js";
-import { makeTag, useTestHome } from "../support/fixtures.js";
+import { applyEdit, lineHashesPure, resEdit, type HEdit } from "../../src/hashline/index.js";
 
-const home = useTestHome();
+/** `applyEdit` is called without a path here, so it derives anchors content-only. */
+async function makeTag(content: string, line: number): Promise<{ hash: string }> {
+  return { hash: lineHashesPure(content)[line - 1]! };
+}
 
 describe("applyEdit — basic operations", () => {
   it("edits a single line", async () => {
     const content = "aaa\nbbb\nccc";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 2, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 2)],
       content_lines: ["BBB"],
     };
     const result = applyEdit(content, edit);
@@ -22,10 +21,7 @@ describe("applyEdit — basic operations", () => {
   it("edits a single line with multiple lines", async () => {
     const content = "aaa\nbbb\nccc";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 2, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 2)],
       content_lines: ["BBB", "B2"],
     };
     const result = applyEdit(content, edit);
@@ -35,10 +31,7 @@ describe("applyEdit — basic operations", () => {
   it("deletes a single line (empty lines array)", async () => {
     const content = "aaa\nbbb\nccc";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 2, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 2)],
       content_lines: [],
     };
     const result = applyEdit(content, edit);
@@ -48,10 +41,7 @@ describe("applyEdit — basic operations", () => {
   it('treats lines:[""] as inserting a blank line', async () => {
     const content = "aaa\nbbb\nccc\n";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 2, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 2)],
       content_lines: [""],
     };
     const result = applyEdit(content, edit);
@@ -61,10 +51,7 @@ describe("applyEdit — basic operations", () => {
   it('treats lines:[""] as a blank line for range edits too', async () => {
     const content = "aaa\nbbb\nccc\nddd\n";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 3, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 3)],
       content_lines: [""],
     };
     const result = applyEdit(content, edit);
@@ -74,10 +61,7 @@ describe("applyEdit — basic operations", () => {
   it("does not normalize multi-element empty arrays (those are blank lines)", async () => {
     const content = "aaa\nbbb\n";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 2, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 2)],
       content_lines: ["", ""],
     };
     const result = applyEdit(content, edit);
@@ -90,10 +74,7 @@ describe("applyEdit — basic operations", () => {
   it("edits a range of lines", async () => {
     const content = "aaa\nbbb\nccc\nddd";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 3, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 3)],
       content_lines: ["BBB", "CCC"],
     };
     const result = applyEdit(content, edit);
@@ -103,10 +84,7 @@ describe("applyEdit — basic operations", () => {
   it("deletes a range of lines", async () => {
     const content = "aaa\nbbb\nccc\nddd";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 3, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 3)],
       content_lines: [],
     };
     const result = applyEdit(content, edit);
@@ -117,7 +95,7 @@ describe("applyEdit — basic operations", () => {
 describe("applyEdit — noop detection", () => {
   it("detects single-line noop", async () => {
     const content = "aaa\nbbb\nccc";
-    const tag = await makeTag(content, 2, home.testPath);
+    const tag = await makeTag(content, 2);
     const edit: HEdit = { hash_bounds: [tag, tag], content_lines: ["bbb"] };
     const result = applyEdit(content, edit);
     expect(result.noopEdit).toBeDefined();
@@ -127,10 +105,7 @@ describe("applyEdit — noop detection", () => {
   it("detects range noop", async () => {
     const content = "aaa\nbbb\nccc\nddd";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 3, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 3)],
       content_lines: ["bbb", "ccc"],
     };
     const result = applyEdit(content, edit);
@@ -140,10 +115,7 @@ describe("applyEdit — noop detection", () => {
   it("rejects deleting an entire non-empty file", async () => {
     const content = "aaa\nbbb";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 1, home.testPath),
-        await makeTag(content, 2, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 1), await makeTag(content, 2)],
       content_lines: [],
     };
     expect(() => applyEdit(content, edit)).toThrow(/\[E_EMPTY_RANGE\]/);
@@ -152,10 +124,7 @@ describe("applyEdit — noop detection", () => {
   it("allows whole-file rewrite when the final content is non-empty", async () => {
     const content = "aaa\nbbb";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 1, home.testPath),
-        await makeTag(content, 2, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 1), await makeTag(content, 2)],
       content_lines: ["ccc"],
     };
 
@@ -167,10 +136,7 @@ describe("applyEdit — noop detection", () => {
   it("allows replacing content with whitespace", async () => {
     const content = "aaa";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 1, home.testPath),
-        await makeTag(content, 1, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 1), await makeTag(content, 1)],
       content_lines: ["\n"],
     };
 
@@ -184,10 +150,7 @@ describe("applyEdit — no auto-fix (boundaryDups removed)", () => {
   it("keeps leading duplication (no auto-fix)", async () => {
     const content = "before\nold one\nold two\nafter";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 3, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 3)],
       content_lines: ["before", "new one", "new two"],
     };
 
@@ -199,10 +162,7 @@ describe("applyEdit — no auto-fix (boundaryDups removed)", () => {
   it("keeps trailing duplication (no auto-fix)", async () => {
     const content = "before\nold one\nold two\nafter";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 3, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 3)],
       content_lines: ["new one", "new two", "after"],
     };
 
@@ -216,10 +176,7 @@ describe("applyEdit — lastChangedLine tracking", () => {
   it("tracks lastChangedLine when single-line edit expands to multiple lines", async () => {
     const content = "aaa\nbbb\nccc";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 2, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 2)],
       content_lines: ["B1", "B2", "B3", "B4", "B5"],
     };
 
@@ -232,10 +189,7 @@ describe("applyEdit — lastChangedLine tracking", () => {
   it("tracks lastChangedLine correctly for single-line delete", async () => {
     const content = "aaa\nbbb\nccc";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 2, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 2)],
       content_lines: [],
     };
 
@@ -248,10 +202,7 @@ describe("applyEdit — lastChangedLine tracking", () => {
   it("tracks lastChangedLine correctly for multi-line delete", async () => {
     const content = "aaa\nbbb\nccc\nddd\neee\nfff\nggg";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 4, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 4)],
       content_lines: [],
     };
 
@@ -266,10 +217,7 @@ describe("applyEdit — edge cases (empty, single-line, no trailing newline)", (
   it("edits a single-line file without trailing newline", async () => {
     const content = "hello";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 1, home.testPath),
-        await makeTag(content, 1, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 1), await makeTag(content, 1)],
       content_lines: ["world"],
     };
     const result = applyEdit(content, edit);
@@ -279,10 +227,7 @@ describe("applyEdit — edge cases (empty, single-line, no trailing newline)", (
   it("edits a single-line file with trailing newline", async () => {
     const content = "hello\n";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 1, home.testPath),
-        await makeTag(content, 1, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 1), await makeTag(content, 1)],
       content_lines: ["world"],
     };
     const result = applyEdit(content, edit);
@@ -292,10 +237,7 @@ describe("applyEdit — edge cases (empty, single-line, no trailing newline)", (
   it("edits a file with only a trailing newline (one blank line)", async () => {
     const content = "\n";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 1, home.testPath),
-        await makeTag(content, 1, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 1), await makeTag(content, 1)],
       content_lines: ["hello"],
     };
     const result = applyEdit(content, edit);
@@ -305,10 +247,7 @@ describe("applyEdit — edge cases (empty, single-line, no trailing newline)", (
   it("deletes the only line in a single-line file without trailing newline", async () => {
     const content = "hello";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 1, home.testPath),
-        await makeTag(content, 1, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 1), await makeTag(content, 1)],
       content_lines: [],
     };
     expect(() => applyEdit(content, edit)).toThrow(/\[E_EMPTY_RANGE\]/);
@@ -317,10 +256,7 @@ describe("applyEdit — edge cases (empty, single-line, no trailing newline)", (
   it("edits a line in a file with no trailing newline", async () => {
     const content = "aaa\nbbb\nccc";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 2, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 2)],
       content_lines: ["BBB"],
     };
     const result = applyEdit(content, edit);
@@ -330,10 +266,7 @@ describe("applyEdit — edge cases (empty, single-line, no trailing newline)", (
   it("appends a line to a file without trailing newline", async () => {
     const content = "aaa\nbbb";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 2, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 2)],
       content_lines: ["bbb", "ccc"],
     };
     const result = applyEdit(content, edit);
@@ -345,10 +278,7 @@ describe("applyEdit — trailing newline preservation", () => {
   it("preserves trailing newline when replacing the last line of a file with one", async () => {
     const content = "line1\n</br>\n";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 1, home.testPath),
-        await makeTag(content, 1, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 1), await makeTag(content, 1)],
       content_lines: ["LINE1"],
     };
     const result = applyEdit(content, edit);
@@ -358,10 +288,7 @@ describe("applyEdit — trailing newline preservation", () => {
   it("preserves trailing newline when replacing the last line itself", async () => {
     const content = "line1\n</br>\n";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 2, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 2)],
       content_lines: ["<br/>"],
     };
     const result = applyEdit(content, edit);
@@ -371,10 +298,7 @@ describe("applyEdit — trailing newline preservation", () => {
   it("preserves trailing newline when replacing a range ending at the last line", async () => {
     const content = "a\nb\nc\n";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 3, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 3)],
       content_lines: ["B", "C"],
     };
     const result = applyEdit(content, edit);
@@ -384,10 +308,7 @@ describe("applyEdit — trailing newline preservation", () => {
   it("does not add trailing newline when original had none", async () => {
     const content = "line1\n</br>";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 1, home.testPath),
-        await makeTag(content, 1, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 1), await makeTag(content, 1)],
       content_lines: ["LINE1"],
     };
     const result = applyEdit(content, edit);
@@ -397,10 +318,7 @@ describe("applyEdit — trailing newline preservation", () => {
   it("does not add trailing newline for mid-file edits", async () => {
     const content = "a\nb\nc\n";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 2, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 2)],
       content_lines: ["B"],
     };
     const result = applyEdit(content, edit);
@@ -506,10 +424,7 @@ describe("applyEdit — deletion and range matrix", () => {
   for (const c of cases) {
     it(c.name, async () => {
       const edit: HEdit = {
-        hash_bounds: [
-          await makeTag(c.content, c.range[0], home.testPath),
-          await makeTag(c.content, c.range[1], home.testPath),
-        ],
+        hash_bounds: [await makeTag(c.content, c.range[0]), await makeTag(c.content, c.range[1])],
         content_lines: c.contentLines,
       };
       const result = applyEdit(c.content, edit);
@@ -522,10 +437,7 @@ describe("applyEdit — EOF deletion preserves an empty preceding line", () => {
   it("keeps an empty line before a deleted last line without trailing newline", async () => {
     const content = "a\n\nb";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 3, home.testPath),
-        await makeTag(content, 3, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 3), await makeTag(content, 3)],
       content_lines: [],
     };
     const result = applyEdit(content, edit);
@@ -535,10 +447,7 @@ describe("applyEdit — EOF deletion preserves an empty preceding line", () => {
   it("does not empty a file when deleting its last line after an empty line", async () => {
     const content = "\nb";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 2, home.testPath),
-        await makeTag(content, 2, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 2), await makeTag(content, 2)],
       content_lines: [],
     };
     const result = applyEdit(content, edit);
@@ -548,10 +457,7 @@ describe("applyEdit — EOF deletion preserves an empty preceding line", () => {
   it("keeps an empty line before a deleted range ending at EOF without trailing newline", async () => {
     const content = "a\n\nb\nc";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 3, home.testPath),
-        await makeTag(content, 4, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 3), await makeTag(content, 4)],
       content_lines: [],
     };
     const result = applyEdit(content, edit);
@@ -561,10 +467,7 @@ describe("applyEdit — EOF deletion preserves an empty preceding line", () => {
   it("keeps multiple empty lines before a deleted last line without trailing newline", async () => {
     const content = "a\n\n\nb";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 4, home.testPath),
-        await makeTag(content, 4, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 4), await makeTag(content, 4)],
       content_lines: [],
     };
     const result = applyEdit(content, edit);
@@ -574,10 +477,7 @@ describe("applyEdit — EOF deletion preserves an empty preceding line", () => {
   it("still removes the newline when the preceding line is non-empty", async () => {
     const content = "a\nb\nc";
     const edit: HEdit = {
-      hash_bounds: [
-        await makeTag(content, 3, home.testPath),
-        await makeTag(content, 3, home.testPath),
-      ],
+      hash_bounds: [await makeTag(content, 3), await makeTag(content, 3)],
       content_lines: [],
     };
     const result = applyEdit(content, edit);
@@ -589,8 +489,8 @@ describe("applyEdit — trailing blank lines (no trailing-newline special case)"
   it("preserves a trailing blank line when replace_with mirrors it with a trailing newline", async () => {
     const content = "def a():\n    pass\n\ndef b():\n    pass\n";
     const edit = resEdit({
-      anchor_from: (await makeTag(content, 1, home.testPath)).hash,
-      anchor_to: (await makeTag(content, 3, home.testPath)).hash,
+      anchor_from: (await makeTag(content, 1)).hash,
+      anchor_to: (await makeTag(content, 3)).hash,
       replace_with: "def a():\n    return 1\n",
     });
     const result = applyEdit(content, edit);
@@ -600,8 +500,8 @@ describe("applyEdit — trailing blank lines (no trailing-newline special case)"
   it("preserves two trailing blank lines when replace_with mirrors them", async () => {
     const content = "def a():\n    pass\n\n\ndef b():\n";
     const edit = resEdit({
-      anchor_from: (await makeTag(content, 1, home.testPath)).hash,
-      anchor_to: (await makeTag(content, 4, home.testPath)).hash,
+      anchor_from: (await makeTag(content, 1)).hash,
+      anchor_to: (await makeTag(content, 4)).hash,
       replace_with: "def a():\n    return 1\n\n",
     });
     const result = applyEdit(content, edit);
@@ -611,8 +511,8 @@ describe("applyEdit — trailing blank lines (no trailing-newline special case)"
   it("drops a trailing blank line when replace_with does not mirror it", async () => {
     const content = "def a():\n    pass\n\ndef b():\n";
     const edit = resEdit({
-      anchor_from: (await makeTag(content, 1, home.testPath)).hash,
-      anchor_to: (await makeTag(content, 3, home.testPath)).hash,
+      anchor_from: (await makeTag(content, 1)).hash,
+      anchor_to: (await makeTag(content, 3)).hash,
       replace_with: "def a():\n    return 1",
     });
     const result = applyEdit(content, edit);
@@ -622,8 +522,8 @@ describe("applyEdit — trailing blank lines (no trailing-newline special case)"
   it("adds a trailing blank line for a normal range when replace_with ends with a newline", async () => {
     const content = "aaa\nbbb\nccc\n";
     const edit = resEdit({
-      anchor_from: (await makeTag(content, 2, home.testPath)).hash,
-      anchor_to: (await makeTag(content, 2, home.testPath)).hash,
+      anchor_from: (await makeTag(content, 2)).hash,
+      anchor_to: (await makeTag(content, 2)).hash,
       replace_with: "X\n",
     });
     const result = applyEdit(content, edit);

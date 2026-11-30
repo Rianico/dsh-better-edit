@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { loadHashStore, loadServedStore } from "../../src/hash-store.js";
 import { withWorkspace } from "../../src/workspace-context.js";
+import { seededHashes } from "../support/anchors.js";
 import { extractHash, getText, setupIntegrationTest, withTempFile } from "../support/fixtures.js";
 
 describe("retired hash anchors", () => {
@@ -253,7 +254,7 @@ describe("retired hash anchors", () => {
           .split("\n")
           .find((line) => line.endsWith("│old"))!,
       );
-      expect(oldAnchor).toBe("tYt");
+      expect(oldAnchor).toBe((await seededHashes(initial.trimEnd(), path))[0]);
 
       await harness.editTool.execute("collide", {
         path: "undo-collision.txt",
@@ -266,7 +267,7 @@ describe("retired hash anchors", () => {
         const hashStore = await loadHashStore();
         const currentHashes = hashStore.getSnapshot(path, edited)!;
         currentOnlyAnchor = currentHashes[0]!;
-        expect(currentOnlyAnchor).toBe("quC");
+        expect(currentOnlyAnchor).toBe((await seededHashes(edited, path))[0]);
 
         const servedStore = await loadServedStore();
         servedStore.deleteServed("test-session", path);

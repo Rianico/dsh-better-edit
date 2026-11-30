@@ -44,7 +44,7 @@
 >
 > **3 次调用 vs 6 次 · -55.8% tokens · 23/23 正确性。** 同样的外部漂移重构，同样正确的文件（单次随机运行 vs OMP；[完整方法](https://github.com/Rianico/pi-better-edit/blob/main/benchmarks/results/2026-08-17-practical-token-benchmark.md)）。
 
-大多数编辑工具要求模型在改动任何东西之前，先**逐 token** 复述旧代码——而这正是 Agent 最容易出错的地方：多个模型在 replace 式编辑下的补丁格式失败率高达 46–51%。**dsh-better-edit** 走得更远。文件的每一行都分配一个唯一的 3 字符内容哈希，编辑时按哈希定位。旧文本从不回显，锚点在编辑后依然有效，每个解析出的边界与已提供的行都会对照模型实际看到的已提供状态核对——错行编辑不可能悄悄落盘。
+大多数编辑工具要求模型在改动任何东西之前，先**逐 token** 复述旧代码——而这正是 Agent 最容易出错的地方：多个模型在 replace 式编辑下的补丁格式失败率高达 46–51%。**dsh-better-edit** 走得更远。文件的每一行都分配一个唯一的、按文件路径派生的 4 字符内容哈希，编辑时按哈希定位。旧文本从不回显，锚点在编辑后依然有效，每个解析出的边界与已提供的行都会对照模型实际看到的已提供状态核对——错行编辑不可能悄悄落盘。
 
 ## 为什么需要它
 
@@ -56,7 +56,7 @@ Hashline 用两个哈希代替旧文本——**编辑 token 减少 31%**（多�
 > **亮点——诚实且可衡量：**
 >
 > - **自愈而非静默。** 外部编辑永不被覆盖——过期范围被拒绝并以全新 `HASH│content` 重发重试；孤儿 served 条目无需全量重读即可自愈（ADR-0008）。Fail-closed，而非自动合并。
-> - **格式化容忍（仅限边缘）。** 锚点由行的原始字节派生（行首与行尾的空白计入身份）；边缘空白的格式化容忍来自 canon 配对与租约，所以纯缩进变化和行尾空白清理能在 `prettier`/`black`/`eslint --fix` 之间存活（`formatOnSave`、监听、CI），只是锚点拼写随字节旋转。行内空白（含字符串字面量）显著，`"a b"` 与 `"ab"` 是两行——改写它会退役租约并 fail-closed 拒绝（ADR-0002，ADR-0040/ADR-0041 修订）。
+> - **格式化容忍（仅限边缘）。** 锚点由行的原始字节派生（行首与行尾的空白计入身份）；边缘空白的格式化容忍来自 canon 配对与租约，所以纯缩进变化和行尾空白清理能在 `prettier`/`black`/`eslint --fix` 之间存活（`formatOnSave`、监听、CI），只是锚点拼写随字节旋转。行内空白（含字符串字面量）显著，`"a b"` 与 `"ab"` 是两行——改写它会退役租约并 fail-closed 拒绝（ADR-0002，ADR-0040/ADR-0041 修订，ADR-0058）。
 > - **链式与批量，无重读仪式。** 未受影响行的锚点保持有效；diff 行与带行的拒绝行都记录为已提供，只有不带行的拒绝才指名一次 `read`。`edit` 最多 32 个同文件编辑原子执行（`[E_BATCH_ABORT]`），相比 `str_replace` 信封约 -40%。
 > - **读守卫。** 两个边界锚点都必须在已提供状态中解析，但它们不证明模型看过中间的行——leased 路线上，仍然有效的边界可以授权跨过未提供的**内部**行（`hint` 会披露被替换的内部行，`spanMode: strict` 在写入前拒绝）。内部行重要时，请一次连续读取整个范围。
 > - **更少往返。** 实测：同样外部漂移重构，OMP 封装需 6 次调用，hashline 仅 3 次；信封 vs `str_replace` 的节省是稳定值—— upstream 电池可复现（算法相同）。
@@ -91,9 +91,9 @@ dsh --profile <name> --dump-config   # 会显示 "# == dsh-better-edit" 层
 `read` 返回的每一行都带有哈希前缀——哈希*就是*这一行的地址：
 
 ```text
-ve7│function hello() {
-szJ│  console.log("world");
-kQm│}
+ve7x│function hello() {
+szJx│  console.log("world");
+kQmx│}
 ```
 
 `edit` 按哈希范围定位，因此编辑总能落在你想要的行的位置：
@@ -101,16 +101,16 @@ kQm│}
 ```json
 {
   "path": "src/main.ts",
-  "edits": [["szJ", "szJ", "  console.log('hi');"]]
+  "edits": [["szJx", "szJx", "  console.log('hi');"]]
 }
 ```
 
 并产生带全新锚点的 diff，让下一次编辑无需重新读取即可通过校验：
 
 ```text
-− szJ │   console.log("world");
-+ a3m │   console.log('hi');
-  kQm │ }
+− szJx │   console.log("world");
++ a3mx │   console.log('hi');
+  kQmx │ }
 ```
 
 在 `hint` 模式下，本会话从未提供的被删除行会渲染为空栏（`-   │content`）而不是锚点；折叠的删除会在 `[N lines deleted]` 标记后追加 ` (N unserved)`——diff 绝不交回会话无法兑现的锚点。
@@ -200,7 +200,7 @@ $DSH_HOME/plugins/dsh-better-edit/<preset>/<section>.md
 
 ## 为什么用 Hashline
 
-**省 token。** 一次编辑调用只携带 `remove_from` / `remove_to`（两个 3 字符哈希）加替换文本——从不回显被替换的文本。`str_replace` 调用则必须逐字复现被替换的文本。在一个真实文件上的 12 次编辑会话中，这可以**减少 31% 的输出 token**（多行范围达 43%）——而且这些是*输出* token，按输入的约 5-6 倍计费。见[基准测试](#基准测试)。
+**省 token。** 一次编辑调用只携带 `remove_from` / `remove_to`（两个 4 字符哈希）加替换文本——从不回显被替换的文本。`str_replace` 调用则必须逐字复现被替换的文本。在一个真实文件上的 12 次编辑会话中，这可以**减少 31% 的输出 token**（多行范围达 43%）——而且这些是*输出* token，按输入的约 5-6 倍计费。见[基准测试](#基准测试)。
 
 **但这从来不是“最省 token”。** 节省随被替换文本的规模增长——单行微调时几乎持平——而且像 [@oh-my-pi/hashline](#对比) 这样的紧凑补丁语言还能发出更轻的负载（同一会话中 42–53%）。关键在于**正确形态**的编辑调用：不复述旧代码，模型除了两个稳定的内容地址外无需跟踪任何东西。
 
@@ -229,7 +229,7 @@ $DSH_HOME/plugins/dsh-better-edit/<preset>/<section>.md
 
 > `~` = 偶尔/不稳定。`@oh-my-pi/hashline` 是一种紧凑的行锚定补丁语言（[npm](https://www.npmjs.com/package/@oh-my-pi/hashline)、[仓库](https://github.com/can1357/oh-my-pi/tree/main/packages/hashline)）：`[path#tag]` 头把每个 hunk 绑定到全文件内容哈希，`PUT N.=M:` 按行号定位；每次编辑都会重新编号——下一次的行号与标签取自编辑响应或重新 `read`。
 
-**不同的工作，同一条血脉。** 两者都源于 [harness-problem](https://stencil.so/blog/the-harness-problem) 的洞见：模型绝不该复述旧代码。`@oh-my-pi/hashline` 是**补丁语言库**——负载更轻（每次编辑省 42%，单个批量文档省 53%，见[基准测试](#基准测试)），支持语法块操作（`PUT N*:`）、寄存器、`REM`/`MV`、多 hunk 文档、可插拔文件系统（任何后端），以及标签过期时的会话感知三方合并恢复。本插件则是一对 **dsh 工具**：`read` 把 3 字符内容哈希交给模型，`edit` 取其中两个，并对照已提供状态校验解析出的边界与已提供的每一行——无需重新编号、无需重新取标签、错误锚点永远不可能落到错误的行，`undo_last_edit` 重启后依然有效。代价：每次编辑的 JSON 外壳会多一点负载、没有块操作，并且它活在 dsh（Node）内部，而不是独立补丁器（Bun）。要跨后端的补丁格式选 hashline 库；要在 Agent 里做可校验、内容寻址的编辑，选 hashline 工具。
+**不同的工作，同一条血脉。** 两者都源于 [harness-problem](https://stencil.so/blog/the-harness-problem) 的洞见：模型绝不该复述旧代码。`@oh-my-pi/hashline` 是**补丁语言库**——负载更轻（每次编辑省 42%，单个批量文档省 53%，见[基准测试](#基准测试)），支持语法块操作（`PUT N*:`）、寄存器、`REM`/`MV`、多 hunk 文档、可插拔文件系统（任何后端），以及标签过期时的会话感知三方合并恢复。本插件则是一对 **dsh 工具**：`read` 把 4 字符内容哈希交给模型，`edit` 取其中两个，并对照已提供状态校验解析出的边界与已提供的每一行——无需重新编号、无需重新取标签、错误锚点永远不可能落到错误的行，`undo_last_edit` 重启后依然有效。代价：每次编辑的 JSON 外壳会多一点负载、没有块操作，并且它活在 dsh（Node）内部，而不是独立补丁器（Bun）。要跨后端的补丁格式选 hashline 库；要在 Agent 里做可校验、内容寻址的编辑，选 hashline 工具。
 
 ### 边界情况下的正确性
 
@@ -249,7 +249,7 @@ token 基准测试衡量的是模型发出的负载——它假设模型每次�
 
 ## 基准测试
 
-在同一份 103 行文件上、用相同的 12 组替换（8 个单行、4 个 3/6/10/15 行多行），以固定的 `js-tiktoken` `cl100k_base` 词表测量。三个被测方发出相同的替换文本：本插件的 `edit`（两个 3 字符锚点）、`str_replace` 工具（逐字回显旧文本）、以及 [`@oh-my-pi/hashline`](https://www.npmjs.com/package/@oh-my-pi/hashline) 的两种模式——每次编辑一个 `[path#tag]` 段（`seq`）和一个多 hunk 批量文档（`batch`）：
+在同一份 103 行文件上、用相同的 12 组替换（8 个单行、4 个 3/6/10/15 行多行），以固定的 `js-tiktoken` `cl100k_base` 词表测量。三个被测方发出相同的替换文本：本插件的 `edit`（两个 4 字符锚点）、`str_replace` 工具（逐字回显旧文本）、以及 [`@oh-my-pi/hashline`](https://www.npmjs.com/package/@oh-my-pi/hashline) 的两种模式——每次编辑一个 `[path#tag]` 段（`seq`）和一个多 hunk 批量文档（`batch`）：
 
 | 指标                         |        hashline        |   str_replace   |    oh-my-pi seq / batch     |
 | ---------------------------- | :--------------------: | :-------------: | :-------------------------: |
@@ -292,10 +292,10 @@ token 基准测试衡量的是模型发出的负载——它假设模型每次�
 | 代码                      | 含义                                                                                                                                   | 处理方式                                                                                                                                                                   |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `[E_BAD_PAYLOAD]`         | 请求形态错误（未知字段、缺少 `file`、元组位置错误）                                                                                    | 修正形态后重发                                                                                                                                                             |
-| `[E_MALFORMED_ANCHOR]`    | 锚点不是裸 3 字符锚点（粘贴的块或伪锚点）                                                                                              | 传裸锚点后重试                                                                                                                                                             |
-| `[E_UNKNOWN_ANCHOR]`      | 该锚点从未为本文件提供过                                                                                                               | `read` 获取新锚点                                                                                                                                                          |
-| `[E_FOREIGN_ANCHOR]`      | 该锚点属于其他文件或会话                                                                                                               | 使用本文件提供的锚点                                                                                                                                                       |
-| `[E_STALE_ANCHOR]`        | 锚点已无法解析（哈希/已退役/规范化失配）                                                                                               | `read` 获取新锚点                                                                                                                                                          |
+| `[E_MALFORMED_ANCHOR]`    | 锚点不是裸 4 字符锚点（粘贴的块、伪锚点或宽度错误）                                                                                    | 传裸 4 字符锚点后重试                                                                                                                                                      |
+| `[E_UNKNOWN_ANCHOR]`      | 该锚点从未为本文件提供过；全数字拼写属于保留集，永不会被提供                                                                           | `read` 获取新锚点                                                                                                                                                          |
+| `[E_FOREIGN_ANCHOR]`      | 该锚点在本文件中可解析，但租约属于另一路径（符号链接与其目标在路径键上不一致）                                                         | 使用本路径提供的锚点                                                                                                                                                       |
+| `[E_STALE_ANCHOR]`        | 锚点在此无法解析：该行内容自提供后已改变，或锚点来自另一个文件（跨文件粘贴）                                                           | `read` 获取新锚点                                                                                                                                                          |
 | `[E_AMBIGUOUS_MATCH]`     | `str_replace` 的 `old_str` 命中多处                                                                                                    | 扩大 `old_str` 上下文                                                                                                                                                      |
 | `[E_NO_MATCH]`            | `str_replace` 的 `old_str` 不存在                                                                                                      | 重新 `view` 后重试                                                                                                                                                         |
 | `[E_EMPTY_RANGE]`         | 编辑会清空非空文件                                                                                                                     | 改用 `write`                                                                                                                                                               |
@@ -314,7 +314,7 @@ token 基准测试衡量的是模型发出的负载——它假设模型每次�
 | `[E_ENCODING_UNWRITABLE]` | 记录的编码无法由 UTF-8 文本写入复现                                                                                                    | 在编辑中发送 `allow_encoding_migration: "utf8"` 或 `"utf8bom"`（或在 `$DSH_HOME/plugins/dsh-better-edit/config.yaml` 中设置 `allowEncodingMigration`），或在插件外重新编码 |
 | `[E_UNSUPPORTED]`         | `str_replace_editor undo_edit` 未实现                                                                                                  | 改用 `undo_last_edit`                                                                                                                                                      |
 | `[E_BAD_COMMAND]`         | 未知的 `str_replace_editor` 命令                                                                                                       | 使用 `view`、`str_replace`、`insert` 或 `create`                                                                                                                           |
-| `[E_LARGE_FILE]`          | 超过行数或锚点空间上限                                                                                                                 | 改用 `write` 或拆分文件                                                                                                                                                    |
+| `[E_LARGE_FILE]`          | 超过两个上限之一：`read`/`edit` 准入的 200,000 行，或分配器可发出的 14,766,336 个锚点拼写                                              | 改用 `write` 或拆分文件                                                                                                                                                    |
 | `[E_UNDO_STALE]`          | 编辑之后文件被修改                                                                                                                     | 无法撤销；重新读取                                                                                                                                                         |
 | `[E_UNDO_UNAVAILABLE]`    | 撤销历史无法持久化                                                                                                                     | 重试编辑                                                                                                                                                                   |
 | `[E_UNDO_NOT_RECORDED]`   | 回滚已落盘但存储未能记录                                                                                                               | 重新读取；下次撤销会清掉旧历史                                                                                                                                             |
@@ -414,7 +414,7 @@ MIT License——详见 [LICENSE](LICENSE)。移植自 pi-hashline-edit-lsz（MI
 
 哈希锚定编辑源于 Can Bölük 的 [_The Harness Problem_](https://stencil.so/blog/the-harness-problem)——那篇文章证明了瓶颈在于 harness 而非模型，并证明锚定编辑优于搜索替换。本项目站在以下巨人的肩膀上：
 
-- [**pi-hashline-edit**](https://github.com/RimuruW/pi-hashline-edit)（RimuruW）——引入 3 字符哈希与冲突消解的原创 pi-coding-agent 扩展。
+- [**pi-hashline-edit**](https://github.com/RimuruW/pi-hashline-edit)（RimuruW）——最初引入 3 字符哈希与冲突消解的原创 pi-coding-agent 扩展。
 - [**pi-hashline-edit-pro**](https://github.com/YuGiMob/pi-hashline-edit-pro)（YuGiMob）——本仓库 hashline 核心所移植自的加固版 fork。
 - [**pi-hashline-edit-lsz**](https://github.com/Rianico/pi-hashline-edit-lsz)——本项目所跟随的自维护 fork。hashline 核心逐字节移植；工具层基于 dsh 的插件 API 重写。
 

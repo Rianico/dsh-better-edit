@@ -44,7 +44,7 @@
 ---
 
 > **What is `dsh-better-edit`?**
-> A high-precision file editing plugin for [DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai) that replaces volatile line numbers and token-wasting code echoes with immutable, content-addressed 3-character line hashes (`szJ│code`).
+> A high-precision file editing plugin for [DeepSeek Harness (`dsh`)](https://github.com/deepseek-ai) that replaces volatile line numbers and token-wasting code echoes with immutable, content-addressed, file-scoped 4-character line hashes (`szJx│code`).
 >
 > **Core Philosophy:** Local compute is free; **the model's context window is the most precious resource**. By shifting verification, snapshotting, and alignment to the host, `dsh-better-edit` slashes output tokens by 40–60%, auto-rebases external file drift (e.g., Prettier, Git), and eliminates silent miswrites without forcing full-file re-reads.
 
@@ -58,7 +58,7 @@ File editing is the #1 point of failure for autonomous agents. Traditional tools
 
 | Fatal Trap in Traditional Tools | Why It Breaks Agents                                                                                                             | How `dsh-better-edit` Solves It                                                                                                                                                                                 |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`str_replace` Token Bleed**   | Must re-type 30+ lines of unchanged code just to change 1 line ($O(S+R)$), burning expensive output tokens (billed ~5–6× input). | **$O(R)$ Payloads**: Sends only two 3-char hashes (`anchor_from`, `anchor_to`) + replacement. Cuts output tokens by 40–60%.                                                                                     |
+| **`str_replace` Token Bleed**   | Must re-type 30+ lines of unchanged code just to change 1 line ($O(S+R)$), burning expensive output tokens (billed ~5–6× input). | **$O(R)$ Payloads**: Sends only two 4-char hashes (`anchor_from`, `anchor_to`) + replacement. Cuts output tokens by 40–60%.                                                                                     |
 | **Line-Number Coordinate Rot**  | Inserting 1 line shifts all line numbers below it. Agents suffer off-by-one errors or must repeatedly re-read the file.          | **Position-Independent Anchors**: Line hashes follow content, not line coordinates. Exterior shifts auto-rebase cleanly.                                                                                        |
 | **Silent Miswrites & Drift**    | Duplicate lines match the wrong function; external formatters (Prettier) or git updates cause blind overwrites or fatal errors.  | **Content-Addressed Line Verification**: anchors derive from raw line bytes, unique via coprime probing; a re-indent survives through the lease; interior whitespace significant; fail-closed reject-and-serve. |
 
@@ -83,7 +83,7 @@ File editing is the #1 point of failure for autonomous agents. Traditional tools
 ### 3. 🎯 Zero Silent Miswrites
 
 - **Decoupled Line Identity**: Lines are verified against served snapshot lineage, not ephemeral line coordinates.
-- **Collision-Free Anchors**: Coprime bitset probing ensures duplicate lines in a file receive distinct, unambiguous 3-character hashes.
+- **Collision-Free Anchors**: Coprime bitset probing ensures duplicate lines in a file receive distinct, unambiguous 4-character hashes, and the all-digit spellings are reserved so a bare anchor can never read as a line number.
 - **No Heuristic Guessing**: Retires fuzzy matching. If an anchor cannot be unambiguously resolved, it fails closed safely.
 - **Persisted Undo**: `undo_last_edit` restores the previous content at the **effective EOL** as UTF-8 (BOM and original anchors too, persisting across session restarts). A pre-edit mixture of line endings is **not** restored — the revert writes one ending and says so; a migrated legacy file comes back as UTF-8 text — the revert names the abandoned codec and its BOM, but the original bytes do not come back.
 
@@ -123,23 +123,23 @@ dsh --profile <name> --dump-config   # shows "# == dsh-better-edit" layer
 `read` serves `HASH│content` — the hash _is_ the address:
 
 ```text
-ve7│function hello() {
-szJ│  console.log("world");
-kQm│}
+ve7x│function hello() {
+szJx│  console.log("world");
+kQmx│}
 ```
 
 `edit` by hashes — always lands where you meant:
 
 ```json
-{ "path": "src/main.ts", "edits": [["szJ", "szJ", "  console.log('hi');"]] }
+{ "path": "src/main.ts", "edits": [["szJx", "szJx", "  console.log('hi');"]] }
 ```
 
 Returns a diff with fresh anchors — next edit needs no `read`:
 
 ```text
-- szJ │   console.log("world");
-+ a3m │   console.log('hi');
-  kQm │ }
+- szJx │   console.log("world");
++ a3mx │   console.log('hi');
+  kQmx │ }
 ```
 
 Under `hint` mode a removed row this session never served renders the empty gutter (`-   │content`) instead of an anchor, and a folded deletion appends ` (N unserved)` to its `[N lines deleted]` marker — the diff never hands back an anchor the session cannot honour.
@@ -152,8 +152,8 @@ Batch atomically — one `edit`, up to 32 same-file ranges:
 {
   "path": "src/main.ts",
   "edits": [
-    ["a1b", "a1b", "new line 1\n"],
-    ["c3d", "c3d", "new line 2"]
+    ["a1bx", "a1bx", "new line 1\n"],
+    ["c3dx", "c3dx", "new line 2"]
   ]
 }
 ```
@@ -196,7 +196,7 @@ Env overrides yaml (`DSH_BETTER_EDIT_STORE_DIR`, `DSH_BETTER_EDIT_AUTO_GITIGNORE
 
 **Verified against what was served.** Every line the session has served evidence for is checked against `read`/diff/rejection rows. The two **boundary** anchors must still resolve, but a boundary pair does not prove the model saw the lines between them: on the leased route it can authorize a span across unserved **interior** lines, so a never-served line is not by itself a refusal (`hint` discloses the replaced interior; `spanMode: strict` refuses it). Read one contiguous range when the interior matters. A stale boundary → `[E_STALE_RANGE]`/`[E_UNSERVED_RANGE]` + fresh `HASH│content` recorded as served, so the retry needs no `read`; a refusal that shows no rows (a changed batch buffer, `[E_TARGET_LOST]`, an unresolved anchor) records nothing and names the read. Session-scoped — sub-agent serves never validate main edits.
 
-**Content-addressed.** The anchor is `xxh32` over the line's raw bytes → `62³=238,328` anchors, while `canon(line)` — one leading and one trailing whitespace run trimmed — is the alignment digest that pairs snapshots and verifies served evidence. Re-inserting identical text keeps its hash; a re-indent or trailing-space pass between edits rotates the spelling but not the lease, so the held anchor keeps working. Interior whitespace is significant — `"a b"` and `"ab"` are different lines, even inside a string literal. Unique by bitset probing — `}`/`import` repeats never collide; cap `238,328` lines (`[E_LARGE_FILE]`).
+**Content-addressed, file-scoped.** The base index is `xxh32` over the line's raw bytes, seeded by `xxh32` of the file's canonical absolute path, in a space of `62⁴ = 14,776,336` spellings. The 10,000 all-digit spellings are reserved, leaving `14,766,336` allocatable — so a bare anchor can never read as a line number. `canon(line)` — one leading and one trailing whitespace run trimmed — is the alignment digest that pairs snapshots and verifies served evidence. Re-inserting identical text keeps its hash; a re-indent or trailing-space pass between edits rotates the spelling but not the lease, so the held anchor keeps working. Interior whitespace is significant — `"a b"` and `"ab"` are different lines, even inside a string literal. Unique by bitset probing — `}`/`import` repeats never collide. Two caps, one fact each: `read`/`edit` admit 200,000 lines per file (`[E_LARGE_FILE]`, `limitKind: "lines"`), while the allocator can hand out at most the `14,766,336` unreserved spellings (`limitKind: "hash-space"`).
 
 **No loop, no ritual.** No-op → `No changes made`; same no-op ×3 → `[E_NOOP_LOOP]`. Diff and row-carrying rejection rows count as serves — only a rowless refusal names a `read`, and `read` is recovery, not ritual.
 
@@ -236,10 +236,10 @@ Single stochastic run, `opencode-go/gpt-5.6-luna` high. [Artifact](https://githu
 | Code                      | Meaning                                                                                                                                                                   | What to do                                                                                                                                                                                                                   |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `[E_BAD_PAYLOAD]`         | Request shape is wrong (unknown field, missing `file`, bad tuple)                                                                                                         | Fix the shape and resend                                                                                                                                                                                                     |
-| `[E_MALFORMED_ANCHOR]`    | The anchor token is not a bare 3-char anchor (pasted block or pseudo-anchor)                                                                                              | Pass the bare anchor and retry                                                                                                                                                                                               |
-| `[E_UNKNOWN_ANCHOR]`      | The anchor was never served for this file                                                                                                                                 | `read` the file for fresh anchors                                                                                                                                                                                            |
-| `[E_FOREIGN_ANCHOR]`      | The anchor belongs to another file or session                                                                                                                             | Use anchors served for this file                                                                                                                                                                                             |
-| `[E_STALE_ANCHOR]`        | The anchor no longer resolves (hash / retired / canon miss)                                                                                                               | `read` for fresh anchors                                                                                                                                                                                                     |
+| `[E_MALFORMED_ANCHOR]`    | The anchor token is not a bare 4-char anchor (pasted block, pseudo-anchor, or wrong width)                                                                                | Pass the bare 4-char anchor and retry                                                                                                                                                                                        |
+| `[E_UNKNOWN_ANCHOR]`      | The anchor was never served for this file; an all-digit spelling is reserved, so it is never served                                                                       | `read` the file for fresh anchors                                                                                                                                                                                            |
+| `[E_FOREIGN_ANCHOR]`      | The anchor resolves in this file but is leased to another path (a symlink and its target disagree on the path key)                                                        | Use anchors served for this path                                                                                                                                                                                             |
+| `[E_STALE_ANCHOR]`        | The anchor does not resolve here: the line's content changed since it was served, or the anchor was minted for another file (a cross-file paste)                          | `read` for fresh anchors                                                                                                                                                                                                     |
 | `[E_AMBIGUOUS_MATCH]`     | `str_replace` `old_str` matches more than once                                                                                                                            | Narrow `old_str`                                                                                                                                                                                                             |
 | `[E_NO_MATCH]`            | `str_replace` `old_str` is absent                                                                                                                                         | Re-`view` and retry                                                                                                                                                                                                          |
 | `[E_EMPTY_RANGE]`         | The edit would empty a non-empty file                                                                                                                                     | Use `write`                                                                                                                                                                                                                  |
@@ -258,7 +258,7 @@ Single stochastic run, `opencode-go/gpt-5.6-luna` high. [Artifact](https://githu
 | `[E_ENCODING_UNWRITABLE]` | The recorded encoding cannot be reproduced by a UTF-8 text write                                                                                                          | Send `allow_encoding_migration: "utf8"` or `"utf8bom"` on the edit (or set `allowEncodingMigration` in `$DSH_HOME/plugins/dsh-better-edit/config.yaml`), or re-encode the file outside the plugin                            |
 | `[E_UNSUPPORTED]`         | `str_replace_editor undo_edit` is not implemented                                                                                                                         | Use `undo_last_edit`                                                                                                                                                                                                         |
 | `[E_BAD_COMMAND]`         | Unknown `str_replace_editor` command                                                                                                                                      | Use `view`, `str_replace`, `insert`, or `create`                                                                                                                                                                             |
-| `[E_LARGE_FILE]`          | Above the line or anchor-space limit                                                                                                                                      | Use `write` or split the file                                                                                                                                                                                                |
+| `[E_LARGE_FILE]`          | Above one of two bounds: 200,000 lines for `read`/`edit` admission, or the 14,766,336 anchor spellings the allocator can hand out                                         | Use `write` or split the file                                                                                                                                                                                                |
 | `[E_UNDO_STALE]`          | The file changed after the edit                                                                                                                                           | No undo; re-read                                                                                                                                                                                                             |
 | `[E_UNDO_UNAVAILABLE]`    | Undo history could not be persisted                                                                                                                                       | Retry the edit                                                                                                                                                                                                               |
 | `[E_UNDO_NOT_RECORDED]`   | The revert landed but the store could not record it                                                                                                                       | Re-read; the next undo clears the stale history                                                                                                                                                                              |
@@ -280,16 +280,16 @@ Warnings are applied-tier notices: the edit landed and the file is valid; the te
 
 ## Comparison
 
-|                    | **dsh-better-edit**  | @oh-my-pi/hashline  | `str_replace` |
-| ------------------ | -------------------- | ------------------- | ------------- |
-| Address            | `HASH│` 3-char hash  | `[path#tag]` + line | text match    |
-| Whitespace-tol.    | ✅ lease             | ~ n/a               | ❌            |
-| Duplicate lines    | ✅ unique            | ~ pos               | ❌ first      |
-| Verified vs served | ✅ every served line | ~ file tag          | ❌            |
-| Blind edit         | ✅ reject            | ~                   | ❌            |
-| Batch atomic       | ✅                   | ✅                  | ❌            |
-| Undo               | ✅                   | ❌                  | ❌            |
-| Battery            | 23/23                | 10/10               | —             |
+|                    | **dsh-better-edit**              | @oh-my-pi/hashline  | `str_replace` |
+| ------------------ | -------------------------------- | ------------------- | ------------- |
+| Address            | `HASH│` 4-char, file-seeded hash | `[path#tag]` + line | text match    |
+| Whitespace-tol.    | ✅ lease                         | ~ n/a               | ❌            |
+| Duplicate lines    | ✅ unique                        | ~ pos               | ❌ first      |
+| Verified vs served | ✅ every served line             | ~ file tag          | ❌            |
+| Blind edit         | ✅ reject                        | ~                   | ❌            |
+| Batch atomic       | ✅                               | ✅                  | ❌            |
+| Undo               | ✅                               | ❌                  | ❌            |
+| Battery            | 23/23                            | 10/10               | —             |
 
 `~` partial, `—` n/a. Same lineage — patch library vs dsh tool pair; pick by seam.
 
@@ -299,7 +299,7 @@ Warnings are applied-tier notices: the edit landed and the file is valid; the te
 
 ## How Anchors Work
 
-The ANCHOR derives from the line's RAW bytes → `xxHash32` → `A-Za-z0-9` 3-char (62³), so it moves when the bytes move. `canon(line)` — one leading and one trailing whitespace run trimmed — is the ALIGNMENT digest: snapshot pairing and served verification compare it. Edge whitespace is therefore free for the LEASE — a re-indent or trailing strip between edits survives because pairing and verification read the canon and the lease tracks the line id — while interior whitespace is significant, including inside strings, so an intra-literal rewrite rejects (`[E_STALE_ANCHOR]`) instead of overwriting the other writer's bytes. `stride=62²+62+1` probes bitset → unique; cap `238,328`. Store `hash-store.sqlite` per workspace (central, honoring `XDG_CONFIG_HOME`); 7-day served TTL, janitor `storeMaxAgeS/LRU` + `wal_checkpoint`.
+The ANCHOR derives from the line's RAW bytes → `xxHash32`, seeded by the file's canonical absolute path → `A-Za-z0-9` 4-char (62⁴ = 14,776,336 spellings; the 10,000 all-digit ones stay reserved), so it moves when the bytes move and re-derives when the file is renamed. `canon(line)` — one leading and one trailing whitespace run trimmed — is the ALIGNMENT digest: snapshot pairing and served verification compare it. Edge whitespace is therefore free for the LEASE — a re-indent or trailing strip between edits survives because pairing and verification read the canon and the lease tracks the line id — while interior whitespace is significant, including inside strings, so an intra-literal rewrite rejects (`[E_STALE_ANCHOR]`) instead of overwriting the other writer's bytes. `stride=62²+62+1` probes bitset → unique; two caps: 200,000 lines on read/edit admission (`limitKind: "lines"`) and 14,766,336 anchor spellings for the allocator (`limitKind: "hash-space"`), both `[E_LARGE_FILE]`. Store `hash-store.sqlite` per workspace (central, honoring `XDG_CONFIG_HOME`); 7-day served TTL, janitor `storeMaxAgeS/LRU` + `wal_checkpoint`.
 
 ## How It Replaces Built-ins
 

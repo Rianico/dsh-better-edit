@@ -33,7 +33,7 @@ async function withSpanMode<T>(mode: "hint" | "strict", run: () => Promise<T>): 
 
 /** Parse `hash│line` rows out of a read rendering into line text → anchor. */
 function anchorsByLine(text: string): Map<string, string> {
-  const rows = text.split("\n").filter((line) => /^[A-Za-z0-9]{3}│/.test(line));
+  const rows = text.split("\n").filter((line) => /^[A-Za-z0-9]{4}│/.test(line));
   return new Map(rows.map((row) => [row.split("│")[1]!, extractHash(row)]));
 }
 
@@ -94,7 +94,7 @@ describe("strict span mode — tool acceptance (#144 T4)", () => {
       const text = getText(out);
 
       expect(text).toContain(`${BLANK}hidden`);
-      expect(text).not.toMatch(/^-[A-Za-z0-9]{3}│hidden$/m);
+      expect(text).not.toMatch(/^-[A-Za-z0-9]{4}│hidden$/m);
       expect(text).toContain("[MODEL] [W_UNSERVED_INTERIOR]");
       expect(await readFile(path, "utf-8")).toBe("replacement\n");
     });

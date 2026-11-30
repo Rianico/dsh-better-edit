@@ -13,7 +13,7 @@ import { readView } from "./file-view.js";
 import { canon } from "./hashline/hash-assign.js";
 import { splitLines, visLines } from "./utils.js";
 import { getAutoGuessFooter } from "./fs-bridge.js";
-import { HASH_SPACE, isPromotableAnchorSpaceExhaustion } from "./hashline/hash-assign.js";
+import { MAX_HASH_LINES, isPromotableAnchorSpaceExhaustion } from "./hashline/hash-assign.js";
 import { formatReadWarning } from "./domain-errors.js";
 import { endingName, resolveEffectiveEolFromCounts, terminatorKindsUsed } from "./eol-config.js";
 import {
@@ -168,7 +168,7 @@ export async function readAndServe(
     } catch {
       // HACK: a store fault must not fail the read — the in-memory reservation state carries on (ADR-0020 R2)
     }
-    promotionWarning = `Anchor space exhausted (retired ${retiredCount} + served ${servedCount} = ${reservedCount} of ${HASH_SPACE}); promotion cleared retired — re-read recommended, stale-anchor checks degraded until next full read.`;
+    promotionWarning = `Anchor space exhausted (retired ${retiredCount} + served ${servedCount} = ${reservedCount} of ${MAX_HASH_LINES}); promotion cleared retired — re-read recommended, stale-anchor checks degraded until next full read.`;
     retiredHashes = new Set<string>();
     reservedHashes = new Set<string>([...servedForNorm.filter((h): h is string => h !== null)]);
     reservations = { reservedHashes, retiredHashes };

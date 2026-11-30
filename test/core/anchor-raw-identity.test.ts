@@ -9,9 +9,9 @@ import { ANCHOR_GENERATION, canon, initHasher, lineHashesPure } from "../../src/
  *
  * WHY these three lines: downstream canon v4 is TRIM-ONLY (ADR-0040), so a canon-equal trio has to
  * differ at the EDGES, not inside the line. All three spell `const a = 1;` once trimmed, so a
- * canon-keyed allocator cannot tell them apart and falls back to its positional probe. Measured
- * before the fix: each line derived alone spelled `7rq`, and inside one file they spelled
- * `7rq`, `8sr`, `9ts` — the last two are probe offsets, not identities.
+ * canon-keyed allocator cannot tell them apart and falls back to its positional probe. Those probe
+ * offsets are not identities. Measured after the fix at the 4-char width: each line keeps the
+ * anchor it derives alone (`A7rq`, `AnzW`, `AolD`) inside the file too.
  */
 const CANON_EQUAL_LINES = ["const a = 1;", "\tconst a = 1;", "   const a = 1;  "];
 
@@ -20,8 +20,8 @@ beforeAll(async () => {
 });
 
 describe("anchor identity derives from raw bytes (#138)", () => {
-  it("pins ANCHOR_GENERATION at 2 — the raw-byte seeding generation", () => {
-    expect(ANCHOR_GENERATION).toBe(2);
+  it("pins ANCHOR_GENERATION at 3 — the raw-byte seeding generation", () => {
+    expect(ANCHOR_GENERATION).toBe(3);
   });
 
   it("#138: three canon-equal lines derive three distinct, content-derived anchors", () => {
@@ -33,7 +33,7 @@ describe("anchor identity derives from raw bytes (#138)", () => {
       const [anchor] = lineHashesPure(`${line}\n`);
       solo.push(anchor);
     }
-    expect(solo).toEqual(["7rq", "nzW", "olD"]);
+    expect(solo).toEqual(["A7rq", "AnzW", "AolD"]);
 
     const inFile = lineHashesPure(`${CANON_EQUAL_LINES.join("\n")}\n`);
     expect(new Set(inFile).size).toBe(3);

@@ -13,7 +13,7 @@
 import { stat as fsStat } from "fs/promises";
 import { MAX_READ_LINE_BYTES, eLargeFileMsg } from "./constants.js";
 import { lineHashes, fmtRegion, canon, HASH_SEP } from "./hashline/index.js";
-import { HASH_SPACE } from "./hashline/hash-assign.js";
+import { SERVED_MAX_LINES } from "./hashline/hash-assign.js";
 import { visLines, abortIf, splitLines } from "./utils.js";
 import { DomainError } from "./domain-errors.js";
 import {
@@ -29,7 +29,6 @@ import type { FileIO } from "./fs-bridge.js";
 import type { ServedRow } from "./hashline/anchor-pipeline.js";
 import type { HashStore } from "./hash-store.js";
 
-export const MAX_HASH_LINES = HASH_SPACE;
 export const DEFAULT_MAX_LINES = 2000;
 export const DEFAULT_MAX_BYTES = 50 * 1024;
 
@@ -815,7 +814,7 @@ export async function readView(
     rawText,
     displayPath: path,
     signal,
-    maxLines: MAX_HASH_LINES,
+    maxLines: SERVED_MAX_LINES,
     reservedHashes: opts.reservedHashes,
     retiredHashes: opts.retiredHashes,
     alignOnMiss: true,
