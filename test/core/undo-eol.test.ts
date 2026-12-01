@@ -29,6 +29,8 @@ import {
   withTempFile,
 } from "../support/fixtures.js";
 
+const SESSION = "test-session";
+
 const MIXED_CLAUSE = "the pre-edit mixture is not restored.";
 const ANCHOR_ROW = /^([A-Za-z0-9]{4})│(.*)$/;
 
@@ -181,7 +183,7 @@ describe("old rows — the two columns carrying NULL mean 'no mixture'", () => {
       raw.exec("UPDATE file_undo SET effective_ending = NULL, pre_image_mixed = NULL;");
       raw.close();
 
-      const entry = await withWorkspace(cwd, () => getUndo(path));
+      const entry = await withWorkspace(cwd, () => getUndo(path, SESSION));
       expect(entry?.effectiveEnding).toBe("\r\n");
       expect(entry?.preImageMixed).toBe(false);
 
@@ -197,29 +199,37 @@ describe("storage — both rows round-trip the new columns", () => {
   it("saveUndo stores the effective ending and the mixed flag; an absent one falls back", async () => {
     await withTempDir("undo-eol-store-", async (dir) => {
       const path = join(dir, "a.txt");
-      await saveUndo(path, {
-        content: "a\nb\n",
-        bom: "",
-        originalEnding: "\n",
-        hashes: ["AAAA", "BBBB"],
-        resultContent: "A\nb\n",
-        effectiveEnding: "\r\n",
-        preImageMixed: true,
-      });
+      await saveUndo(
+        path,
+        {
+          content: "a\nb\n",
+          bom: "",
+          originalEnding: "\n",
+          hashes: ["AAAA", "BBBB"],
+          resultContent: "A\nb\n",
+          effectiveEnding: "\r\n",
+          preImageMixed: true,
+        },
+        SESSION,
+      );
 
-      const entry = await getUndo(path);
+      const entry = await getUndo(path, SESSION);
       expect(entry?.effectiveEnding).toBe("\r\n");
       expect(entry?.preImageMixed).toBe(true);
 
-      await saveUndo(path, {
-        content: "c\nd\n",
-        bom: "",
-        originalEnding: "\r",
-        hashes: ["CCCC", "DDDD"],
-        resultContent: "C\nd\n",
-      });
+      await saveUndo(
+        path,
+        {
+          content: "c\nd\n",
+          bom: "",
+          originalEnding: "\r",
+          hashes: ["CCCC", "DDDD"],
+          resultContent: "C\nd\n",
+        },
+        SESSION,
+      );
 
-      const replaced = await getUndo(path);
+      const replaced = await getUndo(path, SESSION);
       expect(replaced?.effectiveEnding).toBe("\r");
       expect(replaced?.preImageMixed).toBe(false);
     });
@@ -227,7 +237,7 @@ describe("storage — both rows round-trip the new columns", () => {
 });
 
 describe("staleness — the comparison uses the ending the restore writes", () => {
-  it("an external write clears the pair and reports E_UNDO_STALE", async () => {
+  it("an external write keeps the pair and reports E_UNDO_STALE", async () => {
     await withTempFile("t.txt", "a\nb\r\nc\r\nd\r\n", async ({ cwd, path }) => {
       const { harness } = await readAndEdit(cwd, "t.txt", "a", "A");
       expect(await readFile(path, "utf-8")).toBe("A\r\nb\r\nc\r\nd\r\n");
@@ -237,7 +247,7 @@ describe("staleness — the comparison uses the ending the restore writes", () =
 
       expect(text).toContain("[E_UNDO_STALE]");
       expect(await readFile(path, "utf-8")).toBe("external\r\n");
-      expect(await withWorkspace(cwd, () => getUndo(path))).toBeUndefined();
+      expect(await withWorkspace(cwd, () => getUndo(path, SESSION))).toBeDefined();
     });
   });
 });
@@ -254,20 +264,21 @@ describe("corruption — a bad new column heals the row", () => {
         ending: "\n",
         hashes: ["AAAA", "BBBB"],
         resultContent,
+        sessionId: SESSION,
       };
       const store = await loadHashStore();
       store.writeUndo(path, { ...record, snapshotHash: snapshotHashFor(content) });
-      expect(store.getFileUndo(path)?.snapshotHash).toBe(snapshotHashFor(content));
+      expect(store.getFileUndo(path, SESSION)?.snapshotHash).toBe(snapshotHashFor(content));
 
       shutdownHashStore();
       const raw = new DatabaseSync(hashStorePath());
       raw.exec("UPDATE file_undo SET pre_image_mixed = 'oops'");
       raw.close();
 
-      expect(await getUndo(path)).toBeUndefined();
+      expect(await getUndo(path, SESSION)).toBeUndefined();
       const reloaded = await loadHashStore();
-      expect(reloaded.getFileUndo(path)).toBeUndefined();
-      expect(reloaded.getUndo(path)).toBeUndefined();
+      expect(reloaded.getFileUndo(path, SESSION)).toBeUndefined();
+      expect(reloaded.getUndo(path, SESSION)).toBeUndefined();
     });
   });
 });
@@ -292,6 +303,7 @@ describe("upgrade — an old store gains the pair on BOTH tables", () => {
         ending: "\r\n",
         hashes: ["AAAA", "BBBB"],
         resultContent: "A\nb\n",
+        sessionId: SESSION,
       };
       const store = await loadHashStore();
       store.writeUndo(path, { ...record, snapshotHash: snapshotHashFor(content) });
@@ -321,14 +333,14 @@ describe("upgrade — an old store gains the pair on BOTH tables", () => {
       );
       inspected.close();
 
-      const legacyRow = reopened.getUndo(path);
+      const legacyRow = reopened.getUndo(path, SESSION);
       expect(legacyRow?.effectiveEnding).toBeNull();
       expect(legacyRow?.preImageMixed).toBeNull();
-      const fileRow = reopened.getFileUndo(path);
+      const fileRow = reopened.getFileUndo(path, SESSION);
       expect(fileRow?.effectiveEnding).toBeNull();
       expect(fileRow?.preImageMixed).toBeNull();
 
-      const entry = await getUndo(path);
+      const entry = await getUndo(path, SESSION);
       expect(entry?.effectiveEnding).toBe("\r\n");
       expect(entry?.preImageMixed).toBe(false);
     });

@@ -17,6 +17,8 @@ import { contentChecksum } from "../../src/hashline/hash-assign.js";
 import { vi } from "vitest";
 import { initHasher } from "../../src/hashline/hash-assign.js";
 
+const SESSION = "test-session";
+
 beforeAll(async () => {
   await initHasher();
 });
@@ -68,14 +70,18 @@ describe("coverage-agent-d hash-store operations", () => {
   it("getUndo corrupt handling", async () => {
     await withTempHome(async () => {
       const store = await loadHashStore();
-      await saveUndo("/u.ts", {
-        content: "c",
-        bom: "",
-        originalEnding: "\n",
-        hashes: ["aaaa"],
-        resultContent: "r",
-      });
-      expect(store.getUndo("/u.ts")).toBeDefined();
+      await saveUndo(
+        "/u.ts",
+        {
+          content: "c",
+          bom: "",
+          originalEnding: "\n",
+          hashes: ["aaaa"],
+          resultContent: "r",
+        },
+        SESSION,
+      );
+      expect(store.getUndo("/u.ts", SESSION)).toBeDefined();
       const home = process.env.HOME!;
       const sqlitePath = join(home, ".dsh", "plugins", "dsh-better-edit", "hash-store.sqlite");
       const db = new DatabaseSync(sqlitePath) as any;
@@ -85,7 +91,7 @@ describe("coverage-agent-d hash-store operations", () => {
       db.close();
       shutdownHashStore();
       const store2 = await loadHashStore();
-      expect(store2.getUndo("/badundo")).toBeUndefined();
+      expect(store2.getUndo("/badundo", SESSION)).toBeUndefined();
     });
   });
   it("served get and wipe", async () => {
@@ -128,15 +134,19 @@ describe("coverage-agent-d hash-store operations", () => {
       store.upsertSnapshot("/missing-file-xyz.ts", contentChecksum("x\n"), 1, ["abca"], "x\n");
       await store.pruneMissing();
       expect(store.getSnapshot("/missing-file-xyz.ts", "x\n")).toBeUndefined();
-      await saveUndo("/u2.ts", {
-        content: "c",
-        bom: "",
-        originalEnding: "\n",
-        hashes: ["aaaa"],
-        resultContent: "r",
-      });
+      await saveUndo(
+        "/u2.ts",
+        {
+          content: "c",
+          bom: "",
+          originalEnding: "\n",
+          hashes: ["aaaa"],
+          resultContent: "r",
+        },
+        SESSION,
+      );
       store.pruneUndoOlderThan(Date.now() + 1000);
-      expect(store.getUndo("/u2.ts")).toBeUndefined();
+      expect(store.getUndo("/u2.ts", SESSION)).toBeUndefined();
     });
   });
   it("allKnownPaths includes all families", async () => {

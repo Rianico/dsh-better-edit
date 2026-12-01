@@ -35,6 +35,8 @@ import {
   withTempDir,
 } from "../support/fixtures.js";
 
+const SESSION = "test-session";
+
 beforeAll(async () => {
   await initHasher();
 });
@@ -220,7 +222,7 @@ describe("old rows — both new columns NULL mean 'no migration recorded'", () =
 
         await withWorkspace(cwd, async () => {
           const store = await loadHashStore();
-          const v7 = store.getFileUndo(abs);
+          const v7 = store.getFileUndo(abs, SESSION);
           expect(v7).toBeDefined();
           const {
             migratedFrom: _v,
@@ -229,7 +231,7 @@ describe("old rows — both new columns NULL mean 'no migration recorded'", () =
           } = v7 as typeof v7 & { migratedFrom?: unknown; migratedFromBOM?: unknown };
           store.writeUndo(abs, v7Base);
 
-          const entry = await getUndo(abs);
+          const entry = await getUndo(abs, SESSION);
           expect(entry?.migration).toBeUndefined();
         });
 
@@ -242,7 +244,7 @@ describe("old rows — both new columns NULL mean 'no migration recorded'", () =
 });
 
 describe("staleness — a migrated file that drifted refuses before any disclosure", () => {
-  it("E_UNDO_STALE, history cleared, no encoding claim", async () => {
+  it("E_UNDO_STALE, the entry is kept, no encoding claim", async () => {
     await withTempBytes(
       "u16-stale.txt",
       utf16leBytes("первая\r\nвторая\r\n"),
@@ -257,7 +259,7 @@ describe("staleness — a migrated file that drifted refuses before any disclosu
         expect(text).not.toContain("Restored as UTF-8");
         expect(await readFile(path, "utf-8")).toBe("external\n");
         await withWorkspace(cwd, async () => {
-          expect(await getUndo(await resolveTarget(path))).toBeUndefined();
+          expect(await getUndo(await resolveTarget(path), SESSION)).toBeDefined();
         });
       },
     );
@@ -278,7 +280,7 @@ describe("storage — the verdict survives a store close + reopen without the me
         clearEncodingState();
 
         await withWorkspace(cwd, async () => {
-          const entry = await getUndo(abs);
+          const entry = await getUndo(abs, SESSION);
           expect(entry?.migration).toEqual({ encoding: "utf16le", hasBOM: true });
         });
       },
@@ -290,14 +292,18 @@ describe("storage — the verdict survives a store close + reopen without the me
       const path = join(dir, "a.txt");
       const { saveUndo } = await import("../../src/undo-edit.js");
       await withWorkspace(dir, async () => {
-        await saveUndo(path, {
-          content: "a\nb\n",
-          bom: "",
-          originalEnding: "\n",
-          hashes: ["AAAA", "BBBB"],
-          resultContent: "A\nb\n",
-        });
-        expect((await getUndo(path))?.migration).toBeUndefined();
+        await saveUndo(
+          path,
+          {
+            content: "a\nb\n",
+            bom: "",
+            originalEnding: "\n",
+            hashes: ["AAAA", "BBBB"],
+            resultContent: "A\nb\n",
+          },
+          SESSION,
+        );
+        expect((await getUndo(path, SESSION))?.migration).toBeUndefined();
       });
     });
   });
@@ -369,7 +375,7 @@ describe("half-record — one new column NULL claims nothing", () => {
         const abs = await resolveTarget(path);
         await withWorkspace(cwd, async () => {
           const store = await loadHashStore();
-          expect(store.getUndo(abs)?.migratedFrom).toBe("utf16le");
+          expect(store.getUndo(abs, SESSION)?.migratedFrom).toBe("utf16le");
         });
 
         shutdownHashStore();
@@ -378,10 +384,10 @@ describe("half-record — one new column NULL claims nothing", () => {
         raw.close();
 
         await withWorkspace(cwd, async () => {
-          expect((await getUndo(abs))?.migration).toBeUndefined();
+          expect((await getUndo(abs, SESSION))?.migration).toBeUndefined();
           const store = await loadHashStore();
-          expect(store.getFileUndo(abs)?.migratedFrom).toBe("utf16le");
-          expect(store.getFileUndo(abs)?.migratedFromBOM).toBeNull();
+          expect(store.getFileUndo(abs, SESSION)?.migratedFrom).toBe("utf16le");
+          expect(store.getFileUndo(abs, SESSION)?.migratedFromBOM).toBeNull();
         });
 
         const text = getText(await harness.undoTool.execute("u1", { path: "u16-half.txt" }));
@@ -406,10 +412,10 @@ describe("half-record — one new column NULL claims nothing", () => {
         raw.close();
 
         await withWorkspace(cwd, async () => {
-          expect((await getUndo(abs))?.migration).toBeUndefined();
+          expect((await getUndo(abs, SESSION))?.migration).toBeUndefined();
           const store = await loadHashStore();
-          expect(store.getFileUndo(abs)?.migratedFrom).toBeNull();
-          expect(store.getFileUndo(abs)?.migratedFromBOM).toBe(0);
+          expect(store.getFileUndo(abs, SESSION)?.migratedFrom).toBeNull();
+          expect(store.getFileUndo(abs, SESSION)?.migratedFromBOM).toBe(0);
         });
 
         const text = getText(await harness.undoTool.execute("u1", { path: "u16-half-rev.txt" }));
@@ -452,6 +458,7 @@ describe("transaction — persistUndoAndWrite forwards the verdict", () => {
           exec: {} as never,
           sandbox: sandbox as never,
           sandboxPolicy: undefined,
+          sessionKey: SESSION,
           undoUnavailableMessage: () => "x",
         }),
       );

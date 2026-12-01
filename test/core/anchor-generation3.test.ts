@@ -16,6 +16,8 @@ import { snapshotHashFor } from "../../src/snapshot-store/lineage-store.js";
 import { hashStorePath } from "../../src/store-tenancy.js";
 import { withTempDir } from "../support/fixtures.js";
 
+const SESSION = "test-session";
+
 const CONTENT = "alpha\n";
 
 /** The generation-2 epoch (width 3, content-only seeding) — what the width-4 move must reclaim. */
@@ -126,8 +128,9 @@ describe("anchor generation 3", () => {
         hashes: ["AAA"],
         resultContent: "beta\n",
         snapshotHash: snapshotHashFor(CONTENT),
+        sessionId: SESSION,
       });
-      expect(store.getUndo(path)).toBeUndefined();
+      expect(store.getUndo(path, SESSION)).toBeUndefined();
       shutdownHashStore();
 
       const raw = new DatabaseSync(storePath);
@@ -139,7 +142,7 @@ describe("anchor generation 3", () => {
       }
 
       const reopened = await loadHashStore();
-      expect(reopened.getUndo(path)).toBeUndefined();
+      expect(reopened.getUndo(path, SESSION)).toBeUndefined();
       shutdownHashStore();
     });
   });

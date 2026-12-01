@@ -37,6 +37,8 @@ import {
   withHome,
 } from "../support/fixtures.js";
 
+const SESSION = "test-session";
+
 /**
  * Teardown-ordering control for the spec-local fixture. The two module stubs below
  * delegate every production call unchanged; they only observe whether the hash store
@@ -434,13 +436,17 @@ describe("undo_last_edit — staleness read consumes the recorded encoding", () 
       await withWorkspace(cwd, async () => {
         const canonical = await resolveTarget(path);
         const hashes = await lineHashes(CP1251_TEXT, canonical);
-        await saveUndo(canonical, {
-          content: CP1251_TEXT,
-          bom: "",
-          originalEnding: "\n",
-          hashes,
-          resultContent: CP1251_TEXT,
-        });
+        await saveUndo(
+          canonical,
+          {
+            content: CP1251_TEXT,
+            bom: "",
+            originalEnding: "\n",
+            hashes,
+            resultContent: CP1251_TEXT,
+          },
+          SESSION,
+        );
       });
 
       await expect(harness.undoTool.execute("u1", { path: "undo-cp.txt" })).rejects.toThrow(
@@ -502,6 +508,7 @@ describe("transaction — the round-trip verdict precedes every write", () => {
             exec: makeExec(cwd)({}),
             sandbox: makeTestSandbox(),
             sandboxPolicy: undefined,
+            sessionKey: SESSION,
             undoUnavailableMessage: () => "[E_UNDO_UNAVAILABLE] unreachable",
           }),
         ).rejects.toThrow(/E_ENCODING_UNWRITABLE[\s\S]*allow_encoding_migration/);
@@ -510,7 +517,7 @@ describe("transaction — the round-trip verdict precedes every write", () => {
       expect(writes).toBe(0);
       expect(await readFile(aPath, "utf-8")).toBe("alpha\n");
       await withWorkspace(cwd, async () => {
-        expect(await getUndo(aPath)).toBeUndefined();
+        expect(await getUndo(aPath, SESSION)).toBeUndefined();
       });
     });
   });

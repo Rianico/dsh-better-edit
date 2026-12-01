@@ -3,6 +3,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
+const SESSION = "test-session";
+
 describe("easy3 sandbox", () => {
   it("sandbox throws when confined but no policy", async () => {
     const { FsSandboxController } = await import("../../src/sandbox.js");
@@ -68,20 +70,20 @@ describe("easy3 undo-edit", () => {
           hashes: ["h"],
           resultContent: "new",
         };
-        const r = await mod.saveUndo(p, e);
+        const r = await mod.saveUndo(p, e, SESSION);
         expect(typeof r.persisted).toBe("boolean");
       }
       let loaded: any;
       try {
-        loaded = await mod.getUndo(p);
+        loaded = await mod.getUndo(p, SESSION);
       } catch {
         loaded = undefined;
       }
       expect(loaded === undefined || typeof loaded === "object").toBe(true);
-      await mod.clearUndo("/nonexistent-xyz-" + Date.now());
+      await mod.clearUndo("/nonexistent-xyz-" + Date.now(), SESSION);
       let after: any;
       try {
-        after = await mod.getUndo("/nonexistent-xyz-" + Date.now());
+        after = await mod.getUndo("/nonexistent-xyz-" + Date.now(), SESSION);
       } catch {
         after = undefined;
       }

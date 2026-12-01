@@ -137,8 +137,9 @@ Upstream: `src/payload-contract.ts` (`text_ref`, `at`, `dry_run`, `EDIT_DESCRIPT
 
 ### 3.3 `undo_last_edit`
 
-Both sides take `{ path }` and refuse a file changed after the edit with `E_UNDO_STALE`.
-Downstream adds two behaviors:
+Both sides take `{ path }`, key the undo entry by `(session_id, path)`, keep the entry when a
+stale refusal fires, and compare exact bytes before reverting (`E_UNDO_STALE`).
+Downstream adds its own behaviors:
 
 - The undo is one transaction: if the write fails, the undo row is restored
   (`docs/adr/0034-undo-transaction-restores-unwritten-rows.md`).
@@ -146,6 +147,10 @@ Downstream adds two behaviors:
   (`docs/adr/0047`); an abandoned legacy codec is named too
   (`docs/adr/0051-undo-names-the-abandoned-codec.md`).
 - Upstream has a correlated cut undo (`E_UNDO_REVERT_FAILED`), which has no carrier here.
+- Upstream also clears the caller's entry from its `write` hook; there is no write hook here, so
+  a peer's write cannot clear this session's entry — the stale gate refuses and keeps it.
+- Expiry keeps the documented `undo_ttl_s` knob (`-1` = forever); upstream deletes
+  unconditionally at `SERVED_TTL_MS`.
 
 ## 4. Config and settings vocabulary
 
@@ -155,7 +160,7 @@ Downstream adds two behaviors:
 | Span policy    | top-level `spanMode: hint \| strict`                                                   | `edit.span_mode`                                   |
 | EOL            | top-level `eol: AUTO \| LF \| CRLF \| CR`                                              | top-level `eol`                                    |
 | Encoding       | `autoGuessEncoding`, `normalizeToUtf8`, `allowEncodingMigration`, `supportedEncodings` | None                                               |
-| Undo retention | `undo_ttl_s`                                                                           | `undo_ttl_s`                                       |
+| Undo retention | `undo_ttl_s` (default 7d, `-1` forever)                                                | Unconditional `SERVED_TTL_MS` delete               |
 | Janitor        | `storeMaxAgeS`, `storeMaxTotalBytes`                                                   | `janitor`, `janitorIntervalMs`, `janitorBatchSize` |
 | Read expansion | None                                                                                   | `read.selectionRange`                              |
 | Env prefix     | `DSH_BETTER_EDIT_`                                                                     | `PI_BETTER_EDIT_`                                  |
@@ -304,6 +309,7 @@ Use this table as the port checklist. `D-*` ids are stable; add rows, do not ren
 | D-27 | Prebuilt `dist` bundle vs `tsc lib/` + bundle patch                                                                                       | `PLATFORM`          | `test/arch/install-surface.test.ts`                                 |
 | D-28 | Coverage/knip/dist gates absent here                                                                                                      | `DESIGN`            | `package.json`, upstream `package.json`                             |
 | D-29 | Upstream backlog beyond the cursor                                                                                                        | `DEBT`              | `AGENTS.md`, `docs/absorption-plan.md`                              |
+| D-30 | Undo entry keyed by `(session_id, path)`, keep-on-stale refusal, configurable undo TTL                                                    | `ADAPTED-PORT`      | ADR-0060                                                            |
 
 ## 11. Port decision checklist
 

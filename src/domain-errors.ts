@@ -596,8 +596,8 @@ export const ERROR_REGISTRY: { [K in DomainErrorCode]: CodeSpec<ErrorPayloadMap[
     audience: "MODEL",
     format: ({ path, reason }) =>
       reason === "deleted"
-        ? `cannot undo on ${path}: file no longer exists.`
-        : `cannot undo on ${path}: file modified after edit — undo would overwrite changes.`,
+        ? `Cannot undo on ${path}: the file no longer exists; nothing was written.`
+        : `Cannot undo on ${path}: the file changed since your last edit; nothing was written.`,
   },
   E_UNDO_NOT_RECORDED: {
     audience: "MODEL",
@@ -605,8 +605,8 @@ export const ERROR_REGISTRY: { [K in DomainErrorCode]: CodeSpec<ErrorPayloadMap[
       `Reverted ${path} on disk, but the hash store could not record the revert — the previous ` +
       `undo history is still in place and the stored snapshot still describes the pre-revert file. ` +
       `The file no longer matches the recorded post-edit content, so the next undo_last_edit ` +
-      `clears that history as stale.`,
-    remedy: "Re-read the file; the next undo_last_edit will clear the stale history.",
+      `refuses as stale and keeps that history.`,
+    remedy: "Re-read the file; the next undo_last_edit will refuse as stale and keep the history.",
   },
   E_UNDO_UNAVAILABLE: {
     audience: "MODEL",

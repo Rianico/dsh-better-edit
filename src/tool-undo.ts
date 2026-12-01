@@ -1,7 +1,7 @@
 /**
  * The dsh `undo_last_edit` tool: reverts the last hashline edit on a file,
- * only when the file still matches the stored post-edit content — a later
- * external write clears the history instead of being overwritten.
+ * only when the file still matches the stored post-edit content — a later external write is
+ * refused, not overwritten, and the stored entry is kept.
  * @module dsh-better-edit/tool-undo
  */
 
@@ -20,7 +20,7 @@ import {
 } from "./hashline/hash-assign.js";
 import { lineHashes } from "./hashline/hash.js";
 import { changedRange } from "./hashline/anchor-pipeline.js";
-import { getUndo, clearUndo } from "./undo-edit.js";
+import { getUndo } from "./undo-edit.js";
 import {
   loadAnchorReservations,
   loadServedStore,
@@ -104,7 +104,7 @@ export function buildUndoTool(io: FileIO, sandbox: FsSandboxController) {
           exec,
         );
 
-        const undo = await getUndo(absolutePath);
+        const undo = await getUndo(absolutePath, sessionKey);
         if (!undo) {
           return `No undo history for ${path}. There is no previous edit to revert.`;
         }
@@ -117,7 +117,6 @@ export function buildUndoTool(io: FileIO, sandbox: FsSandboxController) {
           currentRaw = await io.readText(absolutePath, signal, encodingHint);
         } catch (error) {
           if (codeOf(error) === "E_NOT_FOUND") {
-            await clearUndo(absolutePath);
             return formatError("E_UNDO_STALE", { path, reason: "deleted" });
           }
           throw error;
@@ -126,7 +125,6 @@ export function buildUndoTool(io: FileIO, sandbox: FsSandboxController) {
         const matchesMigratedTarget =
           undo.migration !== undefined && stripBOM(currentRaw).text === expectedResult;
         if (currentRaw !== undo.bom + expectedResult && !matchesMigratedTarget) {
-          await clearUndo(absolutePath);
           return formatError("E_UNDO_STALE", { path, reason: "modified" });
         }
 
@@ -246,7 +244,7 @@ export function buildUndoTool(io: FileIO, sandbox: FsSandboxController) {
             );
             retireAnchorsInStore(store, sessionKey, absolutePath, retiredByUndo);
             unretireAnchorsInStore(store, sessionKey, absolutePath, revivedByUndo);
-            store.deleteUndoPair(absolutePath);
+            store.deleteUndoPair(absolutePath, sessionKey);
           });
         } catch (error) {
           console.error("Failed to record the undo restore in the hash store:", error);

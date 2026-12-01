@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { getWritableTempRoot } from "../support/fixtures.js";
 import { saveUndo } from "../../src/undo-edit.js";
 
+const SESSION = "test-session";
+
 describe("coverage-agent-g hash-store", () => {
   beforeEach(() => vi.restoreAllMocks());
   afterEach(() => vi.restoreAllMocks());
@@ -67,15 +69,19 @@ describe("coverage-agent-g hash-store", () => {
       const { loadHashStore, shutdownHashStore } = await import("../../src/hash-store.js");
       const store: any = await loadHashStore();
       const p = join(dir, "a.txt");
-      await saveUndo(p, {
-        content: "c",
-        bom: "",
-        originalEnding: "\n",
-        hashes: ["abca"],
-        resultContent: "r",
-      });
-      expect(store.getUndo(p)?.content).toBe("c");
-      expect(store.getUndo("/nope")).toBeUndefined();
+      await saveUndo(
+        p,
+        {
+          content: "c",
+          bom: "",
+          originalEnding: "\n",
+          hashes: ["abca"],
+          resultContent: "r",
+        },
+        SESSION,
+      );
+      expect(store.getUndo(p, SESSION)?.content).toBe("c");
+      expect(store.getUndo("/nope", SESSION)).toBeUndefined();
       store.upsertServed("sess", p, JSON.stringify(["abca", null]));
       const served = store.getServed("sess", p);
       expect(Array.isArray(served)).toBe(true);

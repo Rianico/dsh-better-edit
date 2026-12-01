@@ -13,6 +13,8 @@ import { lineHashesPure } from "../../src/hashline/hash-assign.js";
 import { initHasher } from "../../src/hashline/hash-assign.js";
 import * as undoMod from "../../src/undo-edit.js";
 
+const SESSION = "test-session";
+
 describe("coverage: mutation engine collectRemovedHashes / countLineChanges", () => {
   it("collectRemovedHashes handles found and not-found hashes", () => {
     const hashes = ["aaa", "bbb", "ccc", "ddd"];
@@ -276,6 +278,7 @@ describe("coverage: mutation engine persistUndoAndWrite", () => {
         exec: {} as any,
         sandbox,
         sandboxPolicy: undefined,
+        sessionKey: SESSION,
         undoUnavailableMessage: (p) => `[E_UNDO_UNAVAILABLE] ${p}`,
       }),
     ).rejects.toThrow(/E_UNDO_UNAVAILABLE/);
@@ -322,6 +325,7 @@ describe("coverage: mutation engine persistUndoAndWrite", () => {
         exec: {} as any,
         sandbox,
         sandboxPolicy: undefined,
+        sessionKey: SESSION,
         undoUnavailableMessage: (p) => `undo ${p}`,
       }),
     ).rejects.toThrow(/disk full/);
@@ -352,6 +356,7 @@ describe("coverage: mutation engine persistUndoAndWrite", () => {
         sandbox,
         sandboxPolicy: undefined,
         signal: undefined,
+        sessionKey: SESSION,
         undoUnavailableMessage: () => "x",
       }),
     ).resolves.toEqual([]);
@@ -393,6 +398,7 @@ describe("coverage: mutation engine persistUndoAndWrite", () => {
         exec: {} as any,
         sandbox,
         sandboxPolicy: undefined,
+        sessionKey: SESSION,
         undoUnavailableMessage: () => "x",
       }),
     ).rejects.toThrow();

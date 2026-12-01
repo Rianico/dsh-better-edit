@@ -7,6 +7,8 @@ import { getUndo } from "../../src/undo-edit.js";
 import { _resetConfigCache } from "../../src/store-config.js";
 import { extractHash, getText, setupIntegrationTest, withTempFile } from "../support/fixtures.js";
 
+const SESSION = "test-session";
+
 beforeAll(async () => {
   await initHasher();
 });
@@ -146,7 +148,7 @@ describe("strict span mode — tool acceptance (#144 T4)", () => {
       expect(error.message).toContain("Unserved file line: 2");
       expect(error.message).not.toContain("Current range");
       expect(await readFile(path, "utf-8")).toBe(before);
-      expect(await getUndo(canonicalSync(path))).toBeUndefined();
+      expect(await getUndo(canonicalSync(path), SESSION)).toBeUndefined();
     });
   });
 
@@ -208,7 +210,7 @@ describe("strict span mode — tool acceptance (#144 T4)", () => {
       expect(error.message).toContain("[E_STALE_RANGE]");
       expect(error.message).not.toContain("[E_UNSERVED_RANGE]");
       expect(await readFile(path, "utf-8")).toBe(drift);
-      expect(await getUndo(canonicalSync(path))).toBeUndefined();
+      expect(await getUndo(canonicalSync(path), SESSION)).toBeUndefined();
     });
   });
 
@@ -233,7 +235,7 @@ describe("strict span mode — tool acceptance (#144 T4)", () => {
       expect(error.code).toBe("E_BATCH_ABORT");
       expect(error.message).toContain("[E_UNSERVED_RANGE]");
       expect(await readFile(path, "utf-8")).toBe(before);
-      expect(await getUndo(canonicalSync(path))).toBeUndefined();
+      expect(await getUndo(canonicalSync(path), SESSION)).toBeUndefined();
     });
   });
 });

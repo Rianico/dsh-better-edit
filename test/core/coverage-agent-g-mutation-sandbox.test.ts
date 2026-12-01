@@ -3,6 +3,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getWritableTempRoot } from "../support/fixtures.js";
 
+const SESSION = "test-session";
+
 describe("coverage-agent-g sandbox", () => {
   it("constructor branches", async () => {
     const { FsSandboxController } = await import("../../src/sandbox.js");
@@ -115,14 +117,14 @@ describe("coverage-agent-g undo-edit and store-tenancy", () => {
       hashes: ["h2"],
       resultContent: "r2",
     };
-    const r1 = await mod.saveUndo(p, e1);
+    const r1 = await mod.saveUndo(p, e1, SESSION);
     expect(r1.persisted).toBe(true);
-    const r2 = await mod.saveUndo(p, e2);
+    const r2 = await mod.saveUndo(p, e2, SESSION);
     expect(r2.persisted).toBe(true);
     await r2.restore().catch(() => {});
-    const loaded = await mod.getUndo(p).catch(() => undefined);
+    const loaded = await mod.getUndo(p, SESSION).catch(() => undefined);
     expect(loaded === undefined || typeof loaded?.content === "string").toBe(true);
-    await mod.clearUndo(p).catch(() => {});
+    await mod.clearUndo(p, SESSION).catch(() => {});
     expect(true).toBe(true);
     await rm(dir, { recursive: true, force: true });
   });

@@ -4,6 +4,8 @@ import { withTempFile, setupIntegrationTest, getText } from "../support/fixtures
 import { loadHashStore, type InternalHashStore } from "../../src/hash-store.js";
 import { codeOf } from "../../src/utils.js";
 
+const SESSION = "test-session";
+
 /**
  * Cross-pair undo atomicity (T3b CP1).
  *
@@ -50,7 +52,7 @@ interface UndoProbe {
 async function probe(cwd: string, harness: Harness): Promise<UndoProbe> {
   const abs = await harness.io.resolve("t.txt", cwd, new AbortController().signal);
   const store = (await loadHashStore(cwd)) as InternalHashStore;
-  const entry = store.getUndo(abs);
+  const entry = store.getUndo(abs, SESSION);
   if (entry === undefined) throw new Error("expected an undo pair after one edit");
   return {
     abs,
@@ -64,7 +66,7 @@ async function probe(cwd: string, harness: Harness): Promise<UndoProbe> {
 /** The invariant: the pair clear and the snapshot adopt landed together, or neither did. */
 function pairState(p: UndoProbe): { pairCleared: boolean; adoptLanded: boolean } {
   return {
-    pairCleared: p.store.getUndo(p.abs) === undefined,
+    pairCleared: p.store.getUndo(p.abs, SESSION) === undefined,
     adoptLanded:
       JSON.stringify(p.store.getSnapshot(p.abs, p.restoredContent)) !==
       JSON.stringify(p.beforeAnchors),
@@ -150,7 +152,7 @@ describe("undo atomicity — the snapshot adopt and the undo-pair clear", () => 
     });
   });
 
-  it("after an adopt fault the next undo terminates the retained pair", async () => {
+  it("after an adopt fault the next undo refuses and keeps the retained pair", async () => {
     await withTempFile("t.txt", "a\nb\nc\n", async ({ cwd }) => {
       const harness = setupIntegrationTest(cwd);
       await applyOneEdit(harness);
@@ -162,10 +164,10 @@ describe("undo atomicity — the snapshot adopt and the undo-pair clear", () => 
       await undoFaulting(harness);
       adopt.mockRestore();
 
-      expect(p.store.getUndo(p.abs)).toBeDefined();
+      expect(p.store.getUndo(p.abs, SESSION)).toBeDefined();
       const second = await harness.undoTool.execute("undo_last_edit", { path: "t.txt" });
       expect(getText(second)).toContain("E_UNDO_STALE");
-      expect(p.store.getUndo(p.abs)).toBeUndefined();
+      expect(p.store.getUndo(p.abs, SESSION)).toBeDefined();
     });
   });
 
@@ -184,7 +186,7 @@ describe("undo atomicity — the snapshot adopt and the undo-pair clear", () => 
       expect(await readFile(path, "utf-8")).toBe("a\nB\nc\n");
       const store = await loadHashStore(cwd);
       const abs = await harness.io.resolve("t.txt", cwd, new AbortController().signal);
-      expect(store.getUndo(abs)).toBeDefined();
+      expect(store.getUndo(abs, SESSION)).toBeDefined();
       expect(fault).toBeDefined();
 
       const served = await harness.readTool.execute("read", { path: "t.txt" });
@@ -225,7 +227,7 @@ describe("undo atomicity — the snapshot adopt and the undo-pair clear", () => 
       const endState = {
         toolClaimedSuccess: returned !== undefined && returned.includes("Undone last edit"),
         faultCode: codeOf(fault),
-        undoPairPresent: p.store.getUndo(p.abs) !== undefined,
+        undoPairPresent: p.store.getUndo(p.abs, SESSION) !== undefined,
         restoredSnapshotUnchanged:
           JSON.stringify(p.store.getSnapshot(p.abs, p.restoredContent)) ===
           JSON.stringify(p.beforeAnchors),
@@ -283,7 +285,7 @@ describe("undo atomicity — the snapshot adopt and the undo-pair clear", () => 
       const shownAnchors = restoredAnchorsFromToolOutput(text);
       const servedAnchors = p.store.getAnchorReservations(harness.sessionKey, p.abs).reservedHashes;
       const fileAfter = await readFile(path, "utf-8");
-      const pairCommitted = p.store.getUndo(p.abs) === undefined;
+      const pairCommitted = p.store.getUndo(p.abs, SESSION) === undefined;
       const followUpEdit =
         shownAnchors[0] === undefined ? "n/a" : await editOutcome(harness, shownAnchors[0]);
 

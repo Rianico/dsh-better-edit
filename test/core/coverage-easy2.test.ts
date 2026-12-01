@@ -3,6 +3,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
+const SESSION = "test-session";
+
 describe("easy2 sandbox", () => {
   it("FsSandboxController basic", async () => {
     const { FsSandboxController } = await import("../../src/sandbox.js");
@@ -54,12 +56,12 @@ describe("easy2 undo-edit", () => {
         hashes: ["h1"],
         resultContent: "new",
       };
-      const r = await mod.saveUndo(p, entry as any);
+      const r = await mod.saveUndo(p, entry as any, SESSION);
       expect(typeof r.persisted).toBe("boolean");
-      const loaded = await mod.getUndo(p);
+      const loaded = await mod.getUndo(p, SESSION);
       if (loaded) expect(loaded.content).toBe("old");
-      await mod.clearUndo(p);
-      expect(await mod.getUndo(p)).toBeUndefined();
+      await mod.clearUndo(p, SESSION);
+      expect(await mod.getUndo(p, SESSION)).toBeUndefined();
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

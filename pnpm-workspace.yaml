@@ -29,6 +29,10 @@ overrides:
   # has a patched release; force the fixed line until upstream re-pins.
   # Removal condition: drop once dsh pins zod >=4.6.6.
   "zod@<4.6.6": "4.6.7"
+  # GHSA-ghv9-86vm-4v8m: cross-spawn <7.1.0 (via semantic-release > execa) has
+  # the Windows batch-file command injection; force the patched line.
+  # Removal condition: drop once semantic-release's execa pins cross-spawn >=7.1.0.
+  "cross-spawn@<7.1.0": "7.1.2"
 
 auditConfig:
   # GHSA-vfj7-8cjw-p6xm: braces <=3.0.3 (via semantic-release > micromatch) has

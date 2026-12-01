@@ -55,13 +55,14 @@ export const READ_GUIDANCE: ToolGuidance = {
 };
 
 export const UNDO_DESCRIPTION =
-  "Undo the last edit on a file, reverting it to its previous state. Use when an edit produced " +
-  "incorrect results (e.g., wrong content, duplicated lines, broken syntax).";
+  "Undo your last edit to a file, reverting it to its previous state. Use when an edit produced " +
+  "incorrect results (e.g., wrong content, duplicated lines, broken syntax). If the file changed " +
+  "since your edit, the call refuses and nothing is written.";
 
 export const UNDO_GUIDANCE: ToolGuidance = {
-  intro: "Revert the last edit on a file.",
+  intro: "Revert your last edit to a file.",
   lines: [
-    "`undo_last_edit`: reverts only the most recent edit — any write clears history, so call it immediately after a bad edit.",
+    "`undo_last_edit`: reverts only your most recent edit to that file; if the file changed since your edit, the call refuses and nothing is written, so call it immediately after a bad edit.",
     "`undo_last_edit`: the restored diff\u2019s `+HASH│` and ` HASH│` rows carry the file\u2019s original pre-edit anchors for follow-up edits \u2014 unless the result says the rows were NOT recorded as served, then re-read.",
   ],
 };

@@ -3,6 +3,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getWritableTempRoot } from "../support/fixtures.js";
 
+const SESSION = "test-session";
+
 describe("extra store-lifecycle", () => {
   it("covers handleGitPollution via onStoreOpen with gitignore append", async () => {
     const dir = await mkdtemp(join(await getWritableTempRoot(), "extra-lc-"));
@@ -117,9 +119,9 @@ describe("extra undo-edit", () => {
       hashes: ["h"],
       resultContent: "r",
     };
-    const r = await mod.saveUndo(p, e);
+    const r = await mod.saveUndo(p, e, SESSION);
     expect(typeof r.persisted).toBe("boolean");
-    const loaded = await mod.getUndo(p).catch(() => undefined);
+    const loaded = await mod.getUndo(p, SESSION).catch(() => undefined);
     expect(loaded === undefined || typeof loaded?.content === "string").toBe(true);
     {
       const { DatabaseSync } = await import("node:sqlite");
@@ -127,10 +129,10 @@ describe("extra undo-edit", () => {
       const db = new DatabaseSync(hashStorePath());
       db.prepare("UPDATE file_undo SET ending = 'bad' WHERE path = ?").run(p);
       db.close();
-      const bad = await mod.getUndo(p);
+      const bad = await mod.getUndo(p, SESSION);
       expect(bad).toBeUndefined();
     }
-    await mod.clearUndo(p).catch(() => {});
+    await mod.clearUndo(p, SESSION).catch(() => {});
     await rm(dir, { recursive: true, force: true });
   });
 });

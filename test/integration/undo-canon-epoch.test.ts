@@ -22,6 +22,7 @@ import { seededHashes } from "../support/anchors.js";
 
 const PRE = "aaa\nbbb\nccc\n";
 const POST = "aaa\nBBB\nccc\n";
+const SESSION = "test-session";
 
 beforeAll(async () => {
   await initHasher();
@@ -60,6 +61,7 @@ async function plantPinnedUndo(
     hashes,
     resultContent: POST,
     snapshotHash,
+    sessionId: SESSION,
   });
 }
 

@@ -263,6 +263,10 @@ _Avoid_: store shutdown (the process close-all), store eviction
 The host-level close over one store path or all of them (`releaseHashStore(cwd?, { force? })`), graceful or forced. It reports whether every targeted path settled its drain and closed — a refusal while an agent still holds the path reads `false`. See [ADR-0057](docs/adr/0057-session-scoped-per-workspace-store-lifecycle.md).
 _Avoid_: detach (that is the agent claim)
 
+**undo entry**:
+One row in `file_undo` holding the pre-image of one session's last edit to one path: keyed by `(session_id, path)`, depth 1, written before the edit lands, gated on the exact bytes the edit left, and deleted only by a successful revert. A stale or foreign lookup never adopts another session's row; a `(NULL, path)` row is legacy and unowned. See [ADR-0060](docs/adr/0060-undo-entry-is-session-scoped.md).
+_Avoid_: path-global undo, undo slot
+
 ### Guidance
 
 **Prompt section**:

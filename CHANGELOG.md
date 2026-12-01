@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
+* **undo:** scope `undo_last_edit` to the calling session: `file_undo` is keyed by `(session_id, path)` (store v10; legacy rows stay unowned), a stale refusal keeps the entry and says "the file changed since your last edit; nothing was written", and the help/guidance now say "your last edit"; undo expiry stays on the documented `undo_ttl_s` knob. No payload change (ADR-0060). (#253) (#259)
 * **toolview:** mark rendered `edit`/`read` rows with `data-dsh-better-edit-view` (`diff`/`read`/`generic`) so a live check can tell a row that mounted without a card from one that never mounted; record the pinned-host live verification and its two probe traps, with the captured readings in `docs/evidence/2026-11-30-toolview-live-verification.md` (#250) (#251)
 * **toolview:** register the `read` ReadBlock card on the same loader-wrapped bundle (key `read`, shadowing priority `-1`, 8-row chat cap) with `readCardModel` label/lines/totalLines/lang and a decline-to-generic rule, plus the `yaml` language mapping. (#248) (#251)
 * **toolview:** register the `edit` DiffBlock card on a loader-wrapped web-client bundle (key `edit`, shadowing priority `-1`, 9-row chat cap), with the pure `editCardModel` seam and its decline-to-generic rule; the live-DOM screenshot is deferred to an operator-run 0.2.1-rc.2 check (T4, #245). (#247) (#251)

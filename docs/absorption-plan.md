@@ -345,3 +345,21 @@ Cursor UNCHANGED (`0b1934c`).
 **Tests.** `test/arch/anchor-width-owner.test.ts` (one width owner, `package.json` the single whitelisted literal), `test/arch/anchor-digit-reservation.test.ts` (the reserved set is exactly the digit spellings; one occupancy initializer), `test/arch/anchor-oracle-discipline.test.ts` (`test/support/anchors.ts` derives from the canonical absolute path, content-only calls declared), `test/core/anchor-generation3.test.ts`, `anchor-geometry.test.ts`, `anchor-seeding.test.ts`, `anchor-reservation.test.ts`, `anchor-space-core.test.ts`, `anchor-cache-bound.test.ts`, `anchor-raw-identity.test.ts`, and `test/integration/anchor-seeded-seam.test.ts` with `anchor-cross-file.test.ts` (rename and cross-file refusals).
 
 Cursor UNCHANGED (`0b1934c`).
+
+## Targeted port 2026-12-01 — lane `undo155` (session-scoped undo, #254–#258)
+
+**Basis:** `pi-better-edit@b676aa7` (PR #370, commits `2014682..01933bd`) on downstream base `89cd132d`. This is a **targeted port outside the absorbed cursor**: the cursor stays `0b1934ccd39dbabcb97ea9957e84b08d730391e7`.
+
+| Ticket    | Subject                                                               | Downstream commits |
+| --------- | --------------------------------------------------------------------- | ------------------ |
+| #254 (T1) | nullable `session_id` column                                          | `9a804777`         |
+| #255 (T2) | composite `(session_id, path)` key + atomic rebuild to v10            | `739183df`         |
+| #256 (T3) | a stale refusal keeps the entry and states the byte fact, cause-blind | `48aa8c1f`         |
+| #257 (T4) | undo TTL acceptance pins                                              | `a38b3a9e`         |
+| #258 (T5) | ADR-0060, guidance truth, README/docs/AGENTS reconciliation           | this section       |
+
+**Downstream deviations.** No cut transaction and no write hook, so there is no write-time clear — the stale gate refuses and keeps. `migrated_from`/`migrated_from_bom` ride the rebuild copy, and legacy `(NULL, path)` rows survive unowned and are never adopted. Undo expiry keeps the documented `undo_ttl_s` knob (default 604800 s = 7d, `-1` = forever) instead of upstream's unconditional `SERVED_TTL_MS` delete.
+
+**Gate.** `pnpm run typecheck && pnpm test && pnpm run build` all exit 0.
+
+Cursor UNCHANGED (`0b1934c`).

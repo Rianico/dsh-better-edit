@@ -25,6 +25,8 @@ import {
 import { hashStorePath } from "../../src/store-tenancy.js";
 import { withTempDir } from "../support/fixtures.js";
 
+const SESSION = "test-session";
+
 const CONTENT = "alpha\n";
 const LEGACY: UndoRecord = {
   content: CONTENT,
@@ -73,16 +75,17 @@ describe("undo gate — a foreign-generation pin is refused and the row is recla
       const store = await loadHashStore();
       store.writeUndo(path, {
         ...LEGACY,
+        sessionId: SESSION,
         snapshotHash: foreignPartTwoHash(CONTENT),
       });
-      expect(store.getFileUndo(path)?.snapshotHash).toBe(foreignPartTwoHash(CONTENT));
+      expect(store.getFileUndo(path, SESSION)?.snapshotHash).toBe(foreignPartTwoHash(CONTENT));
 
-      expect(await getUndo(path)).toBeUndefined();
+      expect(await getUndo(path, SESSION)).toBeUndefined();
 
       const reloaded = await loadHashStore();
-      expect(reloaded.getUndo(path)).toBeUndefined();
-      expect(reloaded.getFileUndo(path)).toBeUndefined();
-      expect(await getUndo(path)).toBeUndefined();
+      expect(reloaded.getUndo(path, SESSION)).toBeUndefined();
+      expect(reloaded.getFileUndo(path, SESSION)).toBeUndefined();
+      expect(await getUndo(path, SESSION)).toBeUndefined();
     });
   });
 
@@ -90,9 +93,13 @@ describe("undo gate — a foreign-generation pin is refused and the row is recla
     await withTempDir("undo-current-", async (dir) => {
       const path = join(dir, "a.ts");
       const store = await loadHashStore();
-      store.writeUndo(path, { ...LEGACY, snapshotHash: snapshotHashFor(CONTENT) });
+      store.writeUndo(path, {
+        ...LEGACY,
+        sessionId: SESSION,
+        snapshotHash: snapshotHashFor(CONTENT),
+      });
 
-      expect(await getUndo(path)).toEqual({
+      expect(await getUndo(path, SESSION)).toEqual({
         content: CONTENT,
         bom: "",
         originalEnding: "\n",
@@ -112,12 +119,12 @@ describe("undo gate — stored canon evidence is fenced by the epoch, raw anchor
       const store = await loadHashStore();
       const [canonAxis, generationAxis] = snapshotHashFor(CONTENT).split(":");
       const canonDriftPin = `${Number(canonAxis) - 1}:${generationAxis}:${contentChecksum(CONTENT)}`;
-      store.writeUndo(path, { ...LEGACY, snapshotHash: canonDriftPin });
+      store.writeUndo(path, { ...LEGACY, sessionId: SESSION, snapshotHash: canonDriftPin });
 
-      expect(await getUndo(path)).toMatchObject({ content: CONTENT, hashes: ["AAAA"] });
+      expect(await getUndo(path, SESSION)).toMatchObject({ content: CONTENT, hashes: ["AAAA"] });
       const reloaded = await loadHashStore();
-      expect(reloaded.getUndo(path)).toBeDefined();
-      expect(reloaded.getFileUndo(path)?.snapshotHash).toBe(canonDriftPin);
+      expect(reloaded.getUndo(path, SESSION)).toBeDefined();
+      expect(reloaded.getFileUndo(path, SESSION)?.snapshotHash).toBe(canonDriftPin);
     });
   });
 
@@ -126,12 +133,12 @@ describe("undo gate — stored canon evidence is fenced by the epoch, raw anchor
       const path = join(dir, "a.ts");
       const store = await loadHashStore();
       const generationDriftPin = `${CANON_VERSION}:${ANCHOR_GENERATION + 1}:${contentChecksum(CONTENT)}`;
-      store.writeUndo(path, { ...LEGACY, snapshotHash: generationDriftPin });
+      store.writeUndo(path, { ...LEGACY, sessionId: SESSION, snapshotHash: generationDriftPin });
 
-      expect(await getUndo(path)).toBeUndefined();
+      expect(await getUndo(path, SESSION)).toBeUndefined();
       const reloaded = await loadHashStore();
-      expect(reloaded.getUndo(path)).toBeUndefined();
-      expect(reloaded.getFileUndo(path)).toBeUndefined();
+      expect(reloaded.getUndo(path, SESSION)).toBeUndefined();
+      expect(reloaded.getFileUndo(path, SESSION)).toBeUndefined();
     });
   });
 });
