@@ -3,8 +3,9 @@
  * pre-edit state (content, BOM, original line ending, hash anchors, and the
  * result content that the undo must verify against) is written to the hash
  * store. `undo_last_edit` reverts only when the file still matches the stored
- * result — a later external write clears the history instead of being
- * overwritten. Undo survives restarts (the store is on disk).
+ * result — a later external write makes the revert refuse as stale and keeps the
+ * entry, so the peer's change is never overwritten. Undo survives restarts (the
+ * store is on disk).
  * @module dsh-better-edit/undo-edit
  */
 
@@ -143,7 +144,7 @@ export async function getUndo(path: string, sessionKey: string): Promise<UndoEnt
   }
 }
 
-/** Drop one session's undo entry for a path (a write or an undone revert clears history). */
+/** Drop one session's undo entry for a path — the explicit clear seam; a stale refusal keeps it. */
 export async function clearUndo(path: string, sessionKey: string): Promise<void> {
   try {
     const store = await loadHashStore();
