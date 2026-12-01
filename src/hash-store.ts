@@ -191,6 +191,7 @@ interface Prepared {
   fileUndoUpsert: (...params: (string | number | null)[]) => void;
   fileUndoGet: (...params: SqlParams) => FileUndoRow | undefined;
   fileUndoDelete: (...params: SqlParams) => void;
+  fileUndoDeletePath: (...params: SqlParams) => void;
   servedMetaGet: (...params: SqlParams) => Record<string, unknown> | undefined;
   servedMetaUpsert: (...params: SqlParams) => void;
   servedMetaReportedUpsert: (...params: SqlParams) => void;
@@ -244,15 +245,17 @@ export interface HashStore {
   /** Every path referenced by any v7 row family (`file_snapshots` ∪ `file_undo` ∪ served). */
   allKnownPaths(): { path: string }[];
 
-  /** The undo row for a path, healing a corrupt row (parse → validate → delete). */
-  getUndo(path: string): UndoRecord | undefined;
+  /** The undo row owned by one session for a path, healing a corrupt row (parse → validate → delete). */
+  getUndo(path: string, sessionKey: string): UndoRecord | undefined;
   pruneUndoOlderThan(ts: number): void;
   /** The single undo writer: write-back-or-delete the one row in one transaction. */
   writeUndo(path: string, record: FileUndoWrite): void;
-  /** Remove the undo row for a path. */
-  deleteUndoPair(path: string): void;
-  /** The v7 undo row for a path (same healing contract as `getUndo`, plus the pin/stamp). */
-  getFileUndo(path: string): FileUndoRecord | undefined;
+  /** Remove the undo row owned by one session for a path. */
+  deleteUndoPair(path: string, sessionKey: string): void;
+  /** Purge every session's undo row for a path — the seam for callers with no session in scope. */
+  deleteUndoForPath(path: string): void;
+  /** The v7 undo row owned by one session (same healing contract as `getUndo`, plus the pin/stamp). */
+  getFileUndo(path: string, sessionKey: string): FileUndoRecord | undefined;
   /** Delete every row family's entries for paths that no longer exist on disk. */
   pruneMissing(): Promise<void>;
   /**
@@ -471,27 +474,41 @@ function addColumnIfMissing(db: DatabaseSync, table: string, column: string, typ
 }
 
 /**
+ * The one `file_undo` shape (v10): one row per `(session_id, path)`. The DDL and the rebuild copy
+ * list both derive from this field list, so a column cannot be created but never copied.
+ * `session_id` stays nullable: SQLite treats NULLs as distinct in a composite primary key, so a
+ * legacy `(NULL, path)` row survives unowned and no real session can match it.
+ */
+const FILE_UNDO_FIELDS: ReadonlyArray<readonly [string, string]> = [
+  ["path", "TEXT NOT NULL"],
+  ["session_id", "TEXT"],
+  ["content", "TEXT NOT NULL"],
+  ["bom", "TEXT NOT NULL"],
+  ["ending", "TEXT NOT NULL"],
+  ["hashes", "TEXT NOT NULL"],
+  ["result_content", "TEXT NOT NULL"],
+  ["effective_ending", "TEXT"],
+  ["pre_image_mixed", "INTEGER"],
+  ["migrated_from", "TEXT"],
+  ["migrated_from_bom", "INTEGER"],
+  ["snapshot_hash", "TEXT"],
+  ["updated_at", "INTEGER NOT NULL"],
+];
+
+const FILE_UNDO_COLUMNS = FILE_UNDO_FIELDS.map(([name]) => name).join(", ");
+const FILE_UNDO_BODY =
+  FILE_UNDO_FIELDS.map(([name, definition]) => name + " " + definition).join(", ") +
+  ", PRIMARY KEY (session_id, path)";
+const FILE_UNDO_DDL = "CREATE TABLE IF NOT EXISTS file_undo (" + FILE_UNDO_BODY + ")";
+const FILE_UNDO_REBUILD_DDL = "CREATE TABLE file_undo_new (" + FILE_UNDO_BODY + ")";
+
+/**
  * v7 state tables. All additive (IF NOT EXISTS), owned by this build: a v6
  * process never names them, so a version flap cannot cost v7 anything.
  */
 function ensureV7Tables(db: DatabaseSync): void {
   ensureLineageTables(db);
-  db.exec(
-    "CREATE TABLE IF NOT EXISTS file_undo (" +
-      "path TEXT PRIMARY KEY, " +
-      "content TEXT NOT NULL, " +
-      "bom TEXT NOT NULL, " +
-      "ending TEXT NOT NULL, " +
-      "hashes TEXT NOT NULL, " +
-      "result_content TEXT NOT NULL, " +
-      "snapshot_hash TEXT, " +
-      "effective_ending TEXT, " +
-      "pre_image_mixed INTEGER, " +
-      "migrated_from TEXT, " +
-      "migrated_from_bom INTEGER, " +
-      "updated_at INTEGER NOT NULL" +
-      ")",
-  );
+  db.exec(FILE_UNDO_DDL);
   db.exec(
     "CREATE TABLE IF NOT EXISTS served_session_meta (" +
       "session_id TEXT NOT NULL, " +
@@ -505,6 +522,55 @@ function ensureV7Tables(db: DatabaseSync): void {
       "PRIMARY KEY (session_id, file_path)" +
       ")",
   );
+}
+
+/** The `file_undo` primary-key columns in key order; a composite key's order is part of the key. */
+function fileUndoPrimaryKey(db: DatabaseSync): string[] {
+  const rows = db
+    .prepare("SELECT name, pk FROM pragma_table_info('file_undo') WHERE pk > 0 ORDER BY pk")
+    .all() as { name: string; pk: number }[];
+  return rows.map((row) => row.name);
+}
+
+/** Whether `file_undo` is already keyed by the v10 `(session_id, path)` pair. */
+function fileUndoKeyedBySession(db: DatabaseSync): boolean {
+  const key = fileUndoPrimaryKey(db);
+  return key.length === 2 && key[0] === "session_id" && key[1] === "path";
+}
+
+/**
+ * Rebuild `file_undo` on the v10 `(session_id, path)` key. SQLite cannot alter a primary key, so
+ * the rows are copied into the new shape inside one transaction: `ensureSchema` backfills every
+ * older column first, and a legacy `(NULL, path)` row copies as-is under its unowned key.
+ */
+function rebuildFileUndoTable(db: DatabaseSync): void {
+  let rebuildOpen = false;
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    rebuildOpen = true;
+    db.exec("DROP TABLE IF EXISTS file_undo_new");
+    db.exec(FILE_UNDO_REBUILD_DDL);
+    db.exec(
+      "INSERT INTO file_undo_new (" +
+        FILE_UNDO_COLUMNS +
+        ") SELECT " +
+        FILE_UNDO_COLUMNS +
+        " FROM file_undo",
+    );
+    db.exec("DROP TABLE file_undo");
+    db.exec("ALTER TABLE file_undo_new RENAME TO file_undo");
+    db.exec("COMMIT");
+    rebuildOpen = false;
+  } catch (error) {
+    if (rebuildOpen) {
+      try {
+        db.exec("ROLLBACK");
+      } catch (rollbackError) {
+        console.warn(rollbackError);
+      }
+    }
+    throw error;
+  }
 }
 
 /**
@@ -551,6 +617,8 @@ function ensureSchema(db: DatabaseSync): void {
   addColumnIfMissing(db, "file_undo", "migrated_from", "TEXT");
   addColumnIfMissing(db, "file_undo", "migrated_from_bom", "INTEGER");
   addColumnIfMissing(db, "file_undo", "session_id", "TEXT");
+  if (!fileUndoKeyedBySession(db)) rebuildFileUndoTable(db);
+  db.exec("CREATE INDEX IF NOT EXISTS idx_file_undo_path ON file_undo (path)");
   const servedColumns = db.prepare("PRAGMA table_info(served)").all() as {
     name: string;
   }[];
@@ -723,12 +791,13 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
   const fileUndoPruneOlderThanStmt = db.prepare("DELETE FROM file_undo WHERE updated_at < ?");
   const fileUndoUpsertStmt = db.prepare(
     "INSERT INTO file_undo (path, session_id, content, bom, ending, hashes, result_content, effective_ending, pre_image_mixed, migrated_from, migrated_from_bom, snapshot_hash, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-      "ON CONFLICT(path) DO UPDATE SET session_id = excluded.session_id, content = excluded.content, bom = excluded.bom, ending = excluded.ending, hashes = excluded.hashes, result_content = excluded.result_content, effective_ending = excluded.effective_ending, pre_image_mixed = excluded.pre_image_mixed, migrated_from = excluded.migrated_from, migrated_from_bom = excluded.migrated_from_bom, snapshot_hash = excluded.snapshot_hash, updated_at = excluded.updated_at",
+      "ON CONFLICT(session_id, path) DO UPDATE SET session_id = excluded.session_id, content = excluded.content, bom = excluded.bom, ending = excluded.ending, hashes = excluded.hashes, result_content = excluded.result_content, effective_ending = excluded.effective_ending, pre_image_mixed = excluded.pre_image_mixed, migrated_from = excluded.migrated_from, migrated_from_bom = excluded.migrated_from_bom, snapshot_hash = excluded.snapshot_hash, updated_at = excluded.updated_at",
   );
   const fileUndoGetStmt = db.prepare(
-    "SELECT content, bom, ending, hashes, result_content, snapshot_hash, updated_at, effective_ending, pre_image_mixed, migrated_from, migrated_from_bom, session_id FROM file_undo WHERE path = ?",
+    "SELECT content, bom, ending, hashes, result_content, snapshot_hash, updated_at, effective_ending, pre_image_mixed, migrated_from, migrated_from_bom, session_id FROM file_undo WHERE session_id = ? AND path = ?",
   );
-  const fileUndoDelStmt = db.prepare("DELETE FROM file_undo WHERE path = ?");
+  const fileUndoDelStmt = db.prepare("DELETE FROM file_undo WHERE session_id = ? AND path = ?");
+  const fileUndoDelPathStmt = db.prepare("DELETE FROM file_undo WHERE path = ?");
   const servedMetaGetStmt = db.prepare(
     "SELECT hashes, reported, retired, canons, cards FROM served_session_meta WHERE session_id = ? AND file_path = ?",
   );
@@ -793,6 +862,11 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
     fileUndoDelete: (...params) => {
       withBusyRetry(() => {
         fileUndoDelStmt.run(...params);
+      });
+    },
+    fileUndoDeletePath: (...params) => {
+      withBusyRetry(() => {
+        fileUndoDelPathStmt.run(...params);
       });
     },
     servedMetaGet: (...params) =>
@@ -925,19 +999,19 @@ function makeDomainStore(
     });
   }
 
-  function deleteUndoImpl(path: string): void {
+  function deleteUndoImpl(path: string, sessionKey: string): void {
     withUndoTxn(() => {
-      stmts.fileUndoDelete(path);
+      stmts.fileUndoDelete(sessionKey, path);
     });
   }
 
-  function loadFileUndo(path: string): FileUndoRecord | undefined {
+  function loadFileUndo(path: string, sessionKey: string): FileUndoRecord | undefined {
     try {
-      const row = stmts.fileUndoGet(path);
+      const row = stmts.fileUndoGet(sessionKey, path);
       if (!row) return undefined;
       const parsed = JSON.parse(row.hashes as string);
       if (!isValidHashList(parsed)) {
-        deleteUndoImpl(path);
+        deleteUndoImpl(path, sessionKey);
         return undefined;
       }
       return {
@@ -957,7 +1031,7 @@ function makeDomainStore(
     } catch (error) {
       const healable = error instanceof TypeError || error instanceof SyntaxError;
       if (!healable) throw error;
-      deleteUndoImpl(path);
+      deleteUndoImpl(path, sessionKey);
       return undefined;
     }
   }
@@ -1013,8 +1087,8 @@ function makeDomainStore(
       return stmts.allPaths() as { path: string }[];
     },
 
-    getUndo(path) {
-      const record = loadFileUndo(path);
+    getUndo(path, sessionKey) {
+      const record = loadFileUndo(path, sessionKey);
       if (record === undefined) return undefined;
       return {
         content: record.content,
@@ -1028,14 +1102,19 @@ function makeDomainStore(
         migratedFromBOM: record.migratedFromBOM ?? null,
       };
     },
-    getFileUndo(path) {
-      return loadFileUndo(path);
+    getFileUndo(path, sessionKey) {
+      return loadFileUndo(path, sessionKey);
     },
     writeUndo(path, record) {
       writeUndoImpl(path, record);
     },
-    deleteUndoPair(path) {
-      deleteUndoImpl(path);
+    deleteUndoPair(path, sessionKey) {
+      deleteUndoImpl(path, sessionKey);
+    },
+    deleteUndoForPath(path) {
+      withUndoTxn(() => {
+        stmts.fileUndoDeletePath(path);
+      });
     },
 
     getServed(sessionKey, path) {
@@ -1191,7 +1270,7 @@ function makeDomainStore(
         withStore(() => {
           for (const path of missing) {
             lineageStore.deleteByPath(path);
-            stmts.fileUndoDelete(path);
+            stmts.fileUndoDeletePath(path);
             stmts.servedMetaDeletePath(path);
           }
         });

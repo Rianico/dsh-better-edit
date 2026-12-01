@@ -29,6 +29,8 @@ import { HASH_SPACE, idxToHash, lineHashesPure } from "../../src/hashline/hash-a
 import { getWritableTempRoot } from "../support/fixtures.js";
 import { saveUndo } from "../../src/undo-edit.js";
 
+const SESSION = "test-session";
+
 let tmpHome: string;
 beforeAll(async () => {
   await initHasher();
@@ -563,20 +565,24 @@ describe("served state — session wipe keeps snapshots and undo", () => {
       await recordServed("sessionA", "/a.ts", [{ position: 0, hash: "abca" }]);
       await recordServed("sessionA", "/b.ts", [{ position: 1, hash: "defa" }]);
       store.upsertSnapshot("/a.ts", contentChecksum("a\n"), 1, ["abca"], "a\n");
-      await saveUndo("/u.ts", {
-        content: "old",
-        bom: "",
-        originalEnding: "\n",
-        hashes: ["UVWA"],
-        resultContent: "new",
-      });
+      await saveUndo(
+        "/u.ts",
+        {
+          content: "old",
+          bom: "",
+          originalEnding: "\n",
+          hashes: ["UVWA"],
+          resultContent: "new",
+        },
+        SESSION,
+      );
 
       await wipeServedState("sessionA");
 
       expect(await loadServed("sessionA", "/a.ts")).toEqual([]);
       expect(await loadServed("sessionA", "/b.ts")).toEqual([]);
       expect(store.getSnapshot("/a.ts", "a\n")).toEqual(["abca"]);
-      expect(store.getUndo("/u.ts")).toBeDefined();
+      expect(store.getUndo("/u.ts", SESSION)).toBeDefined();
     });
   });
 });
@@ -659,13 +665,17 @@ describe("served state — schema versioning", () => {
       const store = await loadHashStore();
       await recordServed("sessionA", "/p.ts", [{ position: 0, hash: "XYZA" }]);
       store.upsertSnapshot("/p.ts", contentChecksum("x\n"), 1, ["XYZA"], "x\n");
-      await saveUndo("/u.ts", {
-        content: "old",
-        bom: "",
-        originalEnding: "\n",
-        hashes: ["UVWA"],
-        resultContent: "new",
-      });
+      await saveUndo(
+        "/u.ts",
+        {
+          content: "old",
+          bom: "",
+          originalEnding: "\n",
+          hashes: ["UVWA"],
+          resultContent: "new",
+        },
+        SESSION,
+      );
       shutdownHashStore();
 
       const db = new DatabaseSync(sqlitePath(home), {
@@ -734,13 +744,17 @@ describe("served state — schema versioning", () => {
       const initialStore = await loadHashStore();
       await recordServed("sessionA", path, [{ position: 0, hash: "AAAA" }]);
       initialStore.upsertSnapshot(path, contentChecksum(content), 2, ["BBBB", "AAAA"], content);
-      await saveUndo(path, {
-        content: "old\nnew\n",
-        bom: "",
-        originalEnding: "\n",
-        hashes: ["BBBB", "AAAA"],
-        resultContent: content,
-      });
+      await saveUndo(
+        path,
+        {
+          content: "old\nnew\n",
+          bom: "",
+          originalEnding: "\n",
+          hashes: ["BBBB", "AAAA"],
+          resultContent: content,
+        },
+        SESSION,
+      );
       shutdownHashStore();
 
       const db = new DatabaseSync(sqlitePath(home), {
@@ -754,7 +768,7 @@ describe("served state — schema versioning", () => {
         new Set(["AAAA"]),
       );
       expect((await loadHashStore()).getSnapshot(path, content)).toEqual(["BBBB", "AAAA"]);
-      expect((await loadHashStore()).getUndo(path)).toEqual({
+      expect((await loadHashStore()).getUndo(path, SESSION)).toEqual({
         content: "old\nnew\n",
         bom: "",
         ending: "\n",
@@ -810,28 +824,36 @@ describe("served state — pruneMissing", () => {
       await recordServed("sessionA", "/gone.ts", [{ position: 0, hash: "GONA" }]);
       store.upsertSnapshot(existing, contentChecksum("keep\n"), 1, ["KEPA"], "keep\n");
       store.upsertSnapshot("/gone.ts", contentChecksum("gone\n"), 1, ["GONA"], "gone\n");
-      await saveUndo(existing, {
-        content: "old",
-        bom: "",
-        originalEnding: "\n",
-        hashes: ["KEPA"],
-        resultContent: "new",
-      });
-      await saveUndo("/gone.ts", {
-        content: "old",
-        bom: "",
-        originalEnding: "\n",
-        hashes: ["GONA"],
-        resultContent: "new",
-      });
+      await saveUndo(
+        existing,
+        {
+          content: "old",
+          bom: "",
+          originalEnding: "\n",
+          hashes: ["KEPA"],
+          resultContent: "new",
+        },
+        SESSION,
+      );
+      await saveUndo(
+        "/gone.ts",
+        {
+          content: "old",
+          bom: "",
+          originalEnding: "\n",
+          hashes: ["GONA"],
+          resultContent: "new",
+        },
+        SESSION,
+      );
       await store.pruneMissing();
 
       expect(await loadServed("sessionA", existing)).toEqual(["KEPA"]);
       expect(await loadServed("sessionA", "/gone.ts")).toEqual([]);
       expect(store.getSnapshot(existing, "keep\n")).toEqual(["KEPA"]);
       expect(store.getSnapshot("/gone.ts", "gone\n")).toBeUndefined();
-      expect(store.getUndo(existing)).toBeDefined();
-      expect(store.getUndo("/gone.ts")).toBeUndefined();
+      expect(store.getUndo(existing, SESSION)).toBeDefined();
+      expect(store.getUndo("/gone.ts", SESSION)).toBeUndefined();
     });
   });
 });

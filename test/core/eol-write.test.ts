@@ -23,6 +23,8 @@ import { _resetConfigCache } from "../../src/store-config.js";
 import { withWorkspace } from "../../src/workspace-context.js";
 import { setupIntegrationTest, withTempFile } from "../support/fixtures.js";
 
+const SESSION = "test-session";
+
 /** The terminator a file with no terminator of its own gets on this platform. */
 const SYSTEM_ENDING = process.platform === "win32" ? "\r\n" : "\n";
 
@@ -347,6 +349,7 @@ describe("transaction — the rollback names the pre-image ending", () => {
           exec: {} as never,
           sandbox: sandbox as never,
           sandboxPolicy: undefined,
+          sessionKey: SESSION,
           undoUnavailableMessage: () => "unreachable",
         }),
       ).rejects.toThrow(/disk full/);

@@ -9,6 +9,8 @@ import type { FileIO } from "../../src/fs-bridge.js";
 import { localIO } from "../../src/fs-bridge.js";
 import { extractHash, getText, setupIntegrationTest, withTempFile } from "../support/fixtures.js";
 
+const SESSION = "test-session";
+
 /**
  * #98 (port of upstream a7bc3de CAND-3): post-write store commitments belong AFTER the write,
  * and each path commits them as one unit. Two previously torn states:
@@ -154,11 +156,11 @@ describe("undo commit ordering and atomicity (#98, upstream CAND-3)", () => {
         loadAnchorReservations("test-session", path),
       );
       expect([...afterFailure.retiredHashes].sort()).toEqual([...retiredBefore].sort());
-      expect(await withWorkspace(cwd, () => getUndo(path))).toBeDefined();
+      expect(await withWorkspace(cwd, () => getUndo(path, SESSION))).toBeDefined();
 
       await harness.undoTool.execute("u2", { path: "cand3_undo_order.txt" });
       expect(await readFile(path, "utf8")).toBe(ORIGINAL);
-      expect(await withWorkspace(cwd, () => getUndo(path))).toBeUndefined();
+      expect(await withWorkspace(cwd, () => getUndo(path, SESSION))).toBeUndefined();
       const afterUndo = await withWorkspace(cwd, () =>
         loadAnchorReservations("test-session", path),
       );
@@ -185,12 +187,12 @@ describe("undo commit ordering and atomicity (#98, upstream CAND-3)", () => {
       const store = await withWorkspace(cwd, () => loadHashStore());
       const originalDelete = store.deleteUndoPair.bind(store);
       let faulted = false;
-      store.deleteUndoPair = (undoPath: string): void => {
+      store.deleteUndoPair = (undoPath: string, sessionKey: string): void => {
         if (!faulted) {
           faulted = true;
           throw new Error("induced store fault");
         }
-        originalDelete(undoPath);
+        originalDelete(undoPath, sessionKey);
       };
 
       try {
@@ -201,7 +203,7 @@ describe("undo commit ordering and atomicity (#98, upstream CAND-3)", () => {
         expect(await readFile(path, "utf8")).toBe(ORIGINAL);
         const after = await withWorkspace(cwd, () => loadAnchorReservations("test-session", path));
         expect([...after.retiredHashes].sort()).toEqual([...retiredBefore].sort());
-        expect(await withWorkspace(cwd, () => getUndo(path))).toBeDefined();
+        expect(await withWorkspace(cwd, () => getUndo(path, SESSION))).toBeDefined();
       } finally {
         store.deleteUndoPair = originalDelete;
       }

@@ -8,6 +8,8 @@ import { splitLines } from "../../src/utils.js";
 import { getWritableTempRoot } from "../support/fixtures.js";
 import { saveUndo } from "../../src/undo-edit.js";
 
+const SESSION = "test-session";
+
 let tmpHome: string;
 beforeAll(async () => {
   await initHasher();
@@ -96,15 +98,19 @@ describe("snapshot-store — pruneMissing", () => {
   it("removes undo entries for files that no longer exist", async () => {
     await withTempHome(async () => {
       const store = await loadHashStore();
-      await saveUndo("/gone.ts", {
-        content: "old",
-        bom: "",
-        originalEnding: "\n",
-        hashes: ["ZZZX"],
-        resultContent: "new",
-      });
+      await saveUndo(
+        "/gone.ts",
+        {
+          content: "old",
+          bom: "",
+          originalEnding: "\n",
+          hashes: ["ZZZX"],
+          resultContent: "new",
+        },
+        SESSION,
+      );
       await store.pruneMissing();
-      expect(store.getUndo("/gone.ts")).toBeUndefined();
+      expect(store.getUndo("/gone.ts", SESSION)).toBeUndefined();
     });
   });
 
@@ -114,15 +120,19 @@ describe("snapshot-store — pruneMissing", () => {
       await writeFile(existing, "keep\n", "utf-8");
 
       const store = await loadHashStore();
-      await saveUndo(existing, {
-        content: "old",
-        bom: "",
-        originalEnding: "\n",
-        hashes: ["KEPX"],
-        resultContent: "new",
-      });
+      await saveUndo(
+        existing,
+        {
+          content: "old",
+          bom: "",
+          originalEnding: "\n",
+          hashes: ["KEPX"],
+          resultContent: "new",
+        },
+        SESSION,
+      );
       await store.pruneMissing();
-      expect(store.getUndo(existing)).toBeDefined();
+      expect(store.getUndo(existing, SESSION)).toBeDefined();
     });
   });
 

@@ -246,7 +246,7 @@ export function buildUndoTool(io: FileIO, sandbox: FsSandboxController) {
             );
             retireAnchorsInStore(store, sessionKey, absolutePath, retiredByUndo);
             unretireAnchorsInStore(store, sessionKey, absolutePath, revivedByUndo);
-            store.deleteUndoPair(absolutePath);
+            store.deleteUndoPair(absolutePath, sessionKey);
           });
         } catch (error) {
           console.error("Failed to record the undo restore in the hash store:", error);

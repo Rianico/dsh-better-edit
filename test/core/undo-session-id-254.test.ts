@@ -1,7 +1,7 @@
 /**
  * #254 (the prefactor of #255): the undo row records the session that wrote it, and a write that
- * carries no session leaves the column NULL. Reads and deletes still filter by `path` alone, so the
- * key is carried but never consulted yet.
+ * carries no session leaves the column NULL. #255 keys the row by `(session_id, path)`, so reads and
+ * deletes name the session and an unowned legacy row is never adopted by a real session.
  */
 import { DatabaseSync } from "node:sqlite";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -11,6 +11,8 @@ import { loadHashStore, shutdownHashStore, type InternalHashStore } from "../../
 import { saveUndo } from "../../src/undo-edit.js";
 import { hashStorePath } from "../../src/store-tenancy.js";
 import { getText, setupIntegrationTest, withTempFile } from "../support/fixtures.js";
+
+const SESSION = "test-session";
 
 type Harness = ReturnType<typeof setupIntegrationTest>;
 
@@ -41,23 +43,23 @@ describe("undo session id (#254)", () => {
 
       const abs = await harness.io.resolve("t.txt", cwd, new AbortController().signal);
       const store = (await loadHashStore(cwd)) as InternalHashStore;
-      expect(store.getFileUndo(abs)?.sessionId).toBe(harness.sessionKey);
+      expect(store.getFileUndo(abs, harness.sessionKey)?.sessionId).toBe(harness.sessionKey);
     });
   });
 
   it("stores NULL when the write names no session, so the row parses as unowned", async () => {
     await withTempFile("u.txt", "a\nb\n", async ({ path }) => {
-      const saved = await saveUndo(path, {
+      const store = (await loadHashStore()) as InternalHashStore;
+      store.writeUndo(path, {
         content: "a\nb\n",
         bom: "",
-        originalEnding: "\n",
+        ending: "\n",
         hashes: ["H01X", "H02X"],
         resultContent: "a\nB\n",
+        snapshotHash: null,
+        sessionId: null,
       });
-      expect(saved.persisted).toBe(true);
-
-      const store = (await loadHashStore()) as InternalHashStore;
-      expect(store.getFileUndo(path)?.sessionId).toBeUndefined();
+      expect(store.getFileUndo(path, SESSION)).toBeUndefined();
 
       const db = new DatabaseSync(hashStorePath());
       try {
@@ -73,27 +75,51 @@ describe("undo session id (#254)", () => {
 
   it("adds the column to a legacy store and reads its rows back as unowned", async () => {
     await withTempFile("legacy.txt", "a\nb\n", async ({ path }) => {
-      const saved = await saveUndo(path, {
-        content: "a\nb\n",
-        bom: "",
-        originalEnding: "\n",
-        hashes: ["H01X", "H02X"],
-        resultContent: "a\nB\n",
-      });
-      expect(saved.persisted).toBe(true);
+      await saveUndo(
+        path,
+        {
+          content: "a\nb\n",
+          bom: "",
+          originalEnding: "\n",
+          hashes: ["H01X", "H02X"],
+          resultContent: "a\nB\n",
+        },
+        SESSION,
+      );
       shutdownHashStore();
 
       const legacy = new DatabaseSync(hashStorePath());
       try {
-        legacy.exec("ALTER TABLE file_undo DROP COLUMN session_id");
+        legacy.exec(
+          "ALTER TABLE file_undo RENAME TO file_undo_current;" +
+            "CREATE TABLE file_undo (" +
+            "path TEXT PRIMARY KEY, content TEXT NOT NULL, bom TEXT NOT NULL, " +
+            "ending TEXT NOT NULL, hashes TEXT NOT NULL, result_content TEXT NOT NULL, " +
+            "snapshot_hash TEXT, effective_ending TEXT, pre_image_mixed INTEGER, " +
+            "migrated_from TEXT, migrated_from_bom INTEGER, updated_at INTEGER NOT NULL);" +
+            "INSERT INTO file_undo (path, content, bom, ending, hashes, result_content, " +
+            "snapshot_hash, effective_ending, pre_image_mixed, migrated_from, " +
+            "migrated_from_bom, updated_at) SELECT path, content, bom, ending, hashes, " +
+            "result_content, snapshot_hash, effective_ending, pre_image_mixed, migrated_from, " +
+            "migrated_from_bom, updated_at FROM file_undo_current;" +
+            "DROP TABLE file_undo_current;",
+        );
       } finally {
         legacy.close();
       }
 
       const store = (await loadHashStore()) as InternalHashStore;
-      const row = store.getFileUndo(path);
-      expect(row?.sessionId).toBeUndefined();
-      expect(row?.content).toBe("a\nb\n");
+      expect(store.getFileUndo(path, SESSION)).toBeUndefined();
+
+      const check = new DatabaseSync(hashStorePath());
+      try {
+        const row = check.prepare("SELECT content AS v FROM file_undo WHERE path = ?").get(path) as
+          | { v: string }
+          | undefined;
+        expect(row?.v).toBe("a\nb\n");
+      } finally {
+        check.close();
+      }
     });
   });
 });

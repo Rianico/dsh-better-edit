@@ -152,7 +152,7 @@ describe("store v9 forward migration — served shell copied into served_session
           | { value?: string }
           | undefined;
         expect(version?.value).toBe(String(HASH_STORE_VERSION));
-        expect(HASH_STORE_VERSION).toBe(9);
+        expect(HASH_STORE_VERSION).toBe(10);
       } finally {
         check.close();
       }

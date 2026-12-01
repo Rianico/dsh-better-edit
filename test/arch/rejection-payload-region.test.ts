@@ -13,6 +13,8 @@ import { buildReadTool } from "../../src/tool-read.js";
 import { rejectUnknownFields } from "../../src/utils.js";
 import { getText, setupIntegrationTest, withTempFile } from "../support/fixtures.js";
 
+const SESSION = "test-session";
+
 beforeAll(async () => {
   await initHasher();
 });
@@ -612,7 +614,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
         anchor_to: served[3]!,
         replace_with: "",
       });
-      const pinBefore = store.getFileUndo(path);
+      const pinBefore = store.getFileUndo(path, SESSION);
       expect(pinBefore, "a v7 undo pin exists after the applied edit").toBeDefined();
       expect(pinBefore!.snapshotHash, "the pin names a snapshot").not.toBeNull();
       expect(store.lineageFor(path, pinBefore!.snapshotHash!).length).toBeGreaterThan(0);
@@ -631,7 +633,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
       }
       expect(String((caught as Error).message)).toMatch(/E_STALE_RANGE|E_UNSERVED_RANGE/);
 
-      const pinAfter = store.getFileUndo(path);
+      const pinAfter = store.getFileUndo(path, SESSION);
       expect(pinAfter).toEqual(pinBefore);
       expect(store.lineageFor(path, pinAfter!.snapshotHash!).length).toBeGreaterThan(0);
       expect(await readFile(path, "utf-8")).toBe("alpha\nBETA\ngamma\n");

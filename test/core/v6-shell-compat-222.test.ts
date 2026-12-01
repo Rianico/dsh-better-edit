@@ -20,6 +20,8 @@ import { saveUndo } from "../../src/undo-edit.js";
 import { initHasher, contentChecksum } from "../../src/hashline/hash-assign.js";
 import { getWritableTempRoot } from "../support/fixtures.js";
 
+const SESSION = "test-session";
+
 beforeAll(async () => {
   await initHasher();
 });
@@ -137,18 +139,22 @@ describe("v6 shells — a full v7 cycle never writes them", () => {
         fullRead: true,
       });
       store.upsertSnapshot("/cycle.ts", contentChecksum("cycle\n"), 1, ["Cy01"], "cycle\n");
-      await saveUndo("/cycle.ts", {
-        content: "before\n",
-        bom: "",
-        originalEnding: "\n",
-        hashes: ["By01"],
-        resultContent: "cycle\n",
-      });
+      await saveUndo(
+        "/cycle.ts",
+        {
+          content: "before\n",
+          bom: "",
+          originalEnding: "\n",
+          hashes: ["By01"],
+          resultContent: "cycle\n",
+        },
+        SESSION,
+      );
 
       const populated = raw();
       try {
         expect(served.getServed("cycle-session", "/cycle.ts")).toEqual(["Cy01"]);
-        expect(store.getUndo("/cycle.ts")).toBeDefined();
+        expect(store.getUndo("/cycle.ts", SESSION)).toBeDefined();
         expect(
           (
             populated.prepare("SELECT COUNT(*) AS n FROM served_session_meta").get() as {
@@ -240,8 +246,8 @@ describe("v6 shells — a v6 client still owns its statement set", () => {
         expect(JSON.parse(servedRow.hashes)).toEqual(["CCC"]);
 
         expect(store.getSnapshot("/v6.ts", "v6 content\n")).toBeUndefined();
-        expect(store.getUndo("/v6u.ts")).toBeUndefined();
-        expect(store.getFileUndo("/v6u.ts")).toBeUndefined();
+        expect(store.getUndo("/v6u.ts", SESSION)).toBeUndefined();
+        expect(store.getFileUndo("/v6u.ts", SESSION)).toBeUndefined();
         expect(served.getServed("v6-session", "/v6.ts")).toEqual([]);
         expect(
           (db.prepare("SELECT COUNT(*) AS n FROM served_session_meta").get() as { n: number }).n,

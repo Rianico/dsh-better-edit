@@ -20,6 +20,8 @@ import { splitLines } from "../../src/utils.js";
 import type { UndoEntry } from "../../src/undo-edit.js";
 import { getWritableTempRoot } from "../support/fixtures.js";
 
+const SESSION = "test-session";
+
 /**
  * Per-table COUNT statements for the schema sweeps in this file. A table name is a SQL IDENTIFIER
  * (SQLite has no bind parameter for one), so every statement is a complete literal in this
@@ -472,7 +474,7 @@ describe("hash-store — schema versioning", () => {
 
       const reopened = await loadHashStore();
       expect(reopened.getSnapshot("/p.ts", "x\n")).toEqual(["XYZW"]);
-      expect(reopened.getUndo("/v2.ts")).toBeUndefined();
+      expect(reopened.getUndo("/v2.ts", SESSION)).toBeUndefined();
       shutdownHashStore();
     });
   });
@@ -923,13 +925,17 @@ describe("hash-store — schema versioning", () => {
       const store = await loadHashStore();
       await put(store, "/p.ts", "x\n", ["XYZW"]);
       const { saveUndo } = await import("../../src/undo-edit.js");
-      await saveUndo("/u.ts", {
-        content: "old",
-        bom: "",
-        originalEnding: "\n",
-        hashes: ["UVWX"],
-        resultContent: "new",
-      });
+      await saveUndo(
+        "/u.ts",
+        {
+          content: "old",
+          bom: "",
+          originalEnding: "\n",
+          hashes: ["UVWX"],
+          resultContent: "new",
+        },
+        SESSION,
+      );
       const served = await loadServedStore();
       served.upsertServed("sessionA", "/p.ts", JSON.stringify(["XYZW"]));
       shutdownHashStore();
@@ -942,7 +948,7 @@ describe("hash-store — schema versioning", () => {
 
       const reloaded = await loadHashStore();
       expect(reloaded.getSnapshot("/p.ts", "x\n")).toEqual(["XYZW"]);
-      expect(reloaded.getUndo("/u.ts")?.hashes).toEqual(["UVWX"]);
+      expect(reloaded.getUndo("/u.ts", SESSION)?.hashes).toEqual(["UVWX"]);
       expect((await loadServedStore()).getServed("sessionA", "/p.ts")).toEqual(["XYZW"]);
       shutdownHashStore();
 
@@ -962,13 +968,17 @@ describe("hash-store — schema versioning", () => {
       const store = await loadHashStore();
       await put(store, "/p.ts", "x\n", ["XYZW"]);
       const { saveUndo } = await import("../../src/undo-edit.js");
-      await saveUndo("/u.ts", {
-        content: "old",
-        bom: "",
-        originalEnding: "\n",
-        hashes: ["UVWX"],
-        resultContent: "new",
-      });
+      await saveUndo(
+        "/u.ts",
+        {
+          content: "old",
+          bom: "",
+          originalEnding: "\n",
+          hashes: ["UVWX"],
+          resultContent: "new",
+        },
+        SESSION,
+      );
       (await loadServedStore()).upsertServed("sessionA", "/p.ts", JSON.stringify(["XYZW"]));
       shutdownHashStore();
 
@@ -1005,7 +1015,7 @@ describe("hash-store — schema versioning", () => {
         const current = await loadHashStore();
         return {
           snapshots: current.latestLineageFor("/p.ts")?.length ?? 0,
-          undo: current.getUndo("/u.ts") !== undefined,
+          undo: current.getUndo("/u.ts", SESSION) !== undefined,
           served: (await loadServedStore()).getServed("sessionA", "/p.ts"),
         };
       };
@@ -1529,32 +1539,36 @@ it("file_undo row mirrors the legacy undo row with the snapshot pin", async () =
       hashes: ["H01X"],
       resultContent: "new\n",
     };
-    const saved = await saveUndo("/u4.ts", entry);
+    const saved = await saveUndo("/u4.ts", entry, SESSION);
     expect(saved.persisted).toBe(true);
-    expect((await loadHashStore()).getUndo("/u4.ts")).toBeDefined();
-    const v7 = internal.getFileUndo("/u4.ts");
+    expect((await loadHashStore()).getUndo("/u4.ts", SESSION)).toBeDefined();
+    const v7 = internal.getFileUndo("/u4.ts", SESSION);
     expect(v7).toBeDefined();
     expect(v7?.snapshotHash).toBe(snapshotHashFor("old\n"));
     expect(v7?.hashes).toEqual(["H01X"]);
     expect(v7?.resultContent).toBe("new\n");
-    await clearUndo("/u4.ts");
-    expect(internal.getFileUndo("/u4.ts")).toBeUndefined();
-    expect((await loadHashStore()).getUndo("/u4.ts")).toBeUndefined();
+    await clearUndo("/u4.ts", SESSION);
+    expect(internal.getFileUndo("/u4.ts", SESSION)).toBeUndefined();
+    expect((await loadHashStore()).getUndo("/u4.ts", SESSION)).toBeUndefined();
   });
 });
 
 it("getFileUndo maps updatedAt from the stored file_undo.updated_at", async () => {
   await withTempHome(async (home) => {
     const { saveUndo } = await import("../../src/undo-edit.js");
-    await saveUndo("/w.ts", {
-      content: "a\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H01X"],
-      resultContent: "b\n",
-    });
+    await saveUndo(
+      "/w.ts",
+      {
+        content: "a\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H01X"],
+        resultContent: "b\n",
+      },
+      SESSION,
+    );
     const internal = (await loadHashStore()) as unknown as InternalHashStore;
-    const row = internal.getFileUndo("/w.ts");
+    const row = internal.getFileUndo("/w.ts", SESSION);
     expect(row).toBeDefined();
     const check = new DatabaseSync(sqlitePath(home));
     const storedRow = check
@@ -1572,15 +1586,19 @@ it("getFileUndo maps updatedAt from the stored file_undo.updated_at", async () =
 it("getFileUndo heals a shape-corrupt row and deletes the pair", async () => {
   await withTempHome(async (home) => {
     const { saveUndo } = await import("../../src/undo-edit.js");
-    await saveUndo("/shape-corrupt.ts", {
-      content: "a\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H01X"],
-      resultContent: "b\n",
-    });
+    await saveUndo(
+      "/shape-corrupt.ts",
+      {
+        content: "a\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H01X"],
+        resultContent: "b\n",
+      },
+      SESSION,
+    );
     const internal = (await loadHashStore()) as unknown as InternalHashStore;
-    expect(internal.getFileUndo("/shape-corrupt.ts")).toBeDefined();
+    expect(internal.getFileUndo("/shape-corrupt.ts", SESSION)).toBeDefined();
 
     const corrupt = new DatabaseSync(sqlitePath(home));
     corrupt
@@ -1588,7 +1606,7 @@ it("getFileUndo heals a shape-corrupt row and deletes the pair", async () => {
       .run("/shape-corrupt.ts");
     corrupt.close();
 
-    expect(internal.getFileUndo("/shape-corrupt.ts")).toBeUndefined();
+    expect(internal.getFileUndo("/shape-corrupt.ts", SESSION)).toBeUndefined();
 
     const check = new DatabaseSync(sqlitePath(home));
     const count = (table: CountByPathTable) => countRowsByPath(check, table, "/shape-corrupt.ts");
@@ -1603,7 +1621,7 @@ it("edits to a shape-corrupt path keep succeeding after the row heals", async ()
     const { saveUndo } = await import("../../src/undo-edit.js");
     const path = "/heal-repeat.ts";
     const edit = (content: string, resultContent: string, hashes: string[]) =>
-      saveUndo(path, { content, bom: "", originalEnding: "\n", hashes, resultContent });
+      saveUndo(path, { content, bom: "", originalEnding: "\n", hashes, resultContent }, SESSION);
 
     expect((await edit("a\n", "b\n", ["H01X"])).persisted).toBe(true);
 
@@ -1615,7 +1633,7 @@ it("edits to a shape-corrupt path keep succeeding after the row heals", async ()
     expect((await edit("c\n", "d\n", ["H03X"])).persisted).toBe(true);
 
     const internal = (await loadHashStore()) as unknown as InternalHashStore;
-    const final = internal.getFileUndo(path);
+    const final = internal.getFileUndo(path, SESSION);
     expect(final?.content).toBe("c\n");
     expect(final?.resultContent).toBe("d\n");
   });
@@ -1628,7 +1646,7 @@ it("getFileUndo propagates infrastructure failures instead of healing the pair a
 
     const realPrepare = DatabaseSync.prototype.prepare;
     const fileUndoGetSql =
-      /^SELECT content, bom, ending, hashes, result_content, snapshot_hash, updated_at, effective_ending, pre_image_mixed, migrated_from, migrated_from_bom, session_id FROM file_undo WHERE path = \?$/;
+      /^SELECT content, bom, ending, hashes, result_content, snapshot_hash, updated_at, effective_ending, pre_image_mixed, migrated_from, migrated_from_bom, session_id FROM file_undo WHERE session_id = \? AND path = \?$/;
     let failFileUndoGet = false;
     const busy = () => Object.assign(new Error("database is locked"), { errcode: 5 });
     const prepareSpy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
@@ -1649,23 +1667,27 @@ it("getFileUndo propagates infrastructure failures instead of healing the pair a
     try {
       expect(
         (
-          await saveUndo(path, {
-            content: "a\n",
-            bom: "",
-            originalEnding: "\n",
-            hashes: ["H01X"],
-            resultContent: "b\n",
-          })
+          await saveUndo(
+            path,
+            {
+              content: "a\n",
+              bom: "",
+              originalEnding: "\n",
+              hashes: ["H01X"],
+              resultContent: "b\n",
+            },
+            SESSION,
+          )
         ).persisted,
       ).toBe(true);
       const internal = (await loadHashStore()) as unknown as InternalHashStore;
-      expect(internal.getFileUndo(path)).toBeDefined();
+      expect(internal.getFileUndo(path, SESSION)).toBeDefined();
 
       failFileUndoGet = true;
       let threw = false;
       let value: unknown;
       try {
-        value = internal.getFileUndo(path);
+        value = internal.getFileUndo(path, SESSION);
       } catch {
         threw = true;
       }
@@ -1677,13 +1699,17 @@ it("getFileUndo propagates infrastructure failures instead of healing the pair a
 
       failFileUndoGet = true;
       const after = (
-        await saveUndo(path, {
-          content: "b\n",
-          bom: "",
-          originalEnding: "\n",
-          hashes: ["H02X"],
-          resultContent: "c\n",
-        })
+        await saveUndo(
+          path,
+          {
+            content: "b\n",
+            bom: "",
+            originalEnding: "\n",
+            hashes: ["H02X"],
+            resultContent: "c\n",
+          },
+          SESSION,
+        )
       ).persisted;
 
       expect({ threw, value, pair, after }).toEqual({
@@ -1703,28 +1729,36 @@ it("restore puts the prior v7 row back content-identical with a fresh pair stamp
   await withTempHome(async (home) => {
     const { saveUndo } = await import("../../src/undo-edit.js");
     const internal = (await loadHashStore()) as unknown as InternalHashStore;
-    const first = await saveUndo("/r.ts", {
-      content: "one\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H01X"],
-      resultContent: "two\n",
-    });
+    const first = await saveUndo(
+      "/r.ts",
+      {
+        content: "one\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H01X"],
+        resultContent: "two\n",
+      },
+      SESSION,
+    );
     expect(first.persisted).toBe(true);
-    const before = internal.getFileUndo("/r.ts");
-    const second = await saveUndo("/r.ts", {
-      content: "two\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H02X"],
-      resultContent: "three\n",
-    });
+    const before = internal.getFileUndo("/r.ts", SESSION);
+    const second = await saveUndo(
+      "/r.ts",
+      {
+        content: "two\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H02X"],
+        resultContent: "three\n",
+      },
+      SESSION,
+    );
     expect(second.persisted).toBe(true);
     await second.restore();
-    const after = internal.getFileUndo("/r.ts");
+    const after = internal.getFileUndo("/r.ts", SESSION);
     expect({ ...after, updatedAt: 0 }).toEqual({ ...before, updatedAt: 0 });
     expect(after?.updatedAt ?? 0).toBeGreaterThanOrEqual(before?.updatedAt ?? 0);
-    expect((await loadHashStore()).getUndo("/r.ts")).toBeDefined();
+    expect((await loadHashStore()).getUndo("/r.ts", SESSION)).toBeDefined();
     const check = new DatabaseSync(sqlitePath(home));
     const v7Ts = (
       check.prepare("SELECT updated_at AS v FROM file_undo WHERE path = ?").get("/r.ts") as {
@@ -1748,8 +1782,8 @@ it("v7 write fault leaves the previous undo readable and reports failure", async
       resultContent: "two\n",
     };
     const t0 = Date.now();
-    expect((await saveUndo("/f.ts", v1)).persisted).toBe(true);
-    const before = internal.getFileUndo("/f.ts");
+    expect((await saveUndo("/f.ts", v1, SESSION)).persisted).toBe(true);
+    const before = internal.getFileUndo("/f.ts", SESSION);
     const setup = new DatabaseSync(sqlitePath(home), {
       defensive: false,
     } as any);
@@ -1758,16 +1792,20 @@ it("v7 write fault leaves the previous undo readable and reports failure", async
         "BEGIN SELECT RAISE(ABORT, 'injected'); END;",
     );
     setup.close();
-    const failed = await saveUndo("/f.ts", {
-      content: "two\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H02X"],
-      resultContent: "three\n",
-    });
+    const failed = await saveUndo(
+      "/f.ts",
+      {
+        content: "two\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H02X"],
+        resultContent: "three\n",
+      },
+      SESSION,
+    );
     expect(failed.persisted).toBe(false);
-    expect((await loadHashStore()).getUndo("/f.ts")).toBeDefined();
-    expect(internal.getFileUndo("/f.ts")).toEqual(before);
+    expect((await loadHashStore()).getUndo("/f.ts", SESSION)).toBeDefined();
+    expect(internal.getFileUndo("/f.ts", SESSION)).toEqual(before);
     const check = new DatabaseSync(sqlitePath(home), {
       defensive: false,
     } as any);
@@ -1792,39 +1830,57 @@ it("pre-v7 NULL pin reads as null and is overwritten cleanly", async () => {
     } as any);
     raw
       .prepare(
-        "INSERT INTO file_undo (path, content, bom, ending, hashes, result_content, snapshot_hash, updated_at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO file_undo (path, session_id, content, bom, ending, hashes, result_content, snapshot_hash, updated_at) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
-      .run("/n.ts", "old\n", "", "\n", JSON.stringify(["H01X"]), "new\n", null, Date.now());
+      .run(
+        "/n.ts",
+        SESSION,
+        "old\n",
+        "",
+        "\n",
+        JSON.stringify(["H01X"]),
+        "new\n",
+        null,
+        Date.now(),
+      );
     raw.close();
-    const row = internal.getFileUndo("/n.ts");
+    const row = internal.getFileUndo("/n.ts", SESSION);
     expect(row?.snapshotHash).toBeNull();
     expect(row?.hashes).toEqual(["H01X"]);
     const { saveUndo } = await import("../../src/undo-edit.js");
     const { snapshotHashFor } = await import("../../src/snapshot-store/lineage-store.js");
-    await saveUndo("/n.ts", {
-      content: "a\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H02X"],
-      resultContent: "b\n",
-    });
-    expect(internal.getFileUndo("/n.ts")?.snapshotHash).toBe(snapshotHashFor("a\n"));
+    await saveUndo(
+      "/n.ts",
+      {
+        content: "a\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H02X"],
+        resultContent: "b\n",
+      },
+      SESSION,
+    );
+    expect(internal.getFileUndo("/n.ts", SESSION)?.snapshotHash).toBe(snapshotHashFor("a\n"));
   });
 });
 
 it("a corrupt undo row heals (one row, one contract)", async () => {
   await withTempHome(async (home) => {
     const { saveUndo, getUndo } = await import("../../src/undo-edit.js");
-    await saveUndo("/h.ts", {
-      content: "a\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H01X"],
-      resultContent: "b\n",
-    });
+    await saveUndo(
+      "/h.ts",
+      {
+        content: "a\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H01X"],
+        resultContent: "b\n",
+      },
+      SESSION,
+    );
     const internal = (await loadHashStore()) as unknown as InternalHashStore;
-    expect(internal.getFileUndo("/h.ts")).toBeDefined();
+    expect(internal.getFileUndo("/h.ts", SESSION)).toBeDefined();
     shutdownHashStore();
     const raw = new DatabaseSync(sqlitePath(home), {
       defensive: false,
@@ -1832,10 +1888,10 @@ it("a corrupt undo row heals (one row, one contract)", async () => {
     raw.prepare("UPDATE file_undo SET ending = ? WHERE path = ?").run("??", "/h.ts");
     raw.close();
     await loadHashStore();
-    expect(await getUndo("/h.ts")).toBeUndefined();
+    expect(await getUndo("/h.ts", SESSION)).toBeUndefined();
     const reopened = (await loadHashStore()) as unknown as InternalHashStore;
-    expect(reopened.getFileUndo("/h.ts")).toBeUndefined();
-    expect(reopened.getUndo("/h.ts")).toBeUndefined();
+    expect(reopened.getFileUndo("/h.ts", SESSION)).toBeUndefined();
+    expect(reopened.getUndo("/h.ts", SESSION)).toBeUndefined();
   });
 });
 
@@ -1843,38 +1899,46 @@ it("pruneMissing deletes file_undo rows for missing paths", async () => {
   await withTempHome(async () => {
     const { saveUndo } = await import("../../src/undo-edit.js");
     const internal = (await loadHashStore()) as unknown as InternalHashStore;
-    await saveUndo("/gone.ts", {
-      content: "a\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H01X"],
-      resultContent: "b\n",
-    });
+    await saveUndo(
+      "/gone.ts",
+      {
+        content: "a\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H01X"],
+        resultContent: "b\n",
+      },
+      SESSION,
+    );
     await recordServed("cp3-prune", "/gone.ts", [{ position: 0, hash: "H01X" }], 1);
-    expect(internal.getFileUndo("/gone.ts")).toBeDefined();
+    expect(internal.getFileUndo("/gone.ts", SESSION)).toBeDefined();
     await (await loadHashStore()).pruneMissing();
-    expect(internal.getFileUndo("/gone.ts")).toBeUndefined();
-    expect((await loadHashStore()).getUndo("/gone.ts")).toBeUndefined();
+    expect(internal.getFileUndo("/gone.ts", SESSION)).toBeUndefined();
+    expect((await loadHashStore()).getUndo("/gone.ts", SESSION)).toBeUndefined();
   });
 });
 
 it("store getUndo heals both rows on bad JSON", async () => {
   await withTempHome(async (home) => {
     const { saveUndo } = await import("../../src/undo-edit.js");
-    await saveUndo("/s1.ts", {
-      content: "a\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H01X"],
-      resultContent: "b\n",
-    });
+    await saveUndo(
+      "/s1.ts",
+      {
+        content: "a\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H01X"],
+        resultContent: "b\n",
+      },
+      SESSION,
+    );
     const store = await loadHashStore();
     const raw = new DatabaseSync(sqlitePath(home));
     raw.prepare("UPDATE file_undo SET hashes = ? WHERE path = ?").run("{not json", "/s1.ts");
     raw.close();
-    expect(store.getUndo("/s1.ts")).toBeUndefined();
+    expect(store.getUndo("/s1.ts", SESSION)).toBeUndefined();
     const internal = store as unknown as InternalHashStore;
-    expect(internal.getFileUndo("/s1.ts")).toBeUndefined();
+    expect(internal.getFileUndo("/s1.ts", SESSION)).toBeUndefined();
     const check = new DatabaseSync(sqlitePath(home));
     const v7 = check
       .prepare("SELECT COUNT(*) AS n FROM file_undo WHERE path = ?")
@@ -1887,20 +1951,24 @@ it("store getUndo heals both rows on bad JSON", async () => {
 it("store getUndo heals both rows on non-hashlist", async () => {
   await withTempHome(async (home) => {
     const { saveUndo } = await import("../../src/undo-edit.js");
-    await saveUndo("/s2.ts", {
-      content: "a\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H01X"],
-      resultContent: "b\n",
-    });
+    await saveUndo(
+      "/s2.ts",
+      {
+        content: "a\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H01X"],
+        resultContent: "b\n",
+      },
+      SESSION,
+    );
     const store = await loadHashStore();
     const raw = new DatabaseSync(sqlitePath(home));
     raw.prepare("UPDATE file_undo SET hashes = ? WHERE path = ?").run('["ZZ"]', "/s2.ts");
     raw.close();
-    expect(store.getUndo("/s2.ts")).toBeUndefined();
+    expect(store.getUndo("/s2.ts", SESSION)).toBeUndefined();
     const internal = store as unknown as InternalHashStore;
-    expect(internal.getFileUndo("/s2.ts")).toBeUndefined();
+    expect(internal.getFileUndo("/s2.ts", SESSION)).toBeUndefined();
     const check = new DatabaseSync(sqlitePath(home));
     const v7 = check
       .prepare("SELECT COUNT(*) AS n FROM file_undo WHERE path = ?")
@@ -1913,20 +1981,24 @@ it("store getUndo heals both rows on non-hashlist", async () => {
 it("store getFileUndo heals both rows on bad JSON", async () => {
   await withTempHome(async (home) => {
     const { saveUndo } = await import("../../src/undo-edit.js");
-    await saveUndo("/s3.ts", {
-      content: "a\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H01X"],
-      resultContent: "b\n",
-    });
+    await saveUndo(
+      "/s3.ts",
+      {
+        content: "a\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H01X"],
+        resultContent: "b\n",
+      },
+      SESSION,
+    );
     const store = await loadHashStore();
     const raw = new DatabaseSync(sqlitePath(home));
     raw.prepare("UPDATE file_undo SET hashes = ? WHERE path = ?").run("{not json", "/s3.ts");
     raw.close();
     const internal = store as unknown as InternalHashStore;
-    expect(internal.getFileUndo("/s3.ts")).toBeUndefined();
-    expect(store.getUndo("/s3.ts")).toBeUndefined();
+    expect(internal.getFileUndo("/s3.ts", SESSION)).toBeUndefined();
+    expect(store.getUndo("/s3.ts", SESSION)).toBeUndefined();
     const check = new DatabaseSync(sqlitePath(home));
     const v7 = check
       .prepare("SELECT COUNT(*) AS n FROM file_undo WHERE path = ?")
@@ -1939,20 +2011,24 @@ it("store getFileUndo heals both rows on bad JSON", async () => {
 it("store getFileUndo heals both rows on non-hashlist", async () => {
   await withTempHome(async (home) => {
     const { saveUndo } = await import("../../src/undo-edit.js");
-    await saveUndo("/s4.ts", {
-      content: "a\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H01X"],
-      resultContent: "b\n",
-    });
+    await saveUndo(
+      "/s4.ts",
+      {
+        content: "a\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H01X"],
+        resultContent: "b\n",
+      },
+      SESSION,
+    );
     const store = await loadHashStore();
     const raw = new DatabaseSync(sqlitePath(home));
     raw.prepare("UPDATE file_undo SET hashes = ? WHERE path = ?").run('["ZZ", "ZZZZ"]', "/s4.ts");
     raw.close();
     const internal = store as unknown as InternalHashStore;
-    expect(internal.getFileUndo("/s4.ts")).toBeUndefined();
-    expect(store.getUndo("/s4.ts")).toBeUndefined();
+    expect(internal.getFileUndo("/s4.ts", SESSION)).toBeUndefined();
+    expect(store.getUndo("/s4.ts", SESSION)).toBeUndefined();
     const check = new DatabaseSync(sqlitePath(home));
     const v7 = check
       .prepare("SELECT COUNT(*) AS n FROM file_undo WHERE path = ?")
@@ -1966,20 +2042,24 @@ it("prune keeps the undo row when its stamp is newer than the cutoff", async () 
   await withTempHome(async (home) => {
     const store = await loadHashStore();
     const { saveUndo } = await import("../../src/undo-edit.js");
-    await saveUndo("/split.ts", {
-      content: "a\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H01X"],
-      resultContent: "b\n",
-    });
+    await saveUndo(
+      "/split.ts",
+      {
+        content: "a\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H01X"],
+        resultContent: "b\n",
+      },
+      SESSION,
+    );
     const raw = new DatabaseSync(sqlitePath(home));
     raw.prepare("UPDATE file_undo SET updated_at = ? WHERE path = ?").run(200, "/split.ts");
     raw.close();
     store.pruneUndoOlderThan(150);
-    expect(store.getUndo("/split.ts")).toBeDefined();
+    expect(store.getUndo("/split.ts", SESSION)).toBeDefined();
     const internal = store as unknown as InternalHashStore;
-    expect(internal.getFileUndo("/split.ts")).toBeDefined();
+    expect(internal.getFileUndo("/split.ts", SESSION)).toBeDefined();
   });
 });
 
@@ -1987,20 +2067,24 @@ it("prune deletes the undo row when its stamp is older than the cutoff", async (
   await withTempHome(async (home) => {
     const store = await loadHashStore();
     const { saveUndo } = await import("../../src/undo-edit.js");
-    await saveUndo("/old.ts", {
-      content: "a\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H01X"],
-      resultContent: "b\n",
-    });
+    await saveUndo(
+      "/old.ts",
+      {
+        content: "a\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H01X"],
+        resultContent: "b\n",
+      },
+      SESSION,
+    );
     const raw = new DatabaseSync(sqlitePath(home));
     raw.prepare("UPDATE file_undo SET updated_at = ? WHERE path = ?").run(1, "/old.ts");
     raw.close();
     store.pruneUndoOlderThan(150);
-    expect(store.getUndo("/old.ts")).toBeUndefined();
+    expect(store.getUndo("/old.ts", SESSION)).toBeUndefined();
     const internal = store as unknown as InternalHashStore;
-    expect(internal.getFileUndo("/old.ts")).toBeUndefined();
+    expect(internal.getFileUndo("/old.ts", SESSION)).toBeUndefined();
     const check = new DatabaseSync(sqlitePath(home));
     const v7 = check
       .prepare("SELECT COUNT(*) AS n FROM file_undo WHERE path = ?")
@@ -2026,13 +2110,17 @@ it("pruneMissing deletes the whole v7 lineage family for missing paths", async (
         ],
       },
     });
-    await saveUndo("/gone-fam.ts", {
-      content: "a\nb\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H01X", "H02X"],
-      resultContent: "c\n",
-    });
+    await saveUndo(
+      "/gone-fam.ts",
+      {
+        content: "a\nb\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H01X", "H02X"],
+        resultContent: "c\n",
+      },
+      SESSION,
+    );
     await recordServed(
       "s1",
       "/gone-fam.ts",
@@ -2056,13 +2144,17 @@ it("pruneMissing deletes the whole v7 lineage family for missing paths", async (
       hashes: ["K01X", "K02X"],
       leases: { sessionKey: "s1", rows: [{ position: 0, hash: "K01X" }] },
     });
-    await saveUndo(keep, {
-      content: "x\ny\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["K01X", "K02X"],
-      resultContent: "z\n",
-    });
+    await saveUndo(
+      keep,
+      {
+        content: "x\ny\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["K01X", "K02X"],
+        resultContent: "z\n",
+      },
+      SESSION,
+    );
     await store.pruneMissing();
     const check = new DatabaseSync(sqlitePath(home));
     const count = (sql: string, p: string) => (check.prepare(sql).get(p) as { n: number }).n;
@@ -2082,8 +2174,8 @@ it("pruneMissing deletes the whole v7 lineage family for missing paths", async (
     expect(lineageRows(keep)).toBe(2);
     expect(count("SELECT COUNT(*) AS n FROM line_id_counters WHERE path = ?", keep)).toBe(1);
     expect(count("SELECT COUNT(*) AS n FROM served_leases WHERE file_path = ?", keep)).toBe(1);
-    expect(store.getUndo(keep)).toBeDefined();
-    expect((store as unknown as InternalHashStore).getFileUndo(keep)).toBeDefined();
+    expect(store.getUndo(keep, SESSION)).toBeDefined();
+    expect((store as unknown as InternalHashStore).getFileUndo(keep, SESSION)).toBeDefined();
     check.close();
   });
 });
@@ -2099,13 +2191,17 @@ it("pruneMissing rolls back every table when a later delete faults", async () =>
       hashes: ["H01X"],
       leases: { sessionKey: "s1", rows: [{ position: 0, hash: "H01X" }] },
     });
-    await saveUndo("/gone-rb.ts", {
-      content: "a\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H01X"],
-      resultContent: "b\n",
-    });
+    await saveUndo(
+      "/gone-rb.ts",
+      {
+        content: "a\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H01X"],
+        resultContent: "b\n",
+      },
+      SESSION,
+    );
     await recordServed("s1", "/gone-rb.ts", [{ position: 0, hash: "H01X" }], 1);
     const setup = new DatabaseSync(sqlitePath(home), {
       defensive: false,
@@ -2150,19 +2246,23 @@ it("reopen janitor prunes the undo row when the TTL elapsed", async () => {
     const oldPath = join(home, "j-old.ts");
     await writeFile(oldPath, "a\n", "utf-8");
     const { saveUndo } = await import("../../src/undo-edit.js");
-    await saveUndo(oldPath, {
-      content: "a\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H01X"],
-      resultContent: "b\n",
-    });
+    await saveUndo(
+      oldPath,
+      {
+        content: "a\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H01X"],
+        resultContent: "b\n",
+      },
+      SESSION,
+    );
     const raw = new DatabaseSync(sqlitePath(home));
     raw.prepare("UPDATE file_undo SET updated_at = ? WHERE path = ?").run(1000, oldPath);
     raw.close();
     shutdownHashStore();
     const store = await loadHashStore();
-    expect(store.getUndo(oldPath)).toBeUndefined();
+    expect(store.getUndo(oldPath, SESSION)).toBeUndefined();
     const check = new DatabaseSync(sqlitePath(home));
     const v7 = check.prepare("SELECT COUNT(*) AS n FROM file_undo WHERE path = ?").get(oldPath) as {
       n: number;
@@ -2183,22 +2283,26 @@ it("reopen janitor keeps the undo row when its stamp is newer than the TTL", asy
     const splitPath = join(home, "j-split.ts");
     await writeFile(splitPath, "a\n", "utf-8");
     const { saveUndo } = await import("../../src/undo-edit.js");
-    await saveUndo(splitPath, {
-      content: "a\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H01X"],
-      resultContent: "b\n",
-    });
+    await saveUndo(
+      splitPath,
+      {
+        content: "a\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H01X"],
+        resultContent: "b\n",
+      },
+      SESSION,
+    );
     const raw = new DatabaseSync(sqlitePath(home));
     const youngStamp = Date.now();
     raw.prepare("UPDATE file_undo SET updated_at = ? WHERE path = ?").run(youngStamp, splitPath);
     raw.close();
     shutdownHashStore();
     const store = await loadHashStore();
-    expect(store.getUndo(splitPath)).toBeDefined();
+    expect(store.getUndo(splitPath, SESSION)).toBeDefined();
     const { snapshotHashFor } = await import("../../src/snapshot-store/lineage-store.js");
-    expect(store.getFileUndo(splitPath)).toEqual({
+    expect(store.getFileUndo(splitPath, SESSION)).toEqual({
       content: "a\n",
       bom: "",
       ending: "\n",
@@ -2210,6 +2314,7 @@ it("reopen janitor keeps the undo row when its stamp is newer than the TTL", asy
       preImageMixed: 0,
       migratedFrom: null,
       migratedFromBOM: null,
+      sessionId: SESSION,
     });
   });
 });
@@ -2225,17 +2330,21 @@ it("deleteByPath removes only the lineage family and leaves the other families i
 
     internal.upsertSnapshot(path, contentChecksum(content), 2, hashes, content);
     internal.commitSnapshot({ path, content, hashes });
-    await saveUndo(path, {
-      content: "old\n",
-      bom: "",
-      originalEnding: "\n",
-      hashes: ["H01X"],
-      resultContent: "new\n",
-    });
+    await saveUndo(
+      path,
+      {
+        content: "old\n",
+        bom: "",
+        originalEnding: "\n",
+        hashes: ["H01X"],
+        resultContent: "new\n",
+      },
+      SESSION,
+    );
     await recordServed("narrow-session", path, [{ position: 0, hash: "AAAA" }], 2);
 
-    const beforeUndo = internal.getUndo(path);
-    const beforeV7 = internal.getFileUndo(path);
+    const beforeUndo = internal.getUndo(path, SESSION);
+    const beforeV7 = internal.getFileUndo(path, SESSION);
     expect(internal.lineageFor(path, snapshotHashFor(content))).toHaveLength(2);
     expect(beforeUndo).toBeDefined();
     expect(beforeV7).toBeDefined();
@@ -2243,8 +2352,8 @@ it("deleteByPath removes only the lineage family and leaves the other families i
     internal.deleteByPath(path);
 
     expect(internal.lineageFor(path, snapshotHashFor(content))).toEqual([]);
-    expect(internal.getUndo(path)).toEqual(beforeUndo);
-    expect(internal.getFileUndo(path)).toEqual(beforeV7);
+    expect(internal.getUndo(path, SESSION)).toEqual(beforeUndo);
+    expect(internal.getFileUndo(path, SESSION)).toEqual(beforeV7);
     expect(await loadServed("narrow-session", path)).toEqual(["AAAA"]);
     expect(internal.getSnapshot(path, content)).toBeUndefined();
   });

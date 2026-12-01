@@ -62,8 +62,8 @@ interface PersistWriteOptions {
   sandbox: FsSandboxController;
   sandboxPolicy: SandboxExecutionPolicy | undefined;
   signal?: AbortSignal;
-  /** The editing session that owns this write's undo row; absent in direct test callers, so it stores NULL. */
-  sessionKey?: string;
+  /** The editing session that owns this write's undo row: the row is keyed and read by it. */
+  sessionKey: string;
   undoUnavailableMessage: (displayPath: string) => string;
   /**
    * The raw per-call consent from the `edit` payload (#209), or absent. Resolved here against the

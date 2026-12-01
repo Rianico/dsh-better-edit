@@ -14,19 +14,14 @@ import type { EncodingMigration } from "./file-encoding-state.js";
 import { snapshotHashFor } from "./snapshot-store/lineage-store.js";
 import { isCurrentRawAnchorGeneration, parseSnapshotEpoch } from "./snapshot-store/epoch.js";
 
-/** Load the last undo row for a path from the active store, if any. */
-/** Load the last undo row for a path from the active store, if any. */
-async function readUndo(path: string, sessionKey?: string): Promise<FileUndoRecord | undefined> {
-  // TODO(#255): key the undo entry by (session_id, path).
-  void sessionKey;
+/** Load the undo row owned by one session for a path from the active store, if any. */
+async function readUndo(path: string, sessionKey: string): Promise<FileUndoRecord | undefined> {
   const store = await loadHashStore();
-  return store.getFileUndo(path);
+  return store.getFileUndo(path, sessionKey);
 }
 
 /** Persist the undo row (content plus the snapshot pin) for a path to the active store. */
-async function writeUndo(path: string, record: FileUndoWrite, sessionKey?: string): Promise<void> {
-  // TODO(#255): key the undo entry by (session_id, path).
-  void sessionKey;
+async function writeUndo(path: string, record: FileUndoWrite): Promise<void> {
   const store = await loadHashStore();
   store.writeUndo(path, record);
 }
@@ -65,35 +60,31 @@ function knownEnding(value: string | null | undefined): LineEnding | undefined {
  * Persist an undo entry for one path before mutating it.
  * @param path - canonical absolute path.
  * @param entry - the pre-edit state plus the result content the undo will verify.
- * @param sessionKey - the editing session that owns the entry; recorded, not yet a read filter.
+ * @param sessionKey - the editing session that owns the entry: the row is keyed and read by it.
  * @returns whether persistence succeeded, plus a restore that puts the previous
  *   undo entry back (used when the mutation itself fails).
  */
 export async function saveUndo(
   path: string,
   entry: UndoEntry,
-  sessionKey?: string,
+  sessionKey: string,
 ): Promise<{ persisted: boolean; restore: () => Promise<void> }> {
   let previous: FileUndoRecord | undefined;
   try {
     previous = await readUndo(path, sessionKey);
-    await writeUndo(
-      path,
-      {
-        content: entry.content,
-        bom: entry.bom,
-        ending: entry.originalEnding,
-        hashes: entry.hashes,
-        resultContent: entry.resultContent,
-        effectiveEnding: entry.effectiveEnding,
-        preImageMixed: entry.preImageMixed === true ? 1 : 0,
-        migratedFrom: entry.migration?.encoding,
-        migratedFromBOM: entry.migration === undefined ? undefined : entry.migration.hasBOM ? 1 : 0,
-        snapshotHash: snapshotHashFor(entry.content),
-        sessionId: sessionKey ?? null,
-      },
-      sessionKey,
-    );
+    await writeUndo(path, {
+      content: entry.content,
+      bom: entry.bom,
+      ending: entry.originalEnding,
+      hashes: entry.hashes,
+      resultContent: entry.resultContent,
+      effectiveEnding: entry.effectiveEnding,
+      preImageMixed: entry.preImageMixed === true ? 1 : 0,
+      migratedFrom: entry.migration?.encoding,
+      migratedFromBOM: entry.migration === undefined ? undefined : entry.migration.hasBOM ? 1 : 0,
+      snapshotHash: snapshotHashFor(entry.content),
+      sessionId: sessionKey,
+    });
   } catch (error) {
     console.error("Failed to persist undo entry:", error);
     return { persisted: false, restore: async () => undefined };
@@ -107,7 +98,7 @@ export async function saveUndo(
           store.writeUndo(path, previous);
         } else {
           const store = await loadHashStore();
-          store.deleteUndoPair(path);
+          store.deleteUndoPair(path, sessionKey);
         }
       } catch (error) {
         console.error("Failed to restore previous undo entry:", error);
@@ -116,20 +107,20 @@ export async function saveUndo(
   };
 }
 
-/** Load the last undo entry for a path, if any. */
-export async function getUndo(path: string, sessionKey?: string): Promise<UndoEntry | undefined> {
+/** Load the last undo entry owned by one session for a path, if any. */
+export async function getUndo(path: string, sessionKey: string): Promise<UndoEntry | undefined> {
   try {
     const record = await readUndo(path, sessionKey);
     const pinEpoch = parseSnapshotEpoch(record?.snapshotHash);
     if (record === undefined || !isCurrentRawAnchorGeneration(pinEpoch?.anchorGeneration)) {
       const store = await loadHashStore();
-      store.deleteUndoPair(path);
+      store.deleteUndoPair(path, sessionKey);
       return undefined;
     }
     const originalEnding = record.ending;
     if (originalEnding !== "\r\n" && originalEnding !== "\n" && originalEnding !== "\r") {
       const store = await loadHashStore();
-      store.deleteUndoPair(path);
+      store.deleteUndoPair(path, sessionKey);
       return undefined;
     }
     const migration =
@@ -152,13 +143,11 @@ export async function getUndo(path: string, sessionKey?: string): Promise<UndoEn
   }
 }
 
-/** Drop the undo entry for a path (a write or an undone revert clears history). */
-export async function clearUndo(path: string, sessionKey?: string): Promise<void> {
-  // TODO(#255): key the undo entry by (session_id, path).
-  void sessionKey;
+/** Drop one session's undo entry for a path (a write or an undone revert clears history). */
+export async function clearUndo(path: string, sessionKey: string): Promise<void> {
   try {
     const store = await loadHashStore();
-    store.deleteUndoPair(path);
+    store.deleteUndoPair(path, sessionKey);
   } catch (error) {
     console.error("Failed to clear undo entry:", error);
   }

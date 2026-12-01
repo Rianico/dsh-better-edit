@@ -3,6 +3,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
+const SESSION = "test-session";
+
 describe("coverage-agent-e misc", () => {
   it("sandbox policy branches", async () => {
     const { FsSandboxController } = await import("../../src/sandbox.js");
@@ -56,12 +58,12 @@ describe("coverage-agent-e misc", () => {
           hashes: ["h1"],
           resultContent: "new",
         };
-        const r = await mod.saveUndo(p, e);
+        const r = await mod.saveUndo(p, e, SESSION);
         expect(typeof r.persisted).toBe("boolean");
       }
-      expect(await mod.getUndo(join(dir, "missing.txt"))).toBeUndefined();
-      await mod.clearUndo(p);
-      expect(await mod.getUndo(p)).toBeUndefined();
+      expect(await mod.getUndo(join(dir, "missing.txt"), SESSION)).toBeUndefined();
+      await mod.clearUndo(p, SESSION);
+      expect(await mod.getUndo(p, SESSION)).toBeUndefined();
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

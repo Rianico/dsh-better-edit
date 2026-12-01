@@ -220,7 +220,10 @@ export function makeTestSandbox() {
 
 /** Drive the dsh tool builders end-to-end over a temp cwd, with a stable session key. */
 export function setupIntegrationTest(cwd: string, io: FileIO = localIO()) {
-  const sessionKey = "test-session";
+  return buildIntegrationHarness(cwd, io, "test-session");
+}
+
+function buildIntegrationHarness(cwd: string, io: FileIO, sessionKey: string) {
   const makeExecFor = makeExec(cwd, sessionKey);
   const sandbox = makeTestSandbox();
   const editTool = buildEditTool(io, sandbox);
@@ -293,6 +296,15 @@ export function setupIntegrationTest(cwd: string, io: FileIO = localIO()) {
     editTool: tools.edit,
     undoTool: tools.undo_last_edit,
   };
+}
+
+/** Drive the same harness end-to-end as a named session, so per-session state can be compared. */
+export function setupIntegrationTestForSession(
+  cwd: string,
+  sessionKey: string,
+  io: FileIO = localIO(),
+) {
+  return buildIntegrationHarness(cwd, io, sessionKey);
 }
 
 /** Read-only harness: just the hashline `read` tool. */

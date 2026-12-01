@@ -5,6 +5,8 @@ import "../../src/tool-undo.js";
 import { saveUndo, clearUndo, getUndo } from "../../src/undo-edit.js";
 import { hashStorePath } from "../../src/store-tenancy.js";
 
+const SESSION = "test-session";
+
 function _makeExec(cwd: string, sessionKey = "test-session") {
   return {
     signal: new AbortController().signal,
@@ -106,13 +108,13 @@ describe("undo-edit persistence coverage", () => {
         hashes: ["h1"],
         resultContent: "new\n",
       };
-      const r = await saveUndo(abs, entry);
+      const r = await saveUndo(abs, entry, SESSION);
       expect(typeof r.persisted).toBe("boolean");
-      const loaded = await getUndo(abs);
+      const loaded = await getUndo(abs, SESSION);
       if (loaded) expect(loaded.content).toBe("old\n");
-      await clearUndo(abs);
-      expect(await getUndo(abs)).toBeUndefined();
-      const r2 = await saveUndo(abs, entry);
+      await clearUndo(abs, SESSION);
+      expect(await getUndo(abs, SESSION)).toBeUndefined();
+      const r2 = await saveUndo(abs, entry, SESSION);
       await expect(r2.restore()).resolves.not.toThrow();
     });
   });
@@ -133,14 +135,14 @@ describe("undo-edit persistence coverage", () => {
         )
         .run(abs, "a", "", "invalid", JSON.stringify(["h"]), "b", pin, Date.now());
       raw.close();
-      const loaded = await getUndo(abs);
+      const loaded = await getUndo(abs, SESSION);
       expect(loaded).toBeUndefined();
     });
   });
 
   it("clearUndo handles missing entry", async () => {
-    await clearUndo("/nonexistent/path/xyz.txt");
-    expect(await getUndo("/nonexistent/path/xyz.txt")).toBeUndefined();
+    await clearUndo("/nonexistent/path/xyz.txt", SESSION);
+    expect(await getUndo("/nonexistent/path/xyz.txt", SESSION)).toBeUndefined();
   });
 
   it("saveUndo restore puts back previous", async () => {
@@ -161,14 +163,14 @@ describe("undo-edit persistence coverage", () => {
         hashes: ["h2"],
         resultContent: "r2\n",
       };
-      await saveUndo(abs, e1);
-      const r = await saveUndo(abs, e2);
-      const cur = await getUndo(abs);
+      await saveUndo(abs, e1, SESSION);
+      const r = await saveUndo(abs, e2, SESSION);
+      const cur = await getUndo(abs, SESSION);
       if (cur) expect(cur.content).toBe("c2\n");
       await expect(r.restore()).resolves.not.toThrow();
-      const after = await getUndo(abs);
+      const after = await getUndo(abs, SESSION);
       if (after) expect(after.content).toBe("c1\n");
-      await clearUndo(abs);
+      await clearUndo(abs, SESSION);
     });
   });
 });
