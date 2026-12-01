@@ -152,7 +152,7 @@ describe("undo atomicity — the snapshot adopt and the undo-pair clear", () => 
     });
   });
 
-  it("after an adopt fault the next undo terminates the retained pair", async () => {
+  it("after an adopt fault the next undo refuses and keeps the retained pair", async () => {
     await withTempFile("t.txt", "a\nb\nc\n", async ({ cwd }) => {
       const harness = setupIntegrationTest(cwd);
       await applyOneEdit(harness);
@@ -167,7 +167,7 @@ describe("undo atomicity — the snapshot adopt and the undo-pair clear", () => 
       expect(p.store.getUndo(p.abs, SESSION)).toBeDefined();
       const second = await harness.undoTool.execute("undo_last_edit", { path: "t.txt" });
       expect(getText(second)).toContain("E_UNDO_STALE");
-      expect(p.store.getUndo(p.abs, SESSION)).toBeUndefined();
+      expect(p.store.getUndo(p.abs, SESSION)).toBeDefined();
     });
   });
 

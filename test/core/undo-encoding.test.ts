@@ -244,7 +244,7 @@ describe("old rows — both new columns NULL mean 'no migration recorded'", () =
 });
 
 describe("staleness — a migrated file that drifted refuses before any disclosure", () => {
-  it("E_UNDO_STALE, history cleared, no encoding claim", async () => {
+  it("E_UNDO_STALE, the entry is kept, no encoding claim", async () => {
     await withTempBytes(
       "u16-stale.txt",
       utf16leBytes("первая\r\nвторая\r\n"),
@@ -259,7 +259,7 @@ describe("staleness — a migrated file that drifted refuses before any disclosu
         expect(text).not.toContain("Restored as UTF-8");
         expect(await readFile(path, "utf-8")).toBe("external\n");
         await withWorkspace(cwd, async () => {
-          expect(await getUndo(await resolveTarget(path), SESSION)).toBeUndefined();
+          expect(await getUndo(await resolveTarget(path), SESSION)).toBeDefined();
         });
       },
     );

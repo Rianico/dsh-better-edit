@@ -340,7 +340,7 @@ describe("pre-change row with both migration columns NULL", () => {
 });
 
 describe("stale revert after a migration edit", () => {
-  it("refuses E_UNDO_STALE, clears the history, claims no encoding", async () => {
+  it("refuses E_UNDO_STALE, keeps the history, claims no encoding", async () => {
     await withTempBytes(
       "u16-stale.txt",
       utf16leBytes("первая\r\nвторая\r\n"),
@@ -356,7 +356,7 @@ describe("stale revert after a migration edit", () => {
         expect(undoText).not.toContain("Restored as UTF-8");
         expect(await readFile(path)).toEqual(Buffer.from("external\n", "utf-8"));
         await withWorkspace(cwd, async () => {
-          expect(await getUndo(abs, SESSION)).toBeUndefined();
+          expect(await getUndo(abs, SESSION)).toBeDefined();
         });
       },
     );

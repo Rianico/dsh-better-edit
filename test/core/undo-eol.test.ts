@@ -237,7 +237,7 @@ describe("storage — both rows round-trip the new columns", () => {
 });
 
 describe("staleness — the comparison uses the ending the restore writes", () => {
-  it("an external write clears the pair and reports E_UNDO_STALE", async () => {
+  it("an external write keeps the pair and reports E_UNDO_STALE", async () => {
     await withTempFile("t.txt", "a\nb\r\nc\r\nd\r\n", async ({ cwd, path }) => {
       const { harness } = await readAndEdit(cwd, "t.txt", "a", "A");
       expect(await readFile(path, "utf-8")).toBe("A\r\nb\r\nc\r\nd\r\n");
@@ -247,7 +247,7 @@ describe("staleness — the comparison uses the ending the restore writes", () =
 
       expect(text).toContain("[E_UNDO_STALE]");
       expect(await readFile(path, "utf-8")).toBe("external\r\n");
-      expect(await withWorkspace(cwd, () => getUndo(path, SESSION))).toBeUndefined();
+      expect(await withWorkspace(cwd, () => getUndo(path, SESSION))).toBeDefined();
     });
   });
 });

@@ -4,6 +4,7 @@ import { withTempFile, setupIntegrationTest, getText } from "../support/fixtures
 import "../../src/tool-undo.js";
 import { saveUndo, clearUndo, getUndo } from "../../src/undo-edit.js";
 import { hashStorePath } from "../../src/store-tenancy.js";
+import { withWorkspace } from "../../src/workspace-context.js";
 
 const SESSION = "test-session";
 
@@ -24,7 +25,7 @@ describe("tool-undo coverage", () => {
     });
   });
 
-  it("undo after file deleted returns E_UNDO_STALE and clears", async () => {
+  it("undo after file deleted returns E_UNDO_STALE and keeps the entry", async () => {
     await withTempFile("t.txt", "a\nb\nc\n", async ({ cwd, path }) => {
       const harness = setupIntegrationTest(cwd);
       const served = await harness.readTool.execute("read", { path: "t.txt" });
@@ -43,6 +44,8 @@ describe("tool-undo coverage", () => {
       } catch (e: any) {
         expect(String(e.message ?? e)).toMatch(/ENOENT|E_UNDO_STALE/);
       }
+      const abs = await harness.io.resolve("t.txt", cwd, new AbortController().signal);
+      expect(await withWorkspace(cwd, () => getUndo(abs, SESSION))).toBeDefined();
     });
   });
   it("undo after external modification returns stale", async () => {

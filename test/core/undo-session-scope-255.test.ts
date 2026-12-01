@@ -88,7 +88,9 @@ describe("undo session scope (#255)", () => {
 
       const refused = await undoText(a, "t.txt");
       expect(refused).toContain("[E_UNDO_STALE]");
-      expect(refused).toContain("file modified after edit");
+      expect(refused.toLowerCase()).toContain(
+        "the file changed since your last edit; nothing was written.",
+      );
       expect(await readFile(path, "utf-8")).toBe("alpha\nBRAVO-BY-B\ncharlie\n");
 
       expect(await undoText(b, "t.txt")).toContain("Undone last edit on t.txt.");
