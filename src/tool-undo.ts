@@ -104,7 +104,7 @@ export function buildUndoTool(io: FileIO, sandbox: FsSandboxController) {
           exec,
         );
 
-        const undo = await getUndo(absolutePath);
+        const undo = await getUndo(absolutePath, sessionKey);
         if (!undo) {
           return `No undo history for ${path}. There is no previous edit to revert.`;
         }
@@ -117,7 +117,7 @@ export function buildUndoTool(io: FileIO, sandbox: FsSandboxController) {
           currentRaw = await io.readText(absolutePath, signal, encodingHint);
         } catch (error) {
           if (codeOf(error) === "E_NOT_FOUND") {
-            await clearUndo(absolutePath);
+            await clearUndo(absolutePath, sessionKey);
             return formatError("E_UNDO_STALE", { path, reason: "deleted" });
           }
           throw error;
@@ -126,7 +126,7 @@ export function buildUndoTool(io: FileIO, sandbox: FsSandboxController) {
         const matchesMigratedTarget =
           undo.migration !== undefined && stripBOM(currentRaw).text === expectedResult;
         if (currentRaw !== undo.bom + expectedResult && !matchesMigratedTarget) {
-          await clearUndo(absolutePath);
+          await clearUndo(absolutePath, sessionKey);
           return formatError("E_UNDO_STALE", { path, reason: "modified" });
         }
 

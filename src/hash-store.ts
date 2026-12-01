@@ -97,6 +97,8 @@ export interface FileUndoRecord {
   resultContent: string;
   snapshotHash: string | null;
   updatedAt: number;
+  /** The owning session key; absent on a legacy pre-#254 row (NULL is stored, never invented). */
+  sessionId?: string | null;
   /** Same pair property as `UndoRecord.effectiveEnding` — both rows carry it or neither does. */
   effectiveEnding?: string | null;
   /** Same pair property as `UndoRecord.preImageMixed`. */
@@ -114,7 +116,7 @@ export interface FileUndoRecord {
  */
 export type FileUndoWrite = Omit<FileUndoRecord, "updatedAt">;
 
-/** A `file_undo` row exactly as selected (all columns non-nullable except the pin and the #171 pair). */
+/** A `file_undo` row exactly as selected (all columns non-nullable except the pin, the #171 pair and the session key). */
 interface FileUndoRow {
   content: string;
   bom: string;
@@ -127,6 +129,7 @@ interface FileUndoRow {
   pre_image_mixed: number | null;
   migrated_from: string | null;
   migrated_from_bom: number | null;
+  session_id: string | null;
 }
 
 /**
@@ -147,6 +150,7 @@ function mapFileUndoRow(row: Record<string, unknown>): FileUndoRow {
   const preImageMixed = row["pre_image_mixed"];
   const migratedFrom = row["migrated_from"];
   const migratedFromBOM = row["migrated_from_bom"];
+  const sessionId = row["session_id"];
   if (
     typeof content !== "string" ||
     typeof bom !== "string" ||
@@ -158,7 +162,8 @@ function mapFileUndoRow(row: Record<string, unknown>): FileUndoRow {
     !(effectiveEnding === null || typeof effectiveEnding === "string") ||
     !(preImageMixed === null || typeof preImageMixed === "number") ||
     !(migratedFrom === null || typeof migratedFrom === "string") ||
-    !(migratedFromBOM === null || typeof migratedFromBOM === "number")
+    !(migratedFromBOM === null || typeof migratedFromBOM === "number") ||
+    !(sessionId === null || typeof sessionId === "string")
   ) {
     throw new TypeError("invalid file_undo row shape");
   }
@@ -174,6 +179,7 @@ function mapFileUndoRow(row: Record<string, unknown>): FileUndoRow {
     pre_image_mixed: preImageMixed,
     migrated_from: migratedFrom,
     migrated_from_bom: migratedFromBOM,
+    session_id: sessionId,
   };
 }
 
@@ -544,6 +550,7 @@ function ensureSchema(db: DatabaseSync): void {
   addColumnIfMissing(db, "file_undo", "pre_image_mixed", "INTEGER");
   addColumnIfMissing(db, "file_undo", "migrated_from", "TEXT");
   addColumnIfMissing(db, "file_undo", "migrated_from_bom", "INTEGER");
+  addColumnIfMissing(db, "file_undo", "session_id", "TEXT");
   const servedColumns = db.prepare("PRAGMA table_info(served)").all() as {
     name: string;
   }[];
@@ -715,11 +722,11 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
   );
   const fileUndoPruneOlderThanStmt = db.prepare("DELETE FROM file_undo WHERE updated_at < ?");
   const fileUndoUpsertStmt = db.prepare(
-    "INSERT INTO file_undo (path, content, bom, ending, hashes, result_content, effective_ending, pre_image_mixed, migrated_from, migrated_from_bom, snapshot_hash, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-      "ON CONFLICT(path) DO UPDATE SET content = excluded.content, bom = excluded.bom, ending = excluded.ending, hashes = excluded.hashes, result_content = excluded.result_content, effective_ending = excluded.effective_ending, pre_image_mixed = excluded.pre_image_mixed, migrated_from = excluded.migrated_from, migrated_from_bom = excluded.migrated_from_bom, snapshot_hash = excluded.snapshot_hash, updated_at = excluded.updated_at",
+    "INSERT INTO file_undo (path, session_id, content, bom, ending, hashes, result_content, effective_ending, pre_image_mixed, migrated_from, migrated_from_bom, snapshot_hash, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(path) DO UPDATE SET session_id = excluded.session_id, content = excluded.content, bom = excluded.bom, ending = excluded.ending, hashes = excluded.hashes, result_content = excluded.result_content, effective_ending = excluded.effective_ending, pre_image_mixed = excluded.pre_image_mixed, migrated_from = excluded.migrated_from, migrated_from_bom = excluded.migrated_from_bom, snapshot_hash = excluded.snapshot_hash, updated_at = excluded.updated_at",
   );
   const fileUndoGetStmt = db.prepare(
-    "SELECT content, bom, ending, hashes, result_content, snapshot_hash, updated_at, effective_ending, pre_image_mixed, migrated_from, migrated_from_bom FROM file_undo WHERE path = ?",
+    "SELECT content, bom, ending, hashes, result_content, snapshot_hash, updated_at, effective_ending, pre_image_mixed, migrated_from, migrated_from_bom, session_id FROM file_undo WHERE path = ?",
   );
   const fileUndoDelStmt = db.prepare("DELETE FROM file_undo WHERE path = ?");
   const servedMetaGetStmt = db.prepare(
@@ -902,6 +909,7 @@ function makeDomainStore(
     withUndoTxn(() => {
       stmts.fileUndoUpsert(
         path,
+        record.sessionId ?? null,
         record.content,
         record.bom,
         record.ending,
@@ -944,6 +952,7 @@ function makeDomainStore(
         preImageMixed: row.pre_image_mixed,
         migratedFrom: row.migrated_from,
         migratedFromBOM: row.migrated_from_bom,
+        ...(typeof row.session_id === "string" ? { sessionId: row.session_id } : {}),
       };
     } catch (error) {
       const healable = error instanceof TypeError || error instanceof SyntaxError;

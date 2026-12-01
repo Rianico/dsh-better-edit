@@ -1628,7 +1628,7 @@ it("getFileUndo propagates infrastructure failures instead of healing the pair a
 
     const realPrepare = DatabaseSync.prototype.prepare;
     const fileUndoGetSql =
-      /^SELECT content, bom, ending, hashes, result_content, snapshot_hash, updated_at, effective_ending, pre_image_mixed, migrated_from, migrated_from_bom FROM file_undo WHERE path = \?$/;
+      /^SELECT content, bom, ending, hashes, result_content, snapshot_hash, updated_at, effective_ending, pre_image_mixed, migrated_from, migrated_from_bom, session_id FROM file_undo WHERE path = \?$/;
     let failFileUndoGet = false;
     const busy = () => Object.assign(new Error("database is locked"), { errcode: 5 });
     const prepareSpy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (

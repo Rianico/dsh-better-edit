@@ -62,6 +62,8 @@ interface PersistWriteOptions {
   sandbox: FsSandboxController;
   sandboxPolicy: SandboxExecutionPolicy | undefined;
   signal?: AbortSignal;
+  /** The editing session that owns this write's undo row; absent in direct test callers, so it stores NULL. */
+  sessionKey?: string;
   undoUnavailableMessage: (displayPath: string) => string;
   /**
    * The raw per-call consent from the `edit` payload (#209), or absent. Resolved here against the
@@ -120,16 +122,20 @@ export async function persistUndoAndWrite(opts: PersistWriteOptions): Promise<Ap
     restore: () => Promise<void>;
   }> = [];
   for (const { file, textToWrite, migration } of prepared) {
-    const undo = await saveUndo(file.absolutePath, {
-      content: file.originalNormalized,
-      bom: file.bom,
-      originalEnding: file.originalEnding,
-      hashes: file.originalHashes,
-      resultContent: file.result,
-      effectiveEnding: file.effectiveEnding,
-      preImageMixed: file.preImageMixed,
-      ...(migration === undefined ? {} : { migration }),
-    });
+    const undo = await saveUndo(
+      file.absolutePath,
+      {
+        content: file.originalNormalized,
+        bom: file.bom,
+        originalEnding: file.originalEnding,
+        hashes: file.originalHashes,
+        resultContent: file.result,
+        effectiveEnding: file.effectiveEnding,
+        preImageMixed: file.preImageMixed,
+        ...(migration === undefined ? {} : { migration }),
+      },
+      opts.sessionKey,
+    );
     if (!undo.persisted) {
       for (const u of undos) {
         try {
@@ -332,6 +338,7 @@ export async function execute(opts: {
         sandbox,
         sandboxPolicy,
         signal,
+        sessionKey,
         ...(opts.allowEncodingMigration === undefined
           ? {}
           : { allowEncodingMigration: opts.allowEncodingMigration }),
@@ -360,6 +367,7 @@ export async function execute(opts: {
         sandbox,
         sandboxPolicy,
         signal,
+        sessionKey,
         ...(opts.allowEncodingMigration === undefined
           ? {}
           : { allowEncodingMigration: opts.allowEncodingMigration }),
