@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-02
+
 ### Features
 
 * **undo:** scope `undo_last_edit` to the calling session: `file_undo` is keyed by `(session_id, path)` (store v10; legacy rows stay unowned), a stale refusal keeps the entry and says "the file changed since your last edit; nothing was written", and the help/guidance now say "your last edit"; undo expiry stays on the documented `undo_ttl_s` knob. No payload change (ADR-0060). (#253) (#259)
