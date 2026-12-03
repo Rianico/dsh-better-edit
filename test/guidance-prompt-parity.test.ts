@@ -7,21 +7,21 @@ import { KNOWN_HISTORICAL_SEEDS } from "../src/guidance/seed-history.js";
 import { EDIT_GUIDANCE } from "../src/prompts.js";
 
 /**
- * E3 (#263; spec #260): the seeded `edit.md` body states the admitted E3
- * contract — foreign-source `text_ref` copy/cut plus the ordered cut
- * transaction with per-file atomicity — on top of the E1/E2 bullets, and the
- * E2 body that shipped before it is a `refresh` seed (not a user customization).
+ * E4 (#264, closes #182; spec #260): the seeded `edit.md` body states the ported
+ * upstream text rule (be8d8cf/#372, adapted) — the served-echo refusal sentence
+ * on top of the E1/E2/E3 bullets — and the E3 body that shipped before it is a
+ * `refresh` seed (not a user customization).
  */
 
 const bullets = (lines: readonly string[]): string => lines.map((line) => `- ${line}`).join("\n");
 const BODY = [EDIT_GUIDANCE.intro, "", bullets(EDIT_GUIDANCE.lines)].join("\n");
 
-const V160 = readFileSync(
-  fileURLToPath(new URL("./fixtures/guidance-seeds/v1.6.0/edit.md", import.meta.url)),
+const V170 = readFileSync(
+  fileURLToPath(new URL("./fixtures/guidance-seeds/v1.7.0/edit.md", import.meta.url)),
   "utf-8",
 );
 const RETIRED = readFileSync(
-  fileURLToPath(new URL("./fixtures/guidance-seeds/v1.5.0/edit.md", import.meta.url)),
+  fileURLToPath(new URL("./fixtures/guidance-seeds/v1.6.0/edit.md", import.meta.url)),
   "utf-8",
 );
 
@@ -41,18 +41,19 @@ describe("edit prompt parity — the flat contract", () => {
     expect(BODY).toContain("`read`, `write`, or a diff");
     expect(BODY).toContain("`replace_with` item is refused");
     expect(BODY).toContain("do not repeat replaced lines you are not keeping");
+    expect(BODY).toContain("begins with the `HASH│` anchor served for its line is refused");
     expect(BODY).not.toContain("text is the only payload");
     expect(BODY).not.toContain("bash view");
   });
-  it("the live body matches the v1.6.0 fixture (drift fails CI)", () => {
-    expect(seedHash(V160)).toBe(seedHash(BODY));
+  it("the live body matches the v1.7.0 fixture (drift fails CI)", () => {
+    expect(seedHash(V170)).toBe(seedHash(BODY));
   });
 });
 
 describe("edit prompt parity — the seed ledger", () => {
   it("retires the previous default as a refresh seed", () => {
     const retiredHash = seedHash(RETIRED);
-    expect(retiredHash).toBe("8937f9d4a06f7a59e1e87cd8570dd4a75324df49cfacfd5c179218f2f97b8c69");
+    expect(retiredHash).toBe("e5f802e7f1dcb6863237a848814d2940ab167f0e6906a57a50684e93ceb5dc75");
     expect(KNOWN_HISTORICAL_SEEDS["standard/edit.md"]).toContain(retiredHash);
     expect(
       decideSeededFile({

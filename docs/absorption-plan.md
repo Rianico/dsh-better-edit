@@ -426,6 +426,29 @@ Cursor UNCHANGED (`0b1934c`).
 
 Cursor UNCHANGED (`0b1934c`).
 
+## Targeted port 2026-12-03 — lane `econtract` (E4 #264): bare-token guard + text-rule parity
+
+**Basis:** spec #260 E4 (`Rianico/dsh-better-edit#264`), closing #182: the code tier ports the upstream warning-tier family (`findNeverServedAnchorShapes`/`buildNeverServedEditHint`/`ANCHOR_PREFIX_REMEDY`/`W_NEVER_SERVED_SHAPE`) adapted to the bare-token shape as `W_SERVED_BARE_TOKEN`, and prompt parity ports upstream's `text` content rule (`src/payload-contract.ts`, `be8d8cf`/PR #372, adapted to downstream producers). This is a **targeted port outside the absorbed cursor**: the cursor stays `0b1934ccd39dbabcb97ea9957e84b08d730391e7`.
+
+| Ticket    | Subject                                                                                                       | Downstream commits |
+| --------- | ------------------------------------------------------------------------------------------------------------- | ------------------ |
+| #264 (T1) | code tier: bare-anchor-token warning sibling (`W_SERVED_BARE_TOKEN`, applied-only, one counted hint per call) | this lane          |
+| #264 (T2) | prompts, seed ledger + `v1.7.0/edit.md` fixture, parity re-pin                                                | this lane          |
+| #264 (T3) | suite: bare-token regression + literal-escape coverage                                                        | this lane          |
+| #264 (T4) | docs: CHANGELOG, divergence §10 (D-33/D-34), this record                                                      | this section       |
+
+**What ports.** A submitted `text` line that exactly (after one optional diff marker) replays a served anchor warns instead of applying silently: evidence-gated on served (served-ness is the whole signal — shape alone never reports), `MODEL`-routed, never blocks and never rewrites, one counted hint per call (`bareServedCount` travels as data from `applyEdit` to the batch aggregator, mirroring `neverServedCount`); no suppression of the echo/prefix tiers, and the `literal` escape still writes through. On the prompt side the E1-ported text rule is completed with its adapted served-echo refusal sentence (a replacement line that begins with the `HASH│` anchor served for its line is refused with `E_SUSPICIOUS_TEXT`); E3's guidance (foreign copy/cut, correlation, per-file atomicity) survives intact, producers stay `read`, `write`, or a diff (no bash view), and the `W_SERVED_BARE_TOKEN` hint text stays consistent with the guidance (exact echo at its served line refuses; other served-anchor shapes warn).
+
+**Downstream deviations.** No blocking guard for repeated content: a repeated line is indistinguishable from an intentional duplicate and upstream `pi-better-edit` ADR-0004 §1 (Pure Edit Invariant — `GLOSSARY.md` "pure edit invariant") keeps the edit pure, so the prompt is the lever. The repeated-content repro is caught by guidance only — prose-level by design per that invariant — and #182 closes on that basis.
+
+**ADR.** No amendment: the new tier adds a disjoint sibling predicate and changes no documented shape predicate (ADR-0022 §FU-5 documents the two existing tiers; ADR-0014's audience rule already covers a `MODEL` warning carrying a remedy).
+
+**Seed ledger.** v1.7.0 tag: the E4 guidance update added hash `6c78bfa11fb383cf9b9a07dba36d2c1f8f32cdcc18d7f0a7ba4d22a17b76f44a` to `EDIT_HISTORY` with fixture `test/fixtures/guidance-seeds/v1.7.0/edit.md`; parity re-pinned (`test/guidance-prompt-parity.test.ts` checks the live body against v1.7.0, the new refusal sentence, and the retired v1.6.0 body `e5f802e7…` as `refresh`).
+
+**Gate.** `npx vitest run test/guidance-prompt-parity.test.ts test/guidance-seed-history.test.ts` exit 0; `pnpm run typecheck && pnpm test && pnpm run build` exit 0; `python3 scripts/changelog-gate.py ticket` exit 0, `ledger` exit 1 (deferred stamp — the new entry is deliberately unstamped in-lane, `pr-land` stamps `(#PR)`; never force green).
+
+Cursor UNCHANGED (`0b1934c`).
+
 ## Checkpoint history & targeted-port ledger (archived from `AGENTS.md`)
 
 Moved out of `AGENTS.md` on 2026-12-03 so turn-0 context stays lean; `AGENTS.md` keeps the live cursor SHA (`0b1934ccd39dbabcb97ea9957e84b08d730391e7`) and sync procedure, while this section preserves every prior checkpoint and targeted port verbatim.

@@ -17,6 +17,10 @@ All notable changes to this project will be documented in this file.
 * **edit:** accept a same-file `text_ref` copy payload — each item carries exactly one of `text` or `text_ref` (`{ anchor_from, anchor_to, file?, mode }`); a same-file `mode: "copy"` reference verifies like a target range and lands byte-exact, while a foreign `file` or any `"cut"` refuses with `E_BAD_PAYLOAD` and writes nothing (E3). No store migration (`HASH_STORE_VERSION` stays 10). (#271)
 * **edit:** accept a foreign `text_ref` copy/cut — a `text_ref` naming another served file lands the span bytes at the target, and a `"cut"` retires the source span under one ordered-commit transaction: the target insert is renamed before the source retires, the members share one transaction id with a durable `cut_intent` row that repairs on the next live apply, and undo of a cut member is correlated (`E_UNDO_TRANSACTION_OPEN`, `E_UNDO_REVERT_FAILED`). Store migration `HASH_STORE_VERSION` 10 → 11; PRE is each member's canonical image, no `raw_pre` (the foreign/cut arms E2 refused land here). (#273)
 
+### Bug Fixes
+
+* **edit:** state the served-echo refusal in the `text` rule — a replacement line that begins with the `HASH│` anchor served for its line is refused (`E_SUSPICIOUS_TEXT`) — completing the ported upstream text rule (anchor hashes and `HASH│` prefixes stay out of `text`, replaced lines are not repeated, insertion uses `at`; producers are `read`, `write`, or a diff). The bare-anchor sibling (`W_SERVED_BARE_TOKEN`) applies verbatim with one counted hint per call, never blocking. The compiled `edit.md` default moves to v1.7.0, so an override carrying the v1.6.0 default refreshes instead of counting as customization (closes #182). (#274)
+
 ### Documentation
 
 * **docs:** state that the `str_replace_editor` shadow exists only when the composed preset mounts `@deepseek-ai/dsh-tool-str-replace-editor`, cross-reference the built-in's `FS_ALREADY_EXISTS`, and correct the shadow's blind-edit description to `E_BLIND_REPLACE` (#268)

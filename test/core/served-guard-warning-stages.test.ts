@@ -125,8 +125,8 @@ describe("FU-5 — served prefix mismatch tier (evidence-gated middle tier)", ()
   });
 });
 
-describe("FU-5 — the remedy clause is byte-identical across both builders", () => {
-  it("both applied-hint builders carry ANCHOR_PREFIX_REMEDY verbatim", () => {
+describe("FU-5 — the remedy clause is byte-identical across the two prefix builders", () => {
+  it("the two prefix builders carry ANCHOR_PREFIX_REMEDY verbatim", () => {
     const note = buildServedEditPrefixNote({ k: 1, anchor: "aB3X", servedLine: 2 });
     const hint = buildNeverServedEditHint({ count: 1 });
     expect(note.endsWith(ANCHOR_PREFIX_REMEDY)).toBe(true);
