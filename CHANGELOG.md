@@ -14,7 +14,7 @@ All notable changes to this project will be documented in this file.
 ### Features
 
 * **edit:** adopt the flat item contract — an item is `{ anchor_from, anchor_to, text }` plus optional `at: "in-place" (default) | "before" | "after"`; `before`/`after` splice at a zero-width point adjacent to a single-line target and refuse a multi-line target with `E_BAD_PAYLOAD`. Canonical payload is `text`; `remove_from`/`remove_to`/`replacement_text` still fold, while `replace_with` is refused with the admitted item shape. No store migration (`HASH_STORE_VERSION` stays 10); the engine keeps `replace_with` internally. (#265)
-* **edit:** accept a same-file `text_ref` copy payload — each item carries exactly one of `text` or `text_ref` (`{ anchor_from, anchor_to, file?, mode }`); a same-file `mode: "copy"` reference verifies like a target range and lands byte-exact, while a foreign `file` or any `"cut"` refuses with `E_BAD_PAYLOAD` and writes nothing (E3). No store migration (`HASH_STORE_VERSION` stays 10).
+* **edit:** accept a same-file `text_ref` copy payload — each item carries exactly one of `text` or `text_ref` (`{ anchor_from, anchor_to, file?, mode }`); a same-file `mode: "copy"` reference verifies like a target range and lands byte-exact, while a foreign `file` or any `"cut"` refuses with `E_BAD_PAYLOAD` and writes nothing (E3). No store migration (`HASH_STORE_VERSION` stays 10). (#271)
 
 ### Documentation
 
