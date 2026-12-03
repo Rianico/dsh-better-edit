@@ -87,7 +87,7 @@ async function readAndEdit(
       path: name,
       anchor_from: anchor!,
       anchor_to: anchor!,
-      replace_with: to,
+      text: to,
     }),
   );
   return { harness, editText };
@@ -213,7 +213,7 @@ describe("calls that write nothing announce nothing", () => {
           path: "u16-refuse.txt",
           anchor_from: anchor!,
           anchor_to: anchor!,
-          replace_with: "другая",
+          text: "другая",
         });
         await expect(attempt).rejects.toMatchObject({ code: "E_ENCODING_UNWRITABLE" });
         const error = await attempt.catch((e: unknown) => e);
@@ -243,8 +243,8 @@ describe("calls that write nothing announce nothing", () => {
         const attempt = harness.editTool.execute("e1", {
           file: "u16-batch.txt",
           edits: [
-            { anchor_from: anchor!, anchor_to: anchor!, replace_with: "другая" },
-            { anchor_from: "ZZZ", anchor_to: "ZZZ", replace_with: "bogus" },
+            { anchor_from: anchor!, anchor_to: anchor!, text: "другая" },
+            { anchor_from: "ZZZ", anchor_to: "ZZZ", text: "bogus" },
           ],
         });
         await expect(attempt).rejects.toMatchObject({ code: "E_BATCH_ABORT" });
@@ -274,7 +274,7 @@ describe("calls that write nothing announce nothing", () => {
           await harness.editTool.execute("e1", {
             file: "u16-dry.txt",
             dry_run: true,
-            edits: [{ anchor_from: anchor!, anchor_to: anchor!, replace_with: "другая" }],
+            edits: [{ anchor_from: anchor!, anchor_to: anchor!, text: "другая" }],
           }),
         );
         expect(preview.split("\n")[0]).toMatch(/^\[DRY RUN\] /);

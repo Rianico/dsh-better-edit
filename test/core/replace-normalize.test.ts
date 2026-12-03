@@ -14,7 +14,7 @@ describe("normReq", () => {
       path: "src/main.ts",
       anchor_from: "aB3",
       anchor_to: "aB3",
-      replace_with: "new",
+      text: "new",
     };
     const result = normReq(input);
     expect(result).toEqual(input);
@@ -25,7 +25,7 @@ describe("normReq", () => {
       file_path: "test.txt",
       anchor_from: "AAA",
       anchor_to: "BBB",
-      replace_with: "new",
+      text: "new",
     };
     const result = normReq(input) as Record<string, unknown>;
     expect(result.path).toBe("test.txt");
@@ -38,7 +38,7 @@ describe("normReq", () => {
       file_path: "alias.txt",
       anchor_from: "AAA",
       anchor_to: "BBB",
-      replace_with: "new",
+      text: "new",
     };
     const result = normReq(input) as Record<string, unknown>;
     expect(result.path).toBe("original.txt");
@@ -59,7 +59,7 @@ describe("normReq", () => {
       path: "test.txt",
       anchor_from: "AAA",
       anchor_to: "BBB",
-      replace_with: "new",
+      text: "new",
       custom: "value",
     };
     const result = normReq(input) as Record<string, unknown>;
@@ -71,28 +71,28 @@ describe("normReq", () => {
       file_path: "src/main.ts",
       anchor_from: "AAA",
       anchor_to: "BBB",
-      replace_with: "x",
+      text: "x",
     };
     const originalFilePath = input.file_path;
-    const originalNewContent = input.replace_with;
+    const originalNewContent = input.text;
     normReq(input);
     expect(input.file_path).toBe(originalFilePath);
-    expect(input.replace_with).toBe(originalNewContent);
+    expect(input.text).toBe(originalNewContent);
   });
 });
 
 describe("normReq — top-level shape", () => {
-  it("keeps anchor_from/anchor_to and replace_with at top level", () => {
+  it("keeps anchor_from/anchor_to and text at top level", () => {
     const input = {
       path: "test.txt",
       anchor_from: "AAA",
       anchor_to: "BBB",
-      replace_with: "new line",
+      text: "new line",
     };
     const result = normReq(input) as Record<string, unknown>;
     expect(result.anchor_from).toEqual("AAA");
     expect(result.anchor_to).toEqual("BBB");
-    expect(result.replace_with).toEqual("new line");
+    expect(result.text).toEqual("new line");
   });
 
   it("handles flat format with file_path alias", () => {
@@ -100,7 +100,7 @@ describe("normReq — top-level shape", () => {
       file_path: "src/main.ts",
       anchor_from: "AAA",
       anchor_to: "BBB",
-      replace_with: "new",
+      text: "new",
     };
     const result = normReq(input) as Record<string, unknown>;
     expect(result.path).toBe("src/main.ts");
@@ -113,14 +113,14 @@ describe("normReq — top-level shape", () => {
       path: "test.txt",
       anchor_from: "AAA",
       anchor_to: "BBB",
-      replace_with: "new",
+      text: "new",
     };
     const origFrom = input.anchor_from;
     const origTo = input.anchor_to;
-    const origNc = input.replace_with;
+    const origNc = input.text;
     normReq(input);
     expect(input.anchor_from).toBe(origFrom);
     expect(input.anchor_to).toBe(origTo);
-    expect(input.replace_with).toBe(origNc);
+    expect(input.text).toBe(origNc);
   });
 });

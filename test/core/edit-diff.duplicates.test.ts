@@ -300,7 +300,7 @@ describe("duplicate-line anchor pairing (#151)", () => {
 
         const applied = await harness.editTool.execute("edit", {
           file: "duplicates.txt",
-          edits: [{ anchor_from: replaced, anchor_to: replaced, replace_with: "changed" }],
+          edits: [{ anchor_from: replaced, anchor_to: replaced, text: "changed" }],
         });
         const appliedText = getText(applied);
         const rows = toolRows(appliedText);
@@ -323,7 +323,7 @@ describe("duplicate-line anchor pairing (#151)", () => {
             {
               anchor_from: contextDup!.anchor,
               anchor_to: contextDup!.anchor,
-              replace_with: "DUP",
+              text: "DUP",
             },
           ],
         });
@@ -339,7 +339,7 @@ describe("duplicate-line anchor pairing (#151)", () => {
 
         await harness.editTool.execute("edit", {
           file: "undo-duplicates.txt",
-          edits: [{ anchor_from: replaced, anchor_to: replaced, replace_with: "changed" }],
+          edits: [{ anchor_from: replaced, anchor_to: replaced, text: "changed" }],
         });
 
         const undone = await harness.undoTool.execute("undo", { path: "undo-duplicates.txt" });
@@ -388,7 +388,7 @@ describe("duplicate-line anchor pairing (#151)", () => {
 
         await harness.editTool.execute("edit", {
           file: "undo-range.txt",
-          edits: [{ anchor_from: beta, anchor_to: delta, replace_with: "" }],
+          edits: [{ anchor_from: beta, anchor_to: delta, text: "" }],
         });
         expect(await readFile(path, "utf-8")).toBe("alpha\n\necho\n");
 

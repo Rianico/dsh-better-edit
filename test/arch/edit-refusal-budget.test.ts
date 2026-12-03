@@ -21,7 +21,7 @@ import { setupIntegrationTest, withTempFile } from "../support/fixtures.js";
 const HEADER = "[TO MODEL] [E_BAD_PAYLOAD] ";
 const BUDGET = 180;
 const SHAPE =
-  "Edit payload: { file, edits: [{ anchor_from, anchor_to, replace_with }], mode?, dry_run?, allow_encoding_migration? }";
+  "Edit payload: { file, edits: [{ anchor_from, anchor_to, text, at? }], mode?, dry_run?, allow_encoding_migration? }";
 
 function refusalOf(input: unknown): string {
   try {
@@ -68,7 +68,7 @@ const GENERIC_ARM_INPUTS: unknown[] = [
   { file: "s.txt", edits: "nope" },
   { file: "s.txt", edits: [] },
   { file: "s.txt", edits: [{ anchor_from: "aB3", anchor_to: "cD4" }] },
-  { file: "s.txt", edits: [{ anchor_from: "aB3", anchor_to: "cD4", replace_with: "x", extra: 1 }] },
+  { file: "s.txt", edits: [{ anchor_from: "aB3", anchor_to: "cD4", text: "x", extra: 1 }] },
   { file: "s.txt", edits: [["aB3", "cD4", "x"]], mode: "bogus" },
   { file: "s.txt", edits: [["aB3", "cD4", "x"]], bogus: true },
 ];

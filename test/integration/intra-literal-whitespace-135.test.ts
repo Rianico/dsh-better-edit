@@ -49,7 +49,7 @@ async function editOne(
   try {
     await harness.editTool.execute("edit", {
       file: "t.ts",
-      edits: [{ anchor_from: anchor, anchor_to: anchor, replace_with: replacement }],
+      edits: [{ anchor_from: anchor, anchor_to: anchor, text: replacement }],
     });
     return { message: "" };
   } catch (error) {
