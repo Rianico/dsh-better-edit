@@ -102,7 +102,7 @@ import type { ResolvedRange } from "../hashline/served-evidence.js";
 import type { ServedRow } from "../hashline/anchor-pipeline.js";
 import { DomainError, FRESH_READ_HEADING, formatWarning } from "../domain-errors.js";
 import type { ErrorPayloadMap } from "../domain-errors.js";
-import type { EditMode } from "../contract.js";
+import type { EditMode, EditPlacement } from "../contract.js";
 import type { ServedPersistence } from "../hash-store.js";
 import { clearNoopLoop, noopPayloadKey, trackNoopPayload } from "../noop-guard.js";
 import { NOOP_LOOP_THRESHOLD } from "../constants.js";
@@ -115,6 +115,8 @@ export interface PreparedItem {
   anchor_from: string;
   anchor_to: string;
   replace_with: string;
+  /** Placement relative to the resolved span; absent means "in-place". */
+  at?: EditPlacement;
   /** Request-level edit mode ("general" default, "literal" bypasses served-echo). */
   mode?: EditMode;
 }
@@ -173,6 +175,7 @@ type BufferFrames = {
 
 /** The hashes a range edit removes, for stable re-hash bookkeeping. */
 export function collectRemovedHashes(edit: HEdit, originalHashes: string[]): Set<string> {
+  if (edit.placement === "before" || edit.placement === "after") return new Set<string>();
   const removedHashes = new Set<string>();
   const startHash = edit.hash_bounds[0].hash;
   const endHash = edit.hash_bounds[1].hash;
@@ -196,6 +199,9 @@ export function countLineChanges(
   removedAutoFixes: number,
 ): { totalAddedLines: number; totalRemovedLines: number } {
   if (isNoop) return { totalAddedLines: 0, totalRemovedLines: 0 };
+  if (edit.placement === "before" || edit.placement === "after") {
+    return { totalAddedLines: edit.content_lines.length, totalRemovedLines: 0 };
+  }
   let totalRemovedLines = 0;
   const startLine = originalHashes.indexOf(edit.hash_bounds[0].hash);
   const endLine = originalHashes.indexOf(edit.hash_bounds[1].hash);
@@ -215,6 +221,8 @@ export interface ApplyOneInput {
   anchorFrom: string;
   anchorTo: string;
   replaceWith: string;
+  /** Placement relative to the resolved span; absent means "in-place". */
+  at?: EditPlacement;
   absolutePath: string;
   displayPath: string;
   signal?: AbortSignal;
@@ -288,6 +296,7 @@ export async function applyOne(
           anchor_from: input.anchorFrom,
           anchor_to: input.anchorTo,
           replace_with: input.replaceWith,
+          ...(input.at !== undefined && input.at !== "in-place" ? { placement: input.at } : {}),
         },
         input.warnings,
       );
@@ -883,12 +892,15 @@ export async function runFileEdits(
   const failures: BatchFailure[] = [];
   for (const item of items) {
     abortIf(opts.signal);
+
+    if (item.at !== undefined && item.at !== "in-place" && item.replace_with === "") continue;
     let edit: HEdit | undefined;
     try {
       edit = resEdit({
         anchor_from: item.anchor_from,
         anchor_to: item.anchor_to,
         replace_with: item.replace_with,
+        ...(item.at !== undefined && item.at !== "in-place" ? { placement: item.at } : {}),
       });
       applyEdit(
         originalNormalized,
@@ -919,6 +931,14 @@ export async function runFileEdits(
 
   for (const item of items) {
     abortIf(opts.signal);
+
+    if (item.at !== undefined && item.at !== "in-place" && item.replace_with === "") {
+      noopCount += 1;
+      warnings.push(
+        `edits[${item.index}] (${item.file}) was a noop: the range already contains the replacement text.`,
+      );
+      continue;
+    }
     const leaseSource =
       leaseStore === undefined
         ? undefined
@@ -933,6 +953,7 @@ export async function runFileEdits(
         anchorFrom: item.anchor_from,
         anchorTo: item.anchor_to,
         replaceWith: item.replace_with,
+        at: item.at,
         absolutePath,
         displayPath: item.file,
         signal: opts.signal,

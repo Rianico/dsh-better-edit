@@ -109,7 +109,7 @@ async function readAndEdit(
       path: name,
       anchor_from: anchor!,
       anchor_to: anchor!,
-      replace_with: to,
+      text: to,
     }),
   );
   return { harness, editText };
@@ -241,7 +241,7 @@ describe("default config on a legacy file", () => {
             path: "u16-refuse.txt",
             anchor_from: anchor!,
             anchor_to: anchor!,
-            replace_with: "другая",
+            text: "другая",
           }),
         ).rejects.toMatchObject({ code: "E_ENCODING_UNWRITABLE" });
 
@@ -296,8 +296,8 @@ describe("aborting batch with a migrating item", () => {
           harness.editTool.execute("e1", {
             file: "u16-batch.txt",
             edits: [
-              { anchor_from: anchor!, anchor_to: anchor!, replace_with: "другая" },
-              { anchor_from: "ZZZ", anchor_to: "ZZZ", replace_with: "bogus" },
+              { anchor_from: anchor!, anchor_to: anchor!, text: "другая" },
+              { anchor_from: "ZZZ", anchor_to: "ZZZ", text: "bogus" },
             ],
           }),
         ).rejects.toMatchObject({ code: "E_BATCH_ABORT" });
@@ -383,8 +383,8 @@ describe("multi-item applied payload on a migrating file", () => {
           await harness.editTool.execute("e1", {
             file: "u16m.txt",
             edits: [
-              { anchor_from: second!, anchor_to: second!, replace_with: "ДРУГАЯ" },
-              { anchor_from: third!, anchor_to: third!, replace_with: "ТРЕТЬЯ" },
+              { anchor_from: second!, anchor_to: second!, text: "ДРУГАЯ" },
+              { anchor_from: third!, anchor_to: third!, text: "ТРЕТЬЯ" },
             ],
           }),
         );
@@ -487,7 +487,7 @@ async function settleEdit(
     const text = textOf(
       await harness.editTool.execute("e1", {
         file: name,
-        edits: [{ anchor_from: anchor!, anchor_to: anchor!, replace_with: to }],
+        edits: [{ anchor_from: anchor!, anchor_to: anchor!, text: to }],
         ...options.edit,
       }),
     );
@@ -730,8 +730,8 @@ describe("#211 encoding-migration targets and the consent ladder, pinned by byte
         harness.editTool.execute("e1", {
           file: name,
           edits: [
-            { anchor_from: anchor!, anchor_to: anchor!, replace_with: "пока" },
-            { anchor_from: "ZZZ", anchor_to: "ZZZ", replace_with: "bogus" },
+            { anchor_from: anchor!, anchor_to: anchor!, text: "пока" },
+            { anchor_from: "ZZZ", anchor_to: "ZZZ", text: "bogus" },
           ],
           allow_encoding_migration: "utf8",
         }),

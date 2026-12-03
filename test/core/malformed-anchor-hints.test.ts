@@ -63,7 +63,7 @@ describe("#108 multi-line anchor paste — shape refusal, no minted coordinate",
       try {
         await editTool.execute("e1", {
           path: "app.ts",
-          edits: [{ anchor_from: PASTED_BLOCK, anchor_to: PASTED_BLOCK, replace_with: "REPLACED" }],
+          edits: [{ anchor_from: PASTED_BLOCK, anchor_to: PASTED_BLOCK, text: "REPLACED" }],
         });
         expect.unreachable("multi-line anchor paste must be refused");
       } catch (error) {
@@ -96,8 +96,8 @@ describe("#108 multi-line anchor paste — shape refusal, no minted coordinate",
         await editTool.execute("e2", {
           path: "app.ts",
           edits: [
-            { anchor_from: beta, anchor_to: beta, replace_with: "const beta = 999;" },
-            { anchor_from: PASTED_BLOCK, anchor_to: PASTED_BLOCK, replace_with: "REPLACED" },
+            { anchor_from: beta, anchor_to: beta, text: "const beta = 999;" },
+            { anchor_from: PASTED_BLOCK, anchor_to: PASTED_BLOCK, text: "REPLACED" },
           ],
         });
         expect.unreachable("multi-line anchor paste must be refused");
@@ -139,7 +139,7 @@ describe("#108 diagRef — no fabricated coordinate on a │ + newline paste", (
       try {
         await editTool.execute("e3", {
           path: "app.ts",
-          edits: [{ anchor_from: "x│y\nz│w", anchor_to: "x│y\nz│w", replace_with: "REPLACED" }],
+          edits: [{ anchor_from: "x│y\nz│w", anchor_to: "x│y\nz│w", text: "REPLACED" }],
         });
         expect.unreachable("a pipe+newline paste must be refused");
       } catch (error) {
@@ -160,7 +160,7 @@ describe("#108 diagRef — no fabricated coordinate on a │ + newline paste", (
       try {
         await editTool.execute("e4", {
           path: "app.ts",
-          edits: [{ anchor_from: "wUpX", anchor_to: "AU6X", replace_with: "REPLACED" }],
+          edits: [{ anchor_from: "wUpX", anchor_to: "AU6X", text: "REPLACED" }],
         });
         expect.unreachable("unserved anchors must not apply");
       } catch (error) {

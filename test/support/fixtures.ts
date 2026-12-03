@@ -238,7 +238,7 @@ function buildIntegrationHarness(cwd: string, io: FileIO, sessionKey: string) {
         if (rec && typeof rec.anchor_from === "string") {
           const converted = {
             file: (rec.file ?? rec.path ?? (rec as any).file_path ?? null) as string | null,
-            edits: [[rec.anchor_from, rec.anchor_to, rec.replace_with]],
+            edits: [[rec.anchor_from, rec.anchor_to, rec.text ?? rec.replace_with]],
           };
           return (base as any).execute(_callId, converted);
         }
@@ -257,7 +257,8 @@ function buildIntegrationHarness(cwd: string, io: FileIO, sessionKey: string) {
             file_path?: string;
             anchor_from: string;
             anchor_to: string;
-            replace_with: string;
+            text?: string;
+            replace_with?: string;
           }>;
         };
         const edits = rec.edits ?? [];
@@ -271,7 +272,7 @@ function buildIntegrationHarness(cwd: string, io: FileIO, sessionKey: string) {
             );
         }
         const tuples = edits.map(
-          (e) => [e.anchor_from, e.anchor_to, e.replace_with] as [string, string, string],
+          (e) => [e.anchor_from, e.anchor_to, e.text ?? e.replace_with] as [string, string, string],
         );
         const value = (await editTool.execute(
           { path, edits: tuples } as unknown as never,

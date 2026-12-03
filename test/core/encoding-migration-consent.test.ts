@@ -105,7 +105,7 @@ async function readAndEdit(
   const editText = getText(
     await harness.editTool.execute("e1", {
       file: name,
-      edits: [{ anchor_from: anchor!, anchor_to: anchor!, replace_with: to }],
+      edits: [{ anchor_from: anchor!, anchor_to: anchor!, text: to }],
       ...options.edit,
     }),
   );
@@ -128,8 +128,8 @@ async function readAndBatch(
   const attempt = harness.editTool.execute("e1", {
     file: name,
     edits: [
-      { anchor_from: anchor!, anchor_to: anchor!, replace_with: to },
-      { anchor_from: "ZZZ", anchor_to: "ZZZ", replace_with: "bogus" },
+      { anchor_from: anchor!, anchor_to: anchor!, text: to },
+      { anchor_from: "ZZZ", anchor_to: "ZZZ", text: "bogus" },
     ],
     ...edit,
   }) as Promise<ToolResult>;
@@ -169,7 +169,7 @@ describe("no consent anywhere — the legacy refusal stands", () => {
 
       const attempt = harness.editTool.execute("e1", {
         file: "u16-default.txt",
-        edits: [{ anchor_from: anchor!, anchor_to: anchor!, replace_with: "другая" }],
+        edits: [{ anchor_from: anchor!, anchor_to: anchor!, text: "другая" }],
       });
       await expect(attempt).rejects.toMatchObject({ code: "E_ENCODING_UNWRITABLE" });
       expect((await readFile(path)).equals(before)).toBe(true);
@@ -230,7 +230,7 @@ describe("payload consent converts one file without changing fleet policy", () =
 
       const attempt = harness.editTool.execute("e1", {
         file: "u16-veto.txt",
-        edits: [{ anchor_from: anchor!, anchor_to: anchor!, replace_with: "другая" }],
+        edits: [{ anchor_from: anchor!, anchor_to: anchor!, text: "другая" }],
         allow_encoding_migration: "refuse",
       });
       await expect(attempt).rejects.toMatchObject({ code: "E_ENCODING_UNWRITABLE" });
@@ -272,7 +272,7 @@ describe("config ladder — the payload-less rungs", () => {
 
         const attempt = harness.editTool.execute("e1", {
           file: "u16-explicit-refuse.txt",
-          edits: [{ anchor_from: anchor!, anchor_to: anchor!, replace_with: "другая" }],
+          edits: [{ anchor_from: anchor!, anchor_to: anchor!, text: "другая" }],
         });
         await expect(attempt).rejects.toMatchObject({ code: "E_ENCODING_UNWRITABLE" });
         expect((await readFile(path)).equals(before)).toBe(true);
@@ -346,7 +346,7 @@ describe("a wrong payload value is refused by name", () => {
       for (const bad of [null, "utf8BOM", "migrate", true, 1]) {
         const attempt = harness.editTool.execute("e1", {
           file: "cp-bad-wire.txt",
-          edits: [{ anchor_from: anchor!, anchor_to: anchor!, replace_with: "Пока" }],
+          edits: [{ anchor_from: anchor!, anchor_to: anchor!, text: "Пока" }],
           allow_encoding_migration: bad,
         });
         await expect(attempt).rejects.toMatchObject({ code: "INVALID_ARGS" });
@@ -360,7 +360,7 @@ describe("a wrong payload value is refused by name", () => {
     for (const bad of [null, "utf8BOM", "migrate", true, 1, {}]) {
       const request = {
         file: "sample.ts",
-        edits: [{ anchor_from: "aB3", anchor_to: "cD4", replace_with: "new" }],
+        edits: [{ anchor_from: "aB3", anchor_to: "cD4", text: "new" }],
         allow_encoding_migration: bad,
       };
       expect(editRequestFrom(request)).toBeUndefined();
@@ -381,7 +381,7 @@ describe("a wrong payload value is refused by name", () => {
   it("a valid consent survives the fold and an absent one stays absent", () => {
     const payload = {
       file: "sample.ts",
-      edits: [{ anchor_from: "aB3", anchor_to: "cD4", replace_with: "new" }],
+      edits: [{ anchor_from: "aB3", anchor_to: "cD4", text: "new" }],
     };
     expect(editRequestFrom({ ...payload, allow_encoding_migration: "utf8bom" })).toMatchObject({
       allow_encoding_migration: "utf8bom",

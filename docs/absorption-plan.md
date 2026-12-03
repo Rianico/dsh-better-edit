@@ -363,3 +363,24 @@ Cursor UNCHANGED (`0b1934c`).
 **Gate.** `pnpm run typecheck && pnpm test && pnpm run build` all exit 0.
 
 Cursor UNCHANGED (`0b1934c`).
+
+## Targeted port 2026-12-03 — lane `eprom` (E1 #261): flat edit item contract + `at` placement
+
+**Basis:** spec #260 E1 (`Rianico/dsh-better-edit#261`), adopting upstream `pi-better-edit`'s flat item contract (`src/payload-contract.ts`, `EDIT_DESCRIPTION`; audit `pi-better-edit#371`). This is a **targeted port outside the absorbed cursor**: the cursor stays `0b1934ccd39dbabcb97ea9957e84b08d730391e7`.
+
+| Ticket    | Subject                                                                 | Downstream commits |
+| --------- | ----------------------------------------------------------------------- | ------------------ |
+| #261 (T1) | wire contract: canonical `text`, optional `at`, `replace_with` refused  | this lane          |
+| #261 (T2) | tool seam: declared schema plus pass-through `at`                       | this lane          |
+| #261 (T3) | engine placement: zero-width splice, `E_BAD_PAYLOAD` multi-line refusal | this lane          |
+| #261 (T4) | prompts, seeded `edit.md`, retired body in the seed ledger              | this lane          |
+| #261 (T5) | suite re-pin plus placement and prompt-parity coverage                  | this lane          |
+| #261 (T6) | docs: CHANGELOG, divergence §3.2, ADR-0003 amendment, this record       | this section       |
+
+**What ports.** The wire item is `{ anchor_from, anchor_to, text[, at] }`; `at` is `"in-place"` (default) or a zero-width `"before"`/`"after"` splice against a single-line target; the legacy tuple's third position and the `remove_from`/`remove_to`/`replacement_text` keys fold to `text`; a named `replace_with` item is refused with the admitted shape (`E_BAD_PAYLOAD`, `EDIT_PAYLOAD_SHAPE`).
+
+**Downstream deviations.** The engine keeps `replace_with` internally (`HEdit`/`HTEdit`/`PreparedItem`); only wire and admission vocabulary moved. Empty-text placement rides the existing noop warning text (`edits[i] (file) was a noop…`) — no `W_NOOP_INSERT` here. The live tool refuses `replace_with` at the dsh value-schema gate (`INVALID_ARGS`) before the contract shape line; direct contract callers (`prepareEditArguments`/`assertEditRequest`) see `E_BAD_PAYLOAD`. No store migration: `HASH_STORE_VERSION` stays 10.
+
+**Gate.** `pnpm run typecheck && pnpm test && pnpm run build` exit 0 (248 files / 2589 tests). Prompt parity pins green; the retired v1.4.0 body (`79df738…`) classifies `refresh`.
+
+Cursor UNCHANGED (`0b1934c`).

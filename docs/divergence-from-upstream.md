@@ -119,20 +119,19 @@ Upstream: `src/read.ts` (`readToolSchema`, `OUTLINE_MODE_DESCRIPTION`).
 
 ### 3.2 `edit`
 
-| Aspect       | Downstream                                                                                               | Upstream                                                             | Class           |
-| ------------ | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | --------------- |
-| Item payload | `replace_with` only                                                                                      | Exactly one of `text` or `text_ref`                                  | `DESIGN`        |
-| Placement    | In-place only                                                                                            | `at: "in-place" \| "before" \| "after"`                              | `UPSTREAM-ONLY` |
-| Span payload | None                                                                                                     | `text_ref: { anchor_from, anchor_to, file?, mode: "copy" \| "cut" }` | `UPSTREAM-ONLY` |
-| Cut path     | No cut transaction, no `cut_intent` table                                                                | Correlated multi-file cut transaction with recovery                  | `UPSTREAM-ONLY` |
-| Legacy folds | Tuples `[from,to,replace_with]`; `remove_from`/`remove_to`/`replacement_text`; `file`/`path`/`file_path` | Flat wire items, retired shapes tolerated for history only           | `ADAPTED-PORT`  |
-| Dry run      | `dry_run: boolean`; validates anchors/leases, computes diff, writes nothing                              | `dry_run: boolean`                                                   | `ADAPTED-PORT`  |
-| Encoding     | `allow_encoding_migration: "refuse" \| "utf8" \| "utf8bom"`                                              | No encoding-migration payload                                        | `DESIGN`        |
-| Sandbox      | `sandbox_permissions` + `justification` added when the backend is confining                              | No equivalent (pi host sandbox is outside the extension)             | `PLATFORM`      |
-| Mode         | `general` vs `literal` served-echo policy                                                                | Same two values                                                      | `ADAPTED-PORT`  |
+| Aspect       | Downstream                                                                                                                    | Upstream                                                             | Class           |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | --------------- |
+| Span payload | None                                                                                                                          | `text_ref: { anchor_from, anchor_to, file?, mode: "copy" \| "cut" }` | `UPSTREAM-ONLY` |
+| Cut path     | No cut transaction, no `cut_intent` table                                                                                     | Correlated multi-file cut transaction with recovery                  | `UPSTREAM-ONLY` |
+| Legacy folds | Tuples `[from,to,text]`; `remove_from`/`remove_to`/`replacement_text` fold; `replace_with` refused; `file`/`path`/`file_path` | Flat wire items, retired shapes tolerated for history only           | `ADAPTED-PORT`  |
+| Dry run      | `dry_run: boolean`; validates anchors/leases, computes diff, writes nothing                                                   | `dry_run: boolean`                                                   | `ADAPTED-PORT`  |
+| Encoding     | `allow_encoding_migration: "refuse" \| "utf8" \| "utf8bom"`                                                                   | No encoding-migration payload                                        | `DESIGN`        |
+| Sandbox      | `sandbox_permissions` + `justification` added when the backend is confining                                                   | No equivalent (pi host sandbox is outside the extension)             | `PLATFORM`      |
+| Mode         | `general` vs `literal` served-echo policy                                                                                     | Same two values                                                      | `ADAPTED-PORT`  |
 
 Evidence: `src/tool-edit.ts`, `src/contract.ts` (`ROOT_INPUT_KS`, `editRequestFrom`,
-`dryRunSchema`), `docs/adr/0049-dry-run-previews-an-edit-without-writing.md`.
+`editAtSchema`, `dryRunSchema`), `docs/adr/0003-merged-edit-payload-hoisted-path.md` (2026-12-03
+amendment), `docs/adr/0049-dry-run-previews-an-edit-without-writing.md`.
 Upstream: `src/payload-contract.ts` (`text_ref`, `at`, `dry_run`, `EDIT_DESCRIPTION`).
 
 ### 3.3 `undo_last_edit`

@@ -145,7 +145,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
         path: "sample.ts",
         anchor_from: betaRef,
         anchor_to: betaRef,
-        replace_with: "BETA",
+        text: "BETA",
       });
       expect(getText(result)).toContain("Successfully edited");
       expect(await readFile(path, "utf-8")).toBe("alpha\nBETA\ngamma\n");
@@ -168,7 +168,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
           path: "span.txt",
           anchor_from: served[0]!,
           anchor_to: served[3]!,
-          replace_with: "R",
+          text: "R",
         });
       } catch (error) {
         caught = error;
@@ -203,7 +203,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
           path: "hole.txt",
           anchor_from: from,
           anchor_to: to,
-          replace_with: "R",
+          text: "R",
         });
       } catch (error) {
         caught = error;
@@ -233,7 +233,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
           path: "anchor.txt",
           anchor_from: served[0]!,
           anchor_to: served[3]!,
-          replace_with: "R",
+          text: "R",
         });
       } catch (error) {
         caught = error;
@@ -469,7 +469,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
           path: "overlap.txt",
           anchor_from: windowA[1]!,
           anchor_to: windowB[1]!,
-          replace_with: "R",
+          text: "R",
         });
       } catch (error) {
         caught = error;
@@ -522,7 +522,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
             path: "disjoint.txt",
             anchor_from: windowA[0]!,
             anchor_to: windowA[1]!,
-            replace_with: "R",
+            text: "R",
           });
         } catch (error) {
           caught = error;
@@ -573,7 +573,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
             path: "region.txt",
             anchor_from: servedRows[0]!,
             anchor_to: servedRows[1]!,
-            replace_with: "R",
+            text: "R",
           });
         } catch (error) {
           caught = error;
@@ -612,7 +612,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
         path: "pin.txt",
         anchor_from: served[3]!,
         anchor_to: served[3]!,
-        replace_with: "",
+        text: "",
       });
       const pinBefore = store.getFileUndo(path, SESSION);
       expect(pinBefore, "a v7 undo pin exists after the applied edit").toBeDefined();
@@ -626,7 +626,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
           path: "pin.txt",
           anchor_from: served[0]!,
           anchor_to: served[2]!,
-          replace_with: "R",
+          text: "R",
         });
       } catch (error) {
         caught = error;
@@ -659,9 +659,7 @@ describe("rejection payload region rule (ADR-0022)", () => {
       const call = (): Promise<{ content: Array<{ text?: string }> }> =>
         harness.editTool.execute("edit", {
           file: "noop.txt",
-          edits: [
-            { anchor_from: first[0]!, anchor_to: last[0]!, replace_with: "one\ntwo\nthree\nfour" },
-          ],
+          edits: [{ anchor_from: first[0]!, anchor_to: last[0]!, text: "one\ntwo\nthree\nfour" }],
         });
       await call();
       await call();

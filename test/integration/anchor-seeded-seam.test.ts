@@ -62,7 +62,7 @@ async function editOne(
   try {
     const res = await harness.editTool.execute("edit", {
       file,
-      edits: [{ anchor_from: anchor, anchor_to: anchor, replace_with: replacement }],
+      edits: [{ anchor_from: anchor, anchor_to: anchor, text: replacement }],
     });
     return { message: "", text: getText(res) };
   } catch (error) {

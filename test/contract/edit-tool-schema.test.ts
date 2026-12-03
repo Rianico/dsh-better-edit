@@ -12,7 +12,7 @@ import { editToolSchema } from "../../src/contract.js";
  */
 const payload = {
   file: "sample.ts",
-  edits: [{ anchor_from: "aB3", anchor_to: "cD4", replace_with: "new" }],
+  edits: [{ anchor_from: "aB3", anchor_to: "cD4", text: "new" }],
 };
 
 const schema = editToolSchema as unknown as JsonSchemaNode;

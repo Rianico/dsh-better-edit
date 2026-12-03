@@ -76,7 +76,7 @@ describe("toolview presentation — the canonical value carries the card source"
       const middle = anchorOf(anchors, "b");
       const args = {
         file: "t.txt",
-        edits: [{ anchor_from: middle, anchor_to: middle, replace_with: "X" }],
+        edits: [{ anchor_from: middle, anchor_to: middle, text: "X" }],
       };
 
       const value = await edit.execute(args, execFor(args));
@@ -102,7 +102,7 @@ describe("toolview presentation — the canonical value carries the card source"
       const middle = anchorOf(anchorsIn(readValue.text), "b");
       const args = {
         file: "t.txt",
-        edits: [{ anchor_from: middle, anchor_to: middle, replace_with: "b" }],
+        edits: [{ anchor_from: middle, anchor_to: middle, text: "b" }],
       };
 
       const value = await edit.execute(args, execFor(args));
@@ -251,7 +251,7 @@ describe("toolview presentation — the canonical value carries the card source"
       const middle = anchorOf(anchorsIn(readValue.text), "b");
       const editArgs = {
         file: "t.txt",
-        edits: [{ anchor_from: middle, anchor_to: middle, replace_with: "X" }],
+        edits: [{ anchor_from: middle, anchor_to: middle, text: "X" }],
       };
       const editMeta = projectMeta(edit, editArgs, await edit.execute(editArgs, execFor(editArgs)));
       const replayedEdit = JSON.parse(JSON.stringify(editMeta));

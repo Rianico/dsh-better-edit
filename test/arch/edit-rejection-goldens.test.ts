@@ -79,8 +79,8 @@ describe("edit rejection goldens (#218)", () => {
         harness.editTool.execute("s1", {
           file: "s1.txt",
           edits: [
-            { anchor_from: served[2]!, anchor_to: served[2]!, replace_with: "RIGHT" },
-            { anchor_from: served[0]!, anchor_to: served[2]!, replace_with: "X" },
+            { anchor_from: served[2]!, anchor_to: served[2]!, text: "RIGHT" },
+            { anchor_from: served[0]!, anchor_to: served[2]!, text: "X" },
           ],
         }),
       );
@@ -122,8 +122,8 @@ describe("edit rejection goldens (#218)", () => {
           harness.editTool.execute("s2", {
             file: "s2.txt",
             edits: [
-              { anchor_from: window1[0]!, anchor_to: window1[0]!, replace_with: "L1" },
-              { anchor_from: window1[2]!, anchor_to: window2[0]!, replace_with: "R" },
+              { anchor_from: window1[0]!, anchor_to: window1[0]!, text: "L1" },
+              { anchor_from: window1[2]!, anchor_to: window2[0]!, text: "R" },
             ],
           }),
         );
@@ -158,8 +158,8 @@ describe("edit rejection goldens (#218)", () => {
         harness.editTool.execute("s3", {
           file: "b3.txt",
           edits: [
-            { anchor_from: b[0]!, anchor_to: b[0]!, replace_with: "RIGHT" },
-            { anchor_from: a[0]!, anchor_to: a[0]!, replace_with: "R" },
+            { anchor_from: b[0]!, anchor_to: b[0]!, text: "RIGHT" },
+            { anchor_from: a[0]!, anchor_to: a[0]!, text: "R" },
           ],
         }),
       );
@@ -190,8 +190,8 @@ describe("edit rejection goldens (#218)", () => {
         harness.editTool.execute("s4", {
           file: "s4.txt",
           edits: [
-            { anchor_from: hashes[0]!, anchor_to: hashes[0]!, replace_with: "ONE" },
-            { anchor_from: "zz", anchor_to: hashes[1]!, replace_with: "R" },
+            { anchor_from: hashes[0]!, anchor_to: hashes[0]!, text: "ONE" },
+            { anchor_from: "zz", anchor_to: hashes[1]!, text: "R" },
           ],
         }),
       );
@@ -227,8 +227,8 @@ describe("edit rejection goldens (#218)", () => {
         harness.editTool.execute("s5", {
           file: "s5.txt",
           edits: [
-            { anchor_from: first[0]!, anchor_to: last[0]!, replace_with: "one\ntwo\nthree\nfour" },
-            { anchor_from: first[0]!, anchor_to: last[0]!, replace_with: "one\ntwo\nthree\nfour" },
+            { anchor_from: first[0]!, anchor_to: last[0]!, text: "one\ntwo\nthree\nfour" },
+            { anchor_from: first[0]!, anchor_to: last[0]!, text: "one\ntwo\nthree\nfour" },
           ],
         });
       expect(getText(await call())).toContain("was a noop");
@@ -260,7 +260,7 @@ describe("edit rejection goldens (#218)", () => {
       const message = await capture(() =>
         harness.editTool.execute("s6", {
           file: "s6.txt",
-          edits: [{ anchor_from: anchors[0]!, anchor_to: anchors[2]!, replace_with: "X" }],
+          edits: [{ anchor_from: anchors[0]!, anchor_to: anchors[2]!, text: "X" }],
         }),
       );
       const hashes = await seededHashes(disk.trimEnd(), path);
@@ -285,8 +285,8 @@ describe("edit rejection goldens (#218)", () => {
         harness.editTool.execute("s7", {
           file: "s7.txt",
           edits: [
-            { anchor_from: served[0]!, anchor_to: served[2]!, replace_with: "R1" },
-            { anchor_from: served[3]!, anchor_to: served[5]!, replace_with: "R2" },
+            { anchor_from: served[0]!, anchor_to: served[2]!, text: "R1" },
+            { anchor_from: served[3]!, anchor_to: served[5]!, text: "R2" },
           ],
         }),
       );
@@ -326,7 +326,7 @@ describe("edit rejection goldens (#218)", () => {
       const message = await capture(() =>
         harness.editTool.execute("s8", {
           file: "s8.txt",
-          edits: [{ anchor_from: served[0]!, anchor_to: served[1]!, replace_with: "R" }],
+          edits: [{ anchor_from: served[0]!, anchor_to: served[1]!, text: "R" }],
         }),
       );
       expect(message).toBe(
@@ -348,8 +348,8 @@ describe("edit rejection goldens (#218)", () => {
         harness.editTool.execute("s9", {
           file: "s9.txt",
           edits: [
-            { anchor_from: served[1]!, anchor_to: served[1]!, replace_with: "beta\nINSERTED" },
-            { anchor_from: served[0]!, anchor_to: served[2]!, replace_with: "R" },
+            { anchor_from: served[1]!, anchor_to: served[1]!, text: "beta\nINSERTED" },
+            { anchor_from: served[0]!, anchor_to: served[2]!, text: "R" },
           ],
         }),
       );
@@ -379,8 +379,8 @@ describe("edit rejection goldens (#218)", () => {
         await harness.editTool.execute("s10", {
           file: "s10.txt",
           edits: [
-            { anchor_from: anchors[0]!, anchor_to: anchors[0]!, replace_with: "ALPHA" },
-            { anchor_from: anchors[1]!, anchor_to: anchors[1]!, replace_with: "BETA" },
+            { anchor_from: anchors[0]!, anchor_to: anchors[0]!, text: "ALPHA" },
+            { anchor_from: anchors[1]!, anchor_to: anchors[1]!, text: "BETA" },
           ],
         }),
       );
