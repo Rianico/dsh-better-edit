@@ -1,14 +1,14 @@
 /**
- * Client-bundle contract pin (#247, #248, #250, #280). The web half is only correct if the loader can
- * execute it, so this cell runs the real build script into a throwaway directory and reads what
- * shipped: the `window.__ModuleLoader__` wrapper, BOTH toolview registrations (`edit`, `read`) at
- * one shadowing rank, a dependency-free graph, `require(...)` calls for React and the UI primitives
+ * Client-bundle contract pin (#247, #248, #250, #280, #281). The web half is only correct if the
+ * loader can execute it, so this cell builds it into a throwaway directory and reads what shipped:
+ * the `window.__ModuleLoader__` wrapper, BOTH toolview registrations (`edit`, `read`) at one
+ * shadowing rank, a dependency-free graph, `require(...)` calls for React and the UI primitives
  * instead of inlined copies, and the `data-dsh-better-edit-view` marker hoisted to one const and
- * referenced once per card branch (diff, read, generic), so the live checklist can tell a row that
- * mounted without a card from a view that never mounted.
+ * referenced once per card branch (diff, read, generic), so a row that mounted without a card is
+ * distinguishable from one whose view never mounted. #281 adds the chips: every colour is a host
+ * token (no literal `green`/`red`/`rgba(`); the refusal row matches the tool's own `[E_*]`.
  *
- * Live-DOM screenshot against a restored 0.2.1-rc.2 web profile is deferred to an operator-run
- * follow-up recorded in T4 (#245); this test asserts the bundle contract instead.
+ * Live-DOM screenshot against a restored 0.2.1-rc.2 web profile is deferred to T4 (#245).
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -63,7 +63,48 @@ describe("client bundle shape (#247, #248)", () => {
       expect(bundle, "no domain error class reaches the browser graph").not.toContain(
         "DomainError",
       );
+      for (const token of [
+        "--dsw-alias-state-success-primary",
+        "--dsw-alias-state-error-primary",
+        "--dsw-alias-code-diff-added",
+        "--dsw-alias-code-diff-deleted",
+        "--dsw-alias-label-tertiary",
+      ]) {
+        expect(bundle, `the card paints through the host theme: ${token}`).toContain(token);
+      }
+      expect(bundle, "no literal colour survives the tokenization").not.toMatch(
+        /["'](?:green|red)["']|rgba\(/,
+      );
       expect(() => readFileSync(join(outDir, "client-body.js"), "utf8")).toThrow();
+    } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  it("ships the typed refusal row with the tool's own code and text (#281)", () => {
+    mkdirSync(join(ROOT, "tmp"), { recursive: true });
+    const outDir = mkdtempSync(join(ROOT, "tmp", "client-bundle-"));
+    try {
+      execFileSync(process.execPath, [join(ROOT, "scripts", "build-client.mjs"), outDir], {
+        cwd: ROOT,
+        stdio: "pipe",
+      });
+      const bundle = readFileSync(join(outDir, "client.js"), "utf8");
+      expect(bundle, "the refusal header names its state").toContain('"refused"');
+      expect(
+        bundle,
+        "the nothing-written phrase is the tool's, and the view only repeats it",
+      ).toContain('"nothing written"');
+      expect(
+        bundle,
+        "the code is matched out of the result text, so the view cannot invent one",
+      ).toContain("E_[A-Z0-9_]+");
+      expect(bundle, "no code vocabulary is compiled into the browser half").not.toMatch(
+        /E_(?:SUSPICIOUS_TEXT|STALE_ANCHOR|BAD_PAYLOAD)/,
+      );
+      expect(bundle, "the refusal body is the raw text, never a per-code message").toContain(
+        "dsh-better-edit-refusal-text",
+      );
     } finally {
       rmSync(outDir, { recursive: true, force: true });
     }

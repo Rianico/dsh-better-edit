@@ -6,7 +6,7 @@
  * narrowers it reuses.
  */
 import { narrowEditPresentation, narrowReadPresentation } from "../presentation-meta.js";
-import type { EditRow } from "../presentation-meta.js";
+import type { EditRow, PresentationWarnings } from "../presentation-meta.js";
 
 /**
  * The DOM view markers: one attribute carrying which branch drew the row. `diff`/`read` name the
@@ -64,10 +64,15 @@ export interface EditCardModel {
   summary: EditCardSummary;
   sections: EditCardSection[];
   maxLines: number;
+  dryRun: boolean;
+  warnings: PresentationWarnings;
 }
 
 /** The composed row starts collapsed: the header carries the path, the body carries the diff. */
 export const EDIT_CARD_DEFAULT_OPEN = false;
+
+/** A refusal opens: the code, the nothing-written state and the remedy must be visible, not hidden. */
+export const REFUSAL_DEFAULT_OPEN = true;
 
 export interface EditCardSlice {
   head: EditRow[];
@@ -98,6 +103,7 @@ export function editCardModel(
 ): EditCardModel | undefined {
   const presentation = narrowEditPresentation(meta);
   if (presentation === undefined || presentation.diffs.length === 0) return undefined;
+  const { dryRun, warnings } = presentation.presentationMeta;
   const maxLines = surface === "details" ? DETAILS_DIFF_MAX_LINES : CHAT_DIFF_MAX_LINES;
   if (presentation.diffs.length === 1) {
     const [single] = presentation.diffs;
@@ -105,13 +111,72 @@ export function editCardModel(
       summary: { path: single.path, fileCount: 1, added: single.added, removed: single.removed },
       sections: [{ ...single, showHeader: false }],
       maxLines,
+      dryRun,
+      warnings,
     };
   }
   return {
     summary: { fileCount: presentation.diffs.length },
     sections: presentation.diffs.map((diff) => ({ ...diff, showHeader: true })),
     maxLines,
+    dryRun,
+    warnings,
   };
+}
+
+/**
+ * The totals as the card states them: a landed edit reports what it wrote, a dry run reports what
+ * it would have written, so the frame and the label cannot disagree.
+ */
+export function totalsLabel(added: number, removed: number, dryRun: boolean): string {
+  const totals = `+${added} −${removed}`;
+  return dryRun ? `would be ${totals}` : totals;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The joined `text` parts of a tool result block; anything else contributes nothing. */
+export function contentText(block: unknown): string {
+  if (!isRecord(block) || !Array.isArray(block.content)) return "";
+  const parts: string[] = [];
+  for (const part of block.content) {
+    if (isRecord(part) && part.type === "text" && typeof part.text === "string") {
+      parts.push(part.text);
+    }
+  }
+  return parts.join("\n");
+}
+
+/**
+ * A reported refusal: the code the tool emitted, whether the tool stated nothing was written, and
+ * the text verbatim. Nothing here is composed — an unrecognised or absent `[E_*]` token declines, so
+ * the card can never name a code the tool did not send.
+ */
+export interface RefusalModel {
+  code: string;
+  nothingWritten: boolean;
+  text: string;
+}
+
+const REFUSAL_CODE_RE = /\[(E_[A-Z0-9_]+)\]/;
+const REFUSAL_NOTHING_WRITTEN_RE = /Nothing was written/i;
+const WARNING_TOKEN_RE = /\[W_[A-Z0-9_]+\]/;
+
+/** Map an error result block to the refusal row; `undefined` keeps the generic row. */
+export function refusalModel(block: unknown): RefusalModel | undefined {
+  if (!isRecord(block) || block.isError !== true) return undefined;
+  const text = contentText(block);
+  if (text === "") return undefined;
+  const match = REFUSAL_CODE_RE.exec(text);
+  if (match === null) return undefined;
+  return { code: match[1]!, nothingWritten: REFUSAL_NOTHING_WRITTEN_RE.test(text), text };
+}
+
+/** The result lines that carry a `[W_*]` token, in the order the tool emitted them. */
+export function warningLines(text: string): string[] {
+  return text.split("\n").filter((line) => WARNING_TOKEN_RE.test(line));
 }
 
 /** True when an `edit` result has no renderable card and must take the generic/pending path. */
