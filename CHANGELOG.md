@@ -13,7 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
-* **edit:** adopt the flat item contract — an item is `{ anchor_from, anchor_to, text }` plus optional `at: "in-place" (default) | "before" | "after"`; `before`/`after` splice at a zero-width point adjacent to a single-line target and refuse a multi-line target with `E_BAD_PAYLOAD`. Canonical payload is `text`; `remove_from`/`remove_to`/`replacement_text` still fold, while `replace_with` is refused with the admitted item shape. No store migration (`HASH_STORE_VERSION` stays 10); the engine keeps `replace_with` internally. (BREAKING CHANGE)
+* **edit:** adopt the flat item contract — an item is `{ anchor_from, anchor_to, text }` plus optional `at: "in-place" (default) | "before" | "after"`; `before`/`after` splice at a zero-width point adjacent to a single-line target and refuse a multi-line target with `E_BAD_PAYLOAD`. Canonical payload is `text`; `remove_from`/`remove_to`/`replacement_text` still fold, while `replace_with` is refused with the admitted item shape. No store migration (`HASH_STORE_VERSION` stays 10); the engine keeps `replace_with` internally. (#265) (BREAKING CHANGE)
 
 ## [1.4.0] - 2026-12-02
 
