@@ -28,8 +28,8 @@ describe("batch aggregation", () => {
         await editTool.execute("batch-single", {
           file: "batch-single.txt",
           edits: [
-            { anchor_from: anchor, anchor_to: anchor, replace_with: "ONE" },
-            { anchor_from: "ZZZZ", anchor_to: "ZZZZ", replace_with: "NEVER" },
+            { anchor_from: anchor, anchor_to: anchor, text: "ONE" },
+            { anchor_from: "ZZZZ", anchor_to: "ZZZZ", text: "NEVER" },
           ],
         });
         expect.unreachable();
@@ -59,8 +59,8 @@ describe("batch aggregation", () => {
         await editTool.execute("batch-multi", {
           file: "batch-multi.txt",
           edits: [
-            { anchor_from: "ZZZZ", anchor_to: "ZZZZ", replace_with: "NEVER" },
-            { anchor_from: "YYYY", anchor_to: "YYYY", replace_with: "NEVER" },
+            { anchor_from: "ZZZZ", anchor_to: "ZZZZ", text: "NEVER" },
+            { anchor_from: "YYYY", anchor_to: "YYYY", text: "NEVER" },
           ],
         });
         expect.unreachable();
@@ -88,8 +88,8 @@ describe("batch aggregation", () => {
         await editTool.execute("batch-mixed", {
           file: "batch-mixed.txt",
           edits: [
-            { anchor_from: "not a hash!!", anchor_to: "ok1", replace_with: "NEVER" },
-            { anchor_from: "ZZZZ", anchor_to: "ZZZZ", replace_with: "NEVER" },
+            { anchor_from: "not a hash!!", anchor_to: "ok1", text: "NEVER" },
+            { anchor_from: "ZZZZ", anchor_to: "ZZZZ", text: "NEVER" },
           ],
         });
         expect.unreachable();
@@ -120,8 +120,8 @@ describe("batch aggregation", () => {
         await editTool.execute("batch-overlap", {
           file: "batch-overlap.txt",
           edits: [
-            { anchor_from: h1, anchor_to: h2, replace_with: "X" },
-            { anchor_from: h2, anchor_to: h3, replace_with: "Y" },
+            { anchor_from: h1, anchor_to: h2, text: "X" },
+            { anchor_from: h2, anchor_to: h3, text: "Y" },
           ],
         });
         expect.unreachable();
@@ -207,7 +207,7 @@ describe("batch aggregation", () => {
         const { editTool, firstValue } = await twinSetup(cwd, path);
         const envelope = await rejectEnvelope(editTool, "cause-single", {
           file: "cause-single.ts",
-          edits: [{ anchor_from: firstValue, anchor_to: firstValue, replace_with: "X" }],
+          edits: [{ anchor_from: firstValue, anchor_to: firstValue, text: "X" }],
         });
         expect(envelope.message).toContain("[E_STALE_ANCHOR]");
         expect(envelope.cause).toBe("anchor staleness");
@@ -222,8 +222,8 @@ describe("batch aggregation", () => {
         const envelope = await rejectEnvelope(editTool, "cause-unanimous", {
           file: "cause-unanimous.ts",
           edits: [
-            { anchor_from: firstValue, anchor_to: firstValue, replace_with: "X" },
-            { anchor_from: firstOther, anchor_to: firstOther, replace_with: "Y" },
+            { anchor_from: firstValue, anchor_to: firstValue, text: "X" },
+            { anchor_from: firstOther, anchor_to: firstOther, text: "Y" },
           ],
         });
         expect(envelope.message).toContain("- edits[0] (cause-unanimous.ts) [E_STALE_ANCHOR]:");
@@ -240,8 +240,8 @@ describe("batch aggregation", () => {
         const envelope = await rejectEnvelope(editTool, "cause-mixed", {
           file: "cause-mixed.ts",
           edits: [
-            { anchor_from: firstValue, anchor_to: firstValue, replace_with: "X" },
-            { anchor_from: alphaHead, anchor_to: alphaBrace, replace_with: "Y" },
+            { anchor_from: firstValue, anchor_to: firstValue, text: "X" },
+            { anchor_from: alphaHead, anchor_to: alphaBrace, text: "Y" },
           ],
         });
         expect(envelope.message).toContain("[E_STALE_ANCHOR]");

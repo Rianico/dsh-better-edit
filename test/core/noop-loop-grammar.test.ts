@@ -65,8 +65,8 @@ describe("noop-loop refusal joins the batch grammar (#216)", () => {
       const call = {
         file: "noop-two.txt",
         edits: [
-          { anchor_from: from, anchor_to: to, replace_with: NOOP_REPLACEMENT },
-          { anchor_from: from, anchor_to: to, replace_with: NOOP_REPLACEMENT },
+          { anchor_from: from, anchor_to: to, text: NOOP_REPLACEMENT },
+          { anchor_from: from, anchor_to: to, text: NOOP_REPLACEMENT },
         ],
       };
 
@@ -93,7 +93,7 @@ describe("noop-loop refusal joins the batch grammar (#216)", () => {
         path: "noop-two.txt",
         anchor_from: full[1]!,
         anchor_to: full[1]!,
-        replace_with: "BETA",
+        text: "BETA",
       });
       expect(retry.applied).toBe(true);
       expect(await readFile(path, "utf-8")).toBe("alpha\nBETA\ngamma\ndelta\n");
@@ -108,7 +108,7 @@ describe("noop-loop refusal joins the batch grammar (#216)", () => {
       const full = await seededHashes(FILE.trimEnd(), path);
       const call = {
         file: "noop-one.txt",
-        edits: [{ anchor_from: from, anchor_to: to, replace_with: NOOP_REPLACEMENT }],
+        edits: [{ anchor_from: from, anchor_to: to, text: NOOP_REPLACEMENT }],
       };
 
       expect((await attempt(harness, call)).applied).toBe(true);
@@ -126,7 +126,7 @@ describe("noop-loop refusal joins the batch grammar (#216)", () => {
         path: "noop-one.txt",
         anchor_from: full[2]!,
         anchor_to: full[2]!,
-        replace_with: "GAMMA",
+        text: "GAMMA",
       });
       expect(retry.applied).toBe(true);
       expect(await readFile(path, "utf-8")).toBe("alpha\nbeta\nGAMMA\ndelta\n");

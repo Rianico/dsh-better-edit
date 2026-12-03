@@ -58,13 +58,10 @@ describe("edit payload wire shape", () => {
     expect(Object.keys(named.properties ?? {}).sort()).toEqual([
       "anchor_from",
       "anchor_to",
-      "replace_with",
+      "at",
+      "text",
     ]);
-    expect([...(named.required ?? [])].sort()).toEqual([
-      "anchor_from",
-      "anchor_to",
-      "replace_with",
-    ]);
+    expect([...(named.required ?? [])].sort()).toEqual(["anchor_from", "anchor_to", "text"]);
     expect(named.additionalProperties).toBe(false);
     const tuple = tupleItemBranch(params);
     expect(tuple.items?.type).toBe("string");
@@ -86,7 +83,7 @@ describe("edit payload wire shape", () => {
     expect(
       validateJsonSchemaValue(params, {
         file: "sample.ts",
-        edits: [{ anchor_from: "aB3", anchor_to: "cD4", replace_with: "new" }],
+        edits: [{ anchor_from: "aB3", anchor_to: "cD4", text: "new" }],
       }),
     ).toEqual([]);
     expect(
@@ -136,8 +133,8 @@ describe("edit payload wire shape", () => {
     expect(folded).toEqual({
       file: "sample.ts",
       edits: [
-        { anchor_from: "aB3", anchor_to: "cD4", replace_with: "new" },
-        { anchor_from: "qWe", anchor_to: "rTy", replace_with: "" },
+        { anchor_from: "aB3", anchor_to: "cD4", text: "new" },
+        { anchor_from: "qWe", anchor_to: "rTy", text: "" },
       ],
       mode: "general",
       dry_run: false,
@@ -147,14 +144,14 @@ describe("edit payload wire shape", () => {
     expect(
       editRequestFrom({
         file: "sample.ts",
-        operations: [{ anchor_from: "aB3", anchor_to: "cD4", replace_with: "new" }],
+        operations: [{ anchor_from: "aB3", anchor_to: "cD4", text: "new" }],
         edits: [["aB3", "cD4", "new"]],
       }),
     ).toBeUndefined();
     expect(() =>
       prepareEditArguments({
         file: "sample.ts",
-        operations: [{ anchor_from: "aB3", anchor_to: "cD4", replace_with: "new" }],
+        operations: [{ anchor_from: "aB3", anchor_to: "cD4", text: "new" }],
         edits: [["aB3", "cD4", "new"]],
       }),
     ).toThrow(/E_BAD_PAYLOAD/);
@@ -171,7 +168,7 @@ describe("edit payload wire shape", () => {
 /** The canonical single-item payload every dry_run arm folds. */
 const payload = {
   file: "sample.ts",
-  edits: [{ anchor_from: "aB3", anchor_to: "cD4", replace_with: "new" }],
+  edits: [{ anchor_from: "aB3", anchor_to: "cD4", text: "new" }],
 };
 
 describe("edit payload wire shape — dry_run root field", () => {

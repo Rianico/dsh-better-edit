@@ -93,10 +93,24 @@ export type RAnchor = {
   hashMatched: boolean;
 };
 
-export type HEdit = { content_lines: string[]; hash_bounds: [Anchor, Anchor] };
+/** Placement of a resolved span's mutation; absent means "in-place". */
+export type EditPlacement = "in-place" | "before" | "after";
+
+const EDIT_PLACEMENTS: readonly string[] = ["in-place", "before", "after"];
+
+export function isEditPlacement(value: unknown): value is EditPlacement {
+  return typeof value === "string" && EDIT_PLACEMENTS.includes(value);
+}
+
+export type HEdit = {
+  content_lines: string[];
+  hash_bounds: [Anchor, Anchor];
+  placement?: EditPlacement;
+};
 export type RHEdit = {
   content_lines: string[];
   hash_bounds: [RAnchor, RAnchor];
+  placement?: EditPlacement;
 };
 
 interface HMismatch {
@@ -115,6 +129,7 @@ export type HTEdit = {
   replace_with: string;
   anchor_from: string;
   anchor_to: string;
+  placement?: EditPlacement;
 };
 
 function resAnchorFromMap(ref: Anchor, hashIndex: Map<string, number[]>): RAnchor | HMismatch {
@@ -204,15 +219,21 @@ function fmtMismatchWithServes(
   }
   return { headline: headlines.join("\n\n"), servedBlock: blocks.join("\n\n"), servedRows };
 }
-const ITEM_KS = new Set(["replace_with", "anchor_from", "anchor_to"]);
+const ITEM_KS = new Set(["replace_with", "anchor_from", "anchor_to", "placement"]);
 
 function assertItem(edit: Record<string, unknown>): void {
   rejectUnknownFields(
     edit,
     ITEM_KS,
     "Edit",
-    "The edit takes only { replace_with, anchor_from, anchor_to }.",
+    "The edit takes only { replace_with, anchor_from, anchor_to, placement }.",
   );
+
+  if ("placement" in edit && edit.placement !== undefined && !isEditPlacement(edit.placement)) {
+    throw new DomainError("E_BAD_PAYLOAD", {
+      message: 'Field "placement" must be "in-place", "before", or "after". Nothing was written.',
+    });
+  }
 
   if ("anchor_from" in edit && typeof edit.anchor_from !== "string") {
     throw new DomainError("E_BAD_PAYLOAD", {
@@ -271,6 +292,7 @@ export function resEdit(edit: HTEdit, _warnings?: string[]): HEdit {
   return {
     content_lines: editLines,
     hash_bounds: [parseHashRef(bounds[0]), parseHashRef(bounds[1])],
+    ...(edit.placement !== undefined ? { placement: edit.placement } : {}),
   };
 }
 
@@ -441,6 +463,7 @@ function valEdit(
     resolved: {
       content_lines: edit.content_lines,
       hash_bounds: [startResolved, endResolved],
+      ...(edit.placement !== undefined ? { placement: edit.placement } : {}),
     },
     mismatches,
   };
@@ -543,8 +566,28 @@ function assertNotEmpty(originalContent: string, result: string): void {
     throw new DomainError("E_EMPTY_RANGE", {});
   }
 }
+/**
+ * The zero-width insertion splice: `before` lands between the preceding newline and the span's
+ * first line, `after` lands after the span's last line's content and before the existing
+ * separator — including at EOF with no trailing newline. An insertion always changes the bytes,
+ * so it never reaches the noop comparison.
+ */
+function insertionSpan(edit: RHEdit, lineIndex: LIdx): RESpan {
+  const { fileLines, lineStarts } = lineIndex;
+  const inserted = edit.content_lines.join("\n");
+  if (edit.placement === "before") {
+    const start = lineStarts[edit.hash_bounds[0].line - 1]!;
+    return { kind: "replace", start, end: start, replacement: `${inserted}\n` };
+  }
+  const endLine = edit.hash_bounds[1].line;
+  const end = lineStarts[endLine - 1]! + fileLines[endLine - 1]!.length;
+  return { kind: "replace", start: end, end, replacement: `\n${inserted}` };
+}
 
 function resToSpan(edit: RHEdit, content: string, lineIndex: LIdx): RESpan | NoopSpan {
+  if (edit.placement === "before" || edit.placement === "after") {
+    return insertionSpan(edit, lineIndex);
+  }
   const { fileLines, lineStarts } = lineIndex;
 
   const startLine = edit.hash_bounds[0].line;
@@ -713,6 +756,20 @@ export function applyEdit(
     });
   }
 
+  if (
+    (initialResolved.placement === "before" || initialResolved.placement === "after") &&
+    initialResolved.hash_bounds[0].line !== initialResolved.hash_bounds[1].line
+  ) {
+    const t1 = initialResolved.hash_bounds[0].line;
+    const t2 = initialResolved.hash_bounds[1].line;
+    throw new DomainError("E_BAD_PAYLOAD", {
+      message:
+        `Field "at" ("${initialResolved.placement}") requires a single-line target span: the ` +
+        `anchors resolve to lines ${t1}-${t2}. Nothing was written; narrow the anchors to one ` +
+        'line, or use "in-place" to rewrite the range.',
+    });
+  }
+
   warnUnicodeEsc(prefixFixed, warnings);
 
   const resolved = initialResolved;
@@ -807,6 +864,17 @@ export function applyEdit(
 
 function resolvedRange(resolved: RHEdit): ResolvedRange {
   const [start, end] = resolved.hash_bounds;
+  if (resolved.placement === "before" || resolved.placement === "after") {
+    const targetLine = resolved.placement === "before" ? start.line : end.line;
+    const pointLine = resolved.placement === "before" ? targetLine - 1 : targetLine;
+    return {
+      startLine: pointLine + 1,
+      endLine: pointLine,
+      startHash: start.hash,
+      endHash: end.hash,
+      delta: resolved.content_lines.length,
+    };
+  }
   return {
     startLine: start.line,
     endLine: end.line,

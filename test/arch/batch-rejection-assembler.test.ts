@@ -179,8 +179,8 @@ describe("recorder seam", () => {
           await harness.editTool.execute("seam-ledger", {
             file: "seam-ledger.txt",
             edits: [
-              { anchor_from: anchors[0]!, anchor_to: anchors[2]!, replace_with: "X" },
-              { anchor_from: anchors[3]!, anchor_to: anchors[5]!, replace_with: "Y" },
+              { anchor_from: anchors[0]!, anchor_to: anchors[2]!, text: "X" },
+              { anchor_from: anchors[3]!, anchor_to: anchors[5]!, text: "Y" },
             ],
           });
           expect.unreachable();

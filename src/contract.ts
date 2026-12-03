@@ -4,7 +4,7 @@
  * declared once here; every tool validates through these asserts, and the
  * E_BAD_PAYLOAD vocabulary is shared instead of re-implemented per tool.
  *
- * Contract mirrors upstream ADR-0015: {file: string, edits: [{anchor_from, anchor_to, replace_with},...]} named-object payload
+ * Contract mirrors upstream ADR-0015: {file: string, edits: [{anchor_from, anchor_to, text[, at]},...]} named-object payload
  * (plus legacy tuple items and legacy key spellings folded pre-validation), single-file, atomic. batch_edit is removed.
  * @module dsh-better-edit/contract
  */
@@ -17,13 +17,18 @@ import type { EditMode } from "./edit-mode.js";
 import { isRec, normalizeFilePath, rejectUnknownFields } from "./utils.js";
 import { DomainError } from "./domain-errors.js";
 import { ANCHOR_LEN } from "./hashline/geometry.js";
+import { isEditPlacement } from "./hashline/anchor-pipeline.js";
+import type { EditPlacement } from "./hashline/anchor-pipeline.js";
 
 export type { EditMode };
+
+export type { EditPlacement };
 
 export type EditItem = {
   anchor_from: string;
   anchor_to: string;
-  replace_with: string;
+  text: string;
+  at?: EditPlacement;
 };
 
 export type EditRequest = {
@@ -52,7 +57,8 @@ export interface EditParams {
   file: string;
   anchor_from: string;
   anchor_to: string;
-  replace_with: string;
+  text: string;
+  at?: EditPlacement;
   /** Legacy single-edit path: literal bypasses the served-echo guard. */
   mode?: EditMode;
 }
@@ -85,22 +91,19 @@ export function isNormalizedEdit(input: unknown): input is NormalizedEditRequest
 
 export function itemFromTuple(value: unknown): EditItem | undefined {
   if (!Array.isArray(value) || value.length !== 3) return undefined;
-  const [anchor_from, anchor_to, replace_with] = value as unknown[];
-  if (
-    typeof anchor_from !== "string" ||
-    typeof anchor_to !== "string" ||
-    typeof replace_with !== "string"
-  )
+  const [anchor_from, anchor_to, text] = value as unknown[];
+  if (typeof anchor_from !== "string" || typeof anchor_to !== "string" || typeof text !== "string")
     return undefined;
-  return { anchor_from, anchor_to, replace_with };
+  return { anchor_from, anchor_to, text };
 }
 
 /**
- * Accept the named-object form ({ anchor_from, anchor_to, replace_with }),
+ * Accept the named-object form ({ anchor_from, anchor_to, text[, at] }),
  * the legacy tuple form ([a, b, t]), and the legacy-key form
- * (legacy spelling) per edits entry — all fold
- * to the named triple. Mixed old/new keys, extra keys, and 2-/4-position
- * tuples still return undefined so the caller rejects with E_BAD_PAYLOAD.
+ * ({ remove_from, remove_to, replacement_text }) per edits entry — all fold
+ * to the named triple (plus `at` when the named form carries it). Mixed
+ * old/new keys, extra keys, a `replace_with` spelling, and 2-/4-position
+ * tuples return undefined so the caller rejects with E_BAD_PAYLOAD.
  */
 export function itemFromEntry(value: unknown): EditItem | undefined {
   if (Array.isArray(value)) return itemFromTuple(value);
@@ -109,14 +112,22 @@ export function itemFromEntry(value: unknown): EditItem | undefined {
     const keys = new Set(Object.keys(rec));
     const useLegacy =
       keys.size === LEGACY_ITEM_KS.size && [...LEGACY_ITEM_KS].every((k) => keys.has(k));
-    const useNamed = keys.size === ITEM_KS.size && [...ITEM_KS].every((k) => keys.has(k));
+    const useNamed =
+      NAMED_ITEM_KS.every((k) => keys.has(k)) && [...keys].every((k) => ITEM_KS.has(k));
     if (!useNamed && !useLegacy) return undefined;
     const from = useNamed ? rec.anchor_from : rec.remove_from;
     const to = useNamed ? rec.anchor_to : rec.remove_to;
-    const text = useNamed ? rec.replace_with : rec.replacement_text;
+    const text = useNamed ? rec.text : rec.replacement_text;
     if (typeof from !== "string" || typeof to !== "string" || typeof text !== "string")
       return undefined;
-    return { anchor_from: from, anchor_to: to, replace_with: text };
+    const placed = useNamed && "at" in rec;
+    if (placed && !isEditPlacement(rec.at)) return undefined;
+    return {
+      anchor_from: from,
+      anchor_to: to,
+      text,
+      ...(placed ? { at: rec.at as EditPlacement } : {}),
+    };
   }
   return undefined;
 }
@@ -238,7 +249,7 @@ export function sanitizePath(value: unknown): string | null {
  * and NOT the submitted input — the model already knows what it sent.
  */
 const EDIT_PAYLOAD_SHAPE =
-  "Edit payload: { file, edits: [{ anchor_from, anchor_to, replace_with }], mode?, dry_run?, allow_encoding_migration? }";
+  "Edit payload: { file, edits: [{ anchor_from, anchor_to, text, at? }], mode?, dry_run?, allow_encoding_migration? }";
 
 const EDIT_KS = new Set([
   "file",
@@ -250,7 +261,8 @@ const EDIT_KS = new Set([
   "justification",
 ]);
 const READ_KS = new Set(["path", "offset", "limit", "encoding", "windows"]);
-const ITEM_KS = new Set(["anchor_from", "anchor_to", "replace_with"]);
+const NAMED_ITEM_KS = ["anchor_from", "anchor_to", "text"] as const;
+const ITEM_KS = new Set<string>([...NAMED_ITEM_KS, "at"]);
 const LEGACY_ITEM_KS = new Set(["remove_from", "remove_to", "replacement_text"]);
 
 /**
@@ -415,10 +427,11 @@ export function assertEditRequest(request: unknown): asserts request is Normaliz
     if (
       typeof item.anchor_from !== "string" ||
       typeof item.anchor_to !== "string" ||
-      typeof item.replace_with !== "string"
+      typeof item.text !== "string" ||
+      (item.at !== undefined && !isEditPlacement(item.at))
     ) {
       throw new DomainError("E_BAD_PAYLOAD", {
-        message: `Edit request edits[${index}] must be { anchor_from, anchor_to, replace_with }: two bare ${ANCHOR_LEN}-char anchors and the replacement text.`,
+        message: `Edit request edits[${index}] must be { anchor_from, anchor_to, text, at? }: two bare ${ANCHOR_LEN}-char anchors, the replacement text, and an optional at of "in-place", "before", or "after".`,
       });
     }
   }
@@ -448,9 +461,16 @@ export function assertUndoRequest(request: unknown): asserts request is UndoPara
   }
 }
 
-export const replaceWithSchema = {
+export const textSchema = {
   type: "string",
   description: 'Bare file content for the range; use "" to delete',
+} as const;
+
+export const editAtSchema = {
+  type: "string",
+  enum: ["in-place", "before", "after"],
+  description:
+    'Placement relative to the resolved span: "in-place" (default) rewrites it, "before"/"after" splice at the adjacent zero-width point (single-line target only)',
 } as const;
 
 export const anchorFromSchema = {
@@ -487,22 +507,23 @@ export const dryRunSchema = {
 
 export const editTupleSchema = {
   type: "array",
-  prefixItems: [anchorFromSchema, anchorToSchema, replaceWithSchema],
+  prefixItems: [anchorFromSchema, anchorToSchema, textSchema],
   minItems: 3,
   maxItems: 3,
-  description: "[anchor_from, anchor_to, replace_with] (legacy tuple form)",
+  description: "[anchor_from, anchor_to, text] (legacy tuple form)",
 } as const;
 
 export const editObjectSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["anchor_from", "anchor_to", "replace_with"] as const,
+  required: ["anchor_from", "anchor_to", "text"] as const,
   properties: {
     anchor_from: anchorFromSchema,
     anchor_to: anchorToSchema,
-    replace_with: replaceWithSchema,
+    text: textSchema,
+    at: editAtSchema,
   },
-  description: "{anchor_from, anchor_to, replace_with}",
+  description: "{anchor_from, anchor_to, text, at?}",
 } as const;
 
 export const editItemSchema = {
@@ -519,7 +540,7 @@ export const editToolSchema = {
     edits: {
       type: "array",
       description:
-        "Ordered list of edit entries — each entry is a named object {anchor_from, anchor_to, replace_with} (legacy tuples still fold pre-validation)",
+        "Ordered list of edit entries — each entry is a named object {anchor_from, anchor_to, text, at?} (legacy tuples still fold pre-validation)",
       minItems: 1,
       maxItems: EDITS_MAX_ITEMS,
       items: editItemSchema,
