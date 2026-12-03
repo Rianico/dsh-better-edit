@@ -62,6 +62,7 @@ export interface NoopInput {
   editMeta: RMeta;
   warnings: string[] | undefined;
   driftNotice?: string;
+  dryRun?: boolean;
 }
 
 export function buildMetrics(args: {
@@ -170,13 +171,20 @@ export function buildNoop(input: NoopInput): TResult {
       metrics,
       ...(warnings !== undefined && warnings.length > 0 ? { warnings } : {}),
       ...(driftNotice === undefined ? {} : { driftNotice }),
-      presentation: buildEditPresentation([]),
+      presentation: buildEditPresentation([], {
+        dryRun: input.dryRun === true,
+        warnings: warnings ?? [],
+      }),
     },
   };
 }
 
 export type BatchSection = {
   path: string;
+  /** Workspace-relative form for the card; `path` stays the model-facing name in the text diff. */
+  presentationPath?: string;
+  /** Absolute form for the card's link target, when the caller resolved one. */
+  absolutePath?: string;
   originalNormalized: string;
   result: string;
   originalHashes: string[];
@@ -232,11 +240,18 @@ export function buildBatchResult(sections: BatchSection[], dryRun = false): TRes
     .map((s) => s.driftNotice)
     .filter((d): d is string => d !== undefined && d.length > 0);
   const driftNotice = notices.length > 0 ? notices.join("\n\n") : undefined;
-  const presentationDiffs: DiffHunk[] = appliedFiles.map((s) => ({
-    path: s.path,
-    oldText: s.originalNormalized,
-    newText: s.result,
-  }));
+  const presentationDiffs: DiffHunk[] = appliedFiles.map((s) => {
+    const diffResult = diffBySection.get(s)!;
+    return {
+      path: s.presentationPath ?? s.path,
+      absolutePath: s.absolutePath ?? s.presentationPath ?? s.path,
+      oldText: s.originalNormalized,
+      newText: s.result,
+      rows: diffResult.rows,
+      added: s.totalAddedLines,
+      removed: s.totalRemovedLines,
+    };
+  });
 
   if (allNoop) {
     const text = dryRun
@@ -256,7 +271,7 @@ export function buildBatchResult(sections: BatchSection[], dryRun = false): TRes
         ...(warnings.length > 0 ? { warnings } : {}),
         ...(dryRun ? { dryRun: true, servedRows: [], servedByPath: [] } : {}),
         ...(driftNotice === undefined ? {} : { driftNotice }),
-        presentation: buildEditPresentation([]),
+        presentation: buildEditPresentation([], { dryRun, warnings }),
       },
     };
   }
@@ -307,7 +322,7 @@ export function buildBatchResult(sections: BatchSection[], dryRun = false): TRes
       servedRows: servedByPath.flatMap((e) => e.servedRows),
       servedByPath,
       ...(driftNotice === undefined ? {} : { driftNotice }),
-      presentation: buildEditPresentation(presentationDiffs),
+      presentation: buildEditPresentation(presentationDiffs, { dryRun, warnings }),
     },
   };
 }

@@ -37,6 +37,8 @@ import { loadConfig } from "./store-config.js";
 import { loadHashStore } from "./hash-store.js";
 import { repairCutIntents } from "./cut-repair.js";
 import { randomUUID } from "node:crypto";
+import { relative } from "node:path";
+import { execCwd } from "./workspace-context.js";
 interface UndoWriteFile {
   absolutePath: string;
   displayPath: string;
@@ -398,6 +400,7 @@ export async function execute(opts: {
 }): Promise<EditExecutionResult> {
   const { io, items, sessionKey, signal, exec, sandbox, sandboxPolicy, dryRun = false } = opts;
   if (!dryRun) await repairCutIntents({ io, exec, sandbox, sandboxPolicy, signal });
+  const presentationCwd = execCwd(exec);
 
   const fileResult = await runFileEdits(io, items, { signal, sessionKey, dryRun });
 
@@ -433,6 +436,8 @@ export async function execute(opts: {
 
   const toSectionFor = (result: FileEditResult): BatchSection => ({
     path: result.displayPath,
+    presentationPath: relative(presentationCwd, result.absolutePath),
+    absolutePath: result.absolutePath,
     originalNormalized: result.originalNormalized,
     result: result.result,
     originalHashes: result.originalHashes,

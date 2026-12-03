@@ -14,6 +14,7 @@ import {
   getText,
   makeExec,
   makeTestSandbox,
+  servedDiffBlocks,
   setupIntegrationTest,
   withTempFile,
 } from "../support/fixtures.js";
@@ -483,14 +484,39 @@ describe("text_ref foreign cut — correlated undo (E3, #263)", () => {
       };
       const value = await edit.execute(args, execFor(args));
       const projected = edit.output.presentationMeta(args, value);
+      const blocks = servedDiffBlocks(value.text);
+      expect(blocks.map((block) => block.path)).toEqual([
+        "card-eol-target.txt",
+        "card-eol-source.txt",
+      ]);
       expect(narrowEditPresentation(projected)).toEqual({
         diffs: [
-          { path: "card-eol-target.txt", oldText: "a\nb\n", newText: "a\nx\n" },
-          { path: "card-eol-source.txt", oldText: "x\ny\n", newText: "y\n" },
+          {
+            path: "card-eol-target.txt",
+            absolutePath: expect.stringMatching(/\/card-eol-target\.txt$/),
+            oldText: "a\nb\n",
+            newText: "a\nx\n",
+            rows: blocks[0]!.rows,
+            added: 1,
+            removed: 1,
+          },
+          {
+            path: "card-eol-source.txt",
+            absolutePath: expect.stringMatching(/\/card-eol-source\.txt$/),
+            oldText: "x\ny\n",
+            newText: "y\n",
+            rows: blocks[1]!.rows,
+            added: 0,
+            removed: 1,
+          },
         ],
-        presentationMeta: { version: PRESENTATION_META_VERSION, kind: "diff" },
+        presentationMeta: {
+          version: PRESENTATION_META_VERSION,
+          kind: "diff",
+          dryRun: false,
+          warnings: { count: 0, codes: [] },
+        },
       });
-      expect(PRESENTATION_META_VERSION).toBe(1);
     });
   });
 });

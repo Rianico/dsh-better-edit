@@ -2,12 +2,17 @@
  * #249: the decline-safety matrix for the inline `edit`/`read` cards. Persisted metadata is
  * untrusted on cold replay — it may come from an older or newer build — so every seam (both
  * narrowers, both card models) must decline the same inputs and none of them may throw. The
- * matrix crosses the five decline families (future version, foreign kind, non-record, throwing
+ * matrix crosses the five decline families (unknown version, foreign kind, non-record, throwing
  * getter, empty payload) with the two wire variants, and pins the result-phase gate the browser
  * rows run before they narrow anything.
  */
 import { describe, expect, it } from "vitest";
-import { narrowEditPresentation, narrowReadPresentation } from "../../src/presentation-meta.js";
+import {
+  PRESENTATION_META_VERSION,
+  narrowEditPresentation,
+  narrowReadPresentation,
+} from "../../src/presentation-meta.js";
+import type { DiffHunk } from "../../src/presentation-meta.js";
 import {
   declinesEditCard,
   declinesReadCard,
@@ -16,16 +21,34 @@ import {
   resultBlock,
 } from "../../src/client/toolview.js";
 
-const EDIT_HUNK = { path: "src/a.ts", oldText: "a\n", newText: "b\n" };
+const EDIT_HUNK: DiffHunk = {
+  path: "src/a.ts",
+  absolutePath: "/repo/src/a.ts",
+  oldText: "a\n",
+  newText: "b\n",
+  rows: [
+    { marker: "-", anchor: "Kd4m", text: "a" },
+    { marker: "+", anchor: "Rq7x", text: "b" },
+  ],
+  added: 1,
+  removed: 1,
+};
 const READ_ROW = { number: 1, text: "a" };
 
-function editMeta(diffs: unknown[], version: unknown = 1, kind: unknown = "diff"): unknown {
-  return { diffs, presentationMeta: { version, kind } };
+function editMeta(
+  diffs: unknown[],
+  version: unknown = PRESENTATION_META_VERSION,
+  kind: unknown = "diff",
+): unknown {
+  return {
+    diffs,
+    presentationMeta: { version, kind, dryRun: false, warnings: { count: 0, codes: [] } },
+  };
 }
 
 function readMeta(
   content: Record<string, unknown>,
-  version: unknown = 1,
+  version: unknown = PRESENTATION_META_VERSION,
   kind: unknown = "read",
 ): unknown {
   return { ...content, presentationMeta: { version, kind } };
@@ -37,7 +60,7 @@ const throwingEdit = {
   get diffs() {
     throw new Error("boom");
   },
-  presentationMeta: { version: 1, kind: "diff" },
+  presentationMeta: { version: PRESENTATION_META_VERSION, kind: "diff" },
 };
 
 const throwingRead = {
@@ -46,7 +69,7 @@ const throwingRead = {
     throw new Error("boom");
   },
   totalLines: 1,
-  presentationMeta: { version: 1, kind: "read" },
+  presentationMeta: { version: PRESENTATION_META_VERSION, kind: "read" },
 };
 
 const NON_RECORDS: unknown[] = [null, undefined, 42, "card", [], true];
@@ -82,7 +105,7 @@ describe("toolview decline-safety matrix (#249)", () => {
   });
 
   it("declines an unknown or future version on every seam", () => {
-    for (const version of [0, 2, 99, "1", null]) {
+    for (const version of [0, 1, 3, 99, "2", null]) {
       const editInput = editMeta([EDIT_HUNK], version);
       expect(narrowEditPresentation(editInput), `edit narrower ${String(version)}`).toBeUndefined();
       expect(editCardModel(editInput), `edit card ${String(version)}`).toBeUndefined();
@@ -97,8 +120,14 @@ describe("toolview decline-safety matrix (#249)", () => {
   });
 
   it("declines a foreign kind on every seam", () => {
-    expectAllDeclined(editMeta([EDIT_HUNK], 1, "read"), "edit meta tagged read");
-    expectAllDeclined(readMeta(READ_CONTENT, 1, "diff"), "read meta tagged diff");
+    expectAllDeclined(
+      editMeta([EDIT_HUNK], PRESENTATION_META_VERSION, "read"),
+      "edit meta tagged read",
+    );
+    expectAllDeclined(
+      readMeta(READ_CONTENT, PRESENTATION_META_VERSION, "diff"),
+      "read meta tagged diff",
+    );
   });
 
   it("declines non-records on every seam", () => {
@@ -117,7 +146,15 @@ describe("toolview decline-safety matrix (#249)", () => {
     expect(
       narrowEditPresentation(emptyEdit),
       "an empty diff list is still a valid payload",
-    ).toEqual({ diffs: [], presentationMeta: { version: 1, kind: "diff" } });
+    ).toEqual({
+      diffs: [],
+      presentationMeta: {
+        version: PRESENTATION_META_VERSION,
+        kind: "diff",
+        dryRun: false,
+        warnings: { count: 0, codes: [] },
+      },
+    });
     expect(
       editCardModel(emptyEdit),
       "nothing to draw, so the generic row keeps the message",
@@ -131,7 +168,7 @@ describe("toolview decline-safety matrix (#249)", () => {
       label: "a",
       lines: [],
       totalLines: 0,
-      presentationMeta: { version: 1, kind: "read" },
+      presentationMeta: { version: PRESENTATION_META_VERSION, kind: "read" },
     });
     expect(
       readCardModel(emptyRead),

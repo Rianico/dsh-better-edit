@@ -13,7 +13,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export const PRESENTATION_META_VERSION = 1;
+export const PRESENTATION_META_VERSION = 2;
 
 export type PresentationKind = "diff" | "read";
 
@@ -22,17 +22,47 @@ export interface PresentationMeta {
   kind: PresentationKind;
 }
 
+/**
+ * One row of the diff the model received: the marker, the anchor when the tool served one for
+ * that row, and the content. A `fold` row hides lines rather than naming one, so its `text` is the
+ * whole rendered notice and it never carries an anchor.
+ */
+export type EditRowMarker = " " | "+" | "-" | "fold";
+
+export interface EditRow {
+  marker: EditRowMarker;
+  anchor?: string;
+  text: string;
+}
+
+/** The coded `[W_*]` notices the result carries, without opening the text. */
+export interface PresentationWarnings {
+  count: number;
+  codes: string[];
+}
+
+export interface EditPresentationMeta extends PresentationMeta {
+  kind: "diff";
+  dryRun: boolean;
+  warnings: PresentationWarnings;
+}
 export interface DiffHunk {
+  /** Workspace-relative path: the card's header chip, never the model's absolute form. */
   path: string;
+  /** Absolute form of the same file, for a link target the host may need. */
+  absolutePath: string;
   oldText: string | null;
   newText: string;
+  /** The rows the model received for this file, in render order. */
+  rows: EditRow[];
+  added: number;
+  removed: number;
 }
 
 export interface EditPresentation {
   diffs: DiffHunk[];
-  presentationMeta: PresentationMeta;
+  presentationMeta: EditPresentationMeta;
 }
-
 export interface ReadLine {
   number: number;
   text: string;
@@ -46,10 +76,18 @@ export interface ReadPresentation {
   presentationMeta: PresentationMeta;
 }
 
-export function buildEditPresentation(diffs: readonly DiffHunk[]): EditPresentation {
+export function buildEditPresentation(
+  diffs: readonly DiffHunk[],
+  input: { dryRun: boolean; warnings: readonly string[] },
+): EditPresentation {
   return {
     diffs: [...diffs],
-    presentationMeta: { version: PRESENTATION_META_VERSION, kind: "diff" },
+    presentationMeta: {
+      version: PRESENTATION_META_VERSION,
+      kind: "diff",
+      dryRun: input.dryRun,
+      warnings: summarizeWarnings(input.warnings),
+    },
   };
 }
 
@@ -68,6 +106,23 @@ export function buildReadPresentation(content: {
   };
 }
 
+const WARNING_CODE_RE = /\[(W_[A-Z0-9_]+)\]/g;
+
+/** Count the notices and collect their distinct codes; an uncoded notice still counts. */
+function summarizeWarnings(warnings: readonly string[]): PresentationWarnings {
+  const codes: string[] = [];
+  const seen = new Set<string>();
+  for (const warning of warnings) {
+    for (const match of warning.matchAll(WARNING_CODE_RE)) {
+      const code = match[1]!;
+      if (seen.has(code)) continue;
+      seen.add(code);
+      codes.push(code);
+    }
+  }
+  return { count: warnings.length, codes };
+}
+
 function narrowPresentationMeta(
   input: unknown,
   kind: PresentationKind,
@@ -80,13 +135,68 @@ function narrowPresentationMeta(
   return { version: PRESENTATION_META_VERSION, kind };
 }
 
-function narrowDiff(input: unknown): DiffHunk | undefined {
+function narrowWarnings(input: unknown): PresentationWarnings | undefined {
   if (!isRecord(input)) return undefined;
-  const { path, oldText, newText } = input;
-  if (typeof path !== "string") return undefined;
+  const { count, codes } = input;
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 0) return undefined;
+  if (!Array.isArray(codes)) return undefined;
+  const narrowed: string[] = [];
+  for (const code of codes) {
+    if (typeof code !== "string") return undefined;
+    narrowed.push(code);
+  }
+  return { count, codes: narrowed };
+}
+
+function narrowEditMeta(input: unknown): EditPresentationMeta | undefined {
+  if (!isRecord(input)) return undefined;
+  if (narrowPresentationMeta(input, "diff") === undefined) return undefined;
+  const meta = input.presentationMeta as Record<string, unknown>;
+  if (typeof meta.dryRun !== "boolean") return undefined;
+  const warnings = narrowWarnings(meta.warnings);
+  if (warnings === undefined) return undefined;
+  return { version: PRESENTATION_META_VERSION, kind: "diff", dryRun: meta.dryRun, warnings };
+}
+
+const EDIT_ROW_MARKERS: readonly string[] = [" ", "+", "-", "fold"];
+
+function narrowRow(input: unknown): EditRow | undefined {
+  if (!isRecord(input)) return undefined;
+  const { marker, anchor, text } = input;
+  if (typeof marker !== "string" || !EDIT_ROW_MARKERS.includes(marker)) return undefined;
+  if (anchor !== undefined && typeof anchor !== "string") return undefined;
+  if (typeof text !== "string") return undefined;
+  if (marker === "fold" && anchor !== undefined) return undefined;
+  return {
+    marker: marker as EditRowMarker,
+    ...(anchor === undefined ? {} : { anchor }),
+    text,
+  };
+}
+
+function narrowCount(input: unknown): number | undefined {
+  if (typeof input !== "number" || !Number.isInteger(input) || input < 0) return undefined;
+  return input;
+}
+
+function narrowDiff(input: unknown, dryRun: boolean): DiffHunk | undefined {
+  if (!isRecord(input)) return undefined;
+  const { path, absolutePath, oldText, newText, rows: rawRows, added, removed } = input;
+  if (typeof path !== "string" || typeof absolutePath !== "string") return undefined;
   if (oldText !== null && typeof oldText !== "string") return undefined;
   if (typeof newText !== "string") return undefined;
-  return { path, oldText, newText };
+  const rowsCount = narrowCount(added);
+  const removedCount = narrowCount(removed);
+  if (rowsCount === undefined || removedCount === undefined) return undefined;
+  if (!Array.isArray(rawRows)) return undefined;
+  const rows: EditRow[] = [];
+  for (const raw of rawRows) {
+    const row = narrowRow(raw);
+    if (row === undefined) return undefined;
+    if (dryRun && row.anchor !== undefined) return undefined;
+    rows.push(row);
+  }
+  return { path, absolutePath, oldText, newText, rows, added: rowsCount, removed: removedCount };
 }
 
 function narrowLine(input: unknown): ReadLine | undefined {
@@ -99,13 +209,13 @@ function narrowLine(input: unknown): ReadLine | undefined {
 
 export function narrowEditPresentation(input: unknown): EditPresentation | undefined {
   try {
-    const presentationMeta = narrowPresentationMeta(input, "diff");
+    const presentationMeta = narrowEditMeta(input);
     if (presentationMeta === undefined || !isRecord(input)) return undefined;
     const rawDiffs = input.diffs;
     if (!Array.isArray(rawDiffs)) return undefined;
     const diffs: DiffHunk[] = [];
     for (const raw of rawDiffs) {
-      const hunk = narrowDiff(raw);
+      const hunk = narrowDiff(raw, presentationMeta.dryRun);
       if (hunk === undefined) return undefined;
       diffs.push(hunk);
     }

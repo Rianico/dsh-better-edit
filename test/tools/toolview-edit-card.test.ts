@@ -16,14 +16,38 @@ import {
   declinesEditCard,
   editCardModel,
 } from "../../src/client/toolview.js";
+import { PRESENTATION_META_VERSION } from "../../src/presentation-meta.js";
+import type { DiffHunk } from "../../src/presentation-meta.js";
 
-const META_MARKER = { version: 1, kind: "diff" };
+const META_MARKER = {
+  version: PRESENTATION_META_VERSION,
+  kind: "diff",
+  dryRun: false,
+  warnings: { count: 0, codes: [] },
+};
 
-function editMeta(diffs: unknown[], kind: unknown = "diff", version: unknown = 1): unknown {
-  return { diffs, presentationMeta: { version, kind } };
+function editMeta(
+  diffs: unknown[],
+  kind: unknown = "diff",
+  version: unknown = PRESENTATION_META_VERSION,
+): unknown {
+  return { diffs, presentationMeta: { ...META_MARKER, version, kind } };
 }
 
-const ONE_HUNK = [{ path: "src/a.ts", oldText: "old\n", newText: "new\n" }];
+const ONE_HUNK: DiffHunk[] = [
+  {
+    path: "src/a.ts",
+    absolutePath: "/repo/src/a.ts",
+    oldText: "old\n",
+    newText: "new\n",
+    rows: [
+      { marker: "-", anchor: "Kd4m", text: "old" },
+      { marker: "+", anchor: "Rq7x", text: "new" },
+    ],
+    added: 1,
+    removed: 1,
+  },
+];
 
 describe("edit toolview card model (#247)", () => {
   it("registers the wire tool name with a lower shadowing priority", () => {
@@ -46,9 +70,29 @@ describe("edit toolview card model (#247)", () => {
   });
 
   it("maps the persisted diffs through unchanged", () => {
-    const diffs = [
-      { path: "src/a.ts", oldText: "a\nb\n", newText: "a\nc\n" },
-      { path: "src/b.ts", oldText: null, newText: "created\n" },
+    const diffs: DiffHunk[] = [
+      {
+        path: "src/a.ts",
+        absolutePath: "/repo/src/a.ts",
+        oldText: "a\nb\n",
+        newText: "a\nc\n",
+        rows: [
+          { marker: " ", anchor: "Kd4m", text: "a" },
+          { marker: "-", anchor: "Qz9t", text: "b" },
+          { marker: "+", anchor: "Rq7x", text: "c" },
+        ],
+        added: 1,
+        removed: 1,
+      },
+      {
+        path: "src/b.ts",
+        absolutePath: "/repo/src/b.ts",
+        oldText: null,
+        newText: "created\n",
+        rows: [{ marker: "+", anchor: "Vt2n", text: "created" }],
+        added: 1,
+        removed: 0,
+      },
     ];
     expect(editCardModel(editMeta(diffs))?.diffs).toEqual(diffs);
   });
@@ -56,7 +100,17 @@ describe("edit toolview card model (#247)", () => {
   it("passes an over-budget hunk through untouched so the host's Myers-256 fallback owns it", () => {
     const oldText = Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\n");
     const newText = Array.from({ length: 300 }, (_, i) => `LINE ${i}`).join("\n");
-    const diffs = [{ path: "src/big.ts", oldText, newText }];
+    const diffs: DiffHunk[] = [
+      {
+        path: "src/big.ts",
+        absolutePath: "/repo/src/big.ts",
+        oldText,
+        newText,
+        rows: [{ marker: "fold", text: " ..." }],
+        added: 300,
+        removed: 300,
+      },
+    ];
     const model = editCardModel(editMeta(diffs));
     expect(model?.diffs, "the card never re-diffs or re-tunes maxEditLength").toEqual(diffs);
     expect(model?.diffs[0]?.oldText).toBe(oldText);
@@ -64,7 +118,17 @@ describe("edit toolview card model (#247)", () => {
   });
 
   it("accepts the null-oldText create arm", () => {
-    const diffs = [{ path: "src/new.ts", oldText: null, newText: "hello\n" }];
+    const diffs: DiffHunk[] = [
+      {
+        path: "src/new.ts",
+        absolutePath: "/repo/src/new.ts",
+        oldText: null,
+        newText: "hello\n",
+        rows: [{ marker: "+", anchor: "Vt2n", text: "hello" }],
+        added: 1,
+        removed: 0,
+      },
+    ];
     expect(editCardModel(editMeta(diffs))?.diffs).toEqual(diffs);
     expect(declinesEditCard(editMeta(diffs))).toBe(false);
   });
@@ -77,8 +141,9 @@ describe("edit toolview card model (#247)", () => {
 
   it("declines unknown/future versions and malformed metadata without throwing", () => {
     const inputs: unknown[] = [
-      editMeta(ONE_HUNK, "diff", 2),
-      editMeta(ONE_HUNK, "read", 1),
+      editMeta(ONE_HUNK, "diff", 1),
+      editMeta(ONE_HUNK, "diff", 3),
+      editMeta(ONE_HUNK, "read"),
       {},
       null,
       undefined,
@@ -86,8 +151,10 @@ describe("edit toolview card model (#247)", () => {
       "diff",
       { diffs: ONE_HUNK },
       { presentationMeta: META_MARKER },
-      { diffs: [{ path: 1, oldText: null, newText: "x" }], presentationMeta: META_MARKER },
-      { diffs: [{ path: "a", oldText: 5, newText: "x" }], presentationMeta: META_MARKER },
+      { diffs: [{ ...ONE_HUNK[0], path: 1 }], presentationMeta: META_MARKER },
+      { diffs: [{ ...ONE_HUNK[0], oldText: 5 }], presentationMeta: META_MARKER },
+      { diffs: [{ ...ONE_HUNK[0], rows: "no" }], presentationMeta: META_MARKER },
+      { diffs: [ONE_HUNK[0]], presentationMeta: { ...META_MARKER, dryRun: "no" } },
     ];
     for (const input of inputs) {
       expect(() => editCardModel(input)).not.toThrow();
