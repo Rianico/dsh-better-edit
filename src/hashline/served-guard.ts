@@ -245,8 +245,9 @@ interface BareServedAnchorToken {
  * marker and trimming, is exactly an anchor served for this session and
  * file. The single leading `+`/`-`/space is a diff-marker tolerance, not
  * content: a marker-prefixed anchor still reports. Served-ness is the whole
- * content otherwise, so shape alone never reports and the repeated-content
- * case stays guidance-only. Never blocks, never rewrites, pure.
+ * signal: a bare short token is ordinary content otherwise, so shape alone
+ * never reports and the repeated-content case stays guidance-only. Never
+ * blocks, never rewrites, pure.
  */
 export function findBareServedAnchorTokens(
   lines: readonly string[],
