@@ -443,7 +443,7 @@ Cursor UNCHANGED (`0b1934c`).
 
 **ADR.** No amendment: the new tier adds a disjoint sibling predicate and changes no documented shape predicate (ADR-0022 §FU-5 documents the two existing tiers; ADR-0014's audience rule already covers a `MODEL` warning carrying a remedy).
 
-**Seed ledger.** v1.7.0 tag: the E4 guidance update added hash `6c78bfa11fb383cf9b9a07dba36d2c1f8f32cdcc18d7f0a7ba4d22a17b76f44a` to `EDIT_HISTORY` with fixture `test/fixtures/guidance-seeds/v1.7.0/edit.md`; parity re-pinned (`test/guidance-prompt-parity.test.ts` checks the live body against v1.7.0, the new refusal sentence, and the retired v1.6.0 body `e5f802e7…` as `refresh`).
+**Seed ledger.** v1.7.0 body: the E4 guidance update added the hash to `EDIT_HISTORY` with fixture `test/fixtures/guidance-seeds/v1.7.0/edit.md`; that hash was regenerated in place under #275 to `8702f0f3b08b8a5ddb5a91aef1d1f3a602e53837a45f701b8831f4e00cb8718c` (the old unreleased body was dropped, not double-labelled); parity re-pinned (`test/guidance-prompt-parity.test.ts` checks the live body against v1.7.0, the new refusal sentence, and the retired v1.6.0 body `e5f802e7…` as `refresh`).
 
 **Gate.** `npx vitest run test/guidance-prompt-parity.test.ts test/guidance-seed-history.test.ts` exit 0; `pnpm run typecheck && pnpm test && pnpm run build` exit 0; `python3 scripts/changelog-gate.py ticket` exit 0, `ledger` exit 1 (deferred stamp — the new entry is deliberately unstamped in-lane, `pr-land` stamps `(#PR)`; never force green).
 

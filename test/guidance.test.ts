@@ -69,7 +69,7 @@ const bullets = (lines: readonly string[]) => lines.map((line) => `- ${line}`).j
 /** The two-line divergence notice the resolver appends to a diverged override. */
 const DIVERGED_NOTICE = [
   "[USER] [W_PROMPT_DIVERGED]",
-  `Local guidance differs from the plugin defaults: follow it for style, but the live tool schema wins on any contradiction (anchors are ${HASH_LEN} chars; items take text or text_ref plus optional at) — refresh or delete this file to drop this notice.`,
+  `Local guidance differs from the plugin defaults: follow it for style, but the live tool schema wins on any contradiction (HASH anchors are ${HASH_LEN}-char; items take text or text_ref plus optional at) — refresh or delete this file to drop this notice.`,
 ].join("\n");
 
 /** Assert `text` carries the divergence notice at its very end. */
@@ -506,7 +506,7 @@ describe("resolveSection", () => {
       });
       expect(resolved.text).toContain("[USER] [W_PROMPT_DIVERGED]");
       expect(resolved.text).toContain("Local guidance differs");
-      expect(resolved.text).toContain(`anchors are ${HASH_LEN} chars`);
+      expect(resolved.text).toContain(`HASH anchors are ${HASH_LEN}-char`);
       expectDivergenceNotice(resolved.text);
     });
   });
