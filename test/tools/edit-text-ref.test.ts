@@ -48,6 +48,12 @@ async function anchorsOf(
   return rowAnchors(text);
 }
 
+function contextAnchorFor(message: string, content: string): string {
+  const row = message.split("\n").find((line) => line.endsWith(`│${content}`));
+  if (row === undefined) throw new Error(`no echo row for ${JSON.stringify(content)}`);
+  return row.split("│")[0]!.split(":").pop()!.trim();
+}
+
 describe("text_ref wire — exactly one payload", () => {
   it("folds a same-file copy reference", () => {
     expect(
@@ -452,6 +458,89 @@ describe("text_ref engine — same-file copy", () => {
         oldText: "a\nb\nc\nd\n",
         newText: "a\nb\nb\na\n",
       });
+    });
+  });
+
+  it("a malformed text_ref anchor rejects the batch envelope with item attribution and writes nothing", async () => {
+    await withTempFile("copy-batch-malformed.txt", "a\nb\nc\nd\n", async ({ cwd, path }) => {
+      const harness = setupIntegrationTest(cwd);
+      const anchors = await anchorsOf(harness, "copy-batch-malformed.txt");
+      let message = "";
+      try {
+        await harness.editTool.execute("copy", {
+          file: "copy-batch-malformed.txt",
+          edits: [
+            {
+              anchor_from: anchors[3]!,
+              anchor_to: anchors[3]!,
+              text_ref: { anchor_from: anchors[0]!, anchor_to: anchors[0]!, mode: "copy" },
+            },
+            {
+              anchor_from: anchors[2]!,
+              anchor_to: anchors[2]!,
+              text_ref: { anchor_from: "not a hash!!", anchor_to: anchors[1]!, mode: "copy" },
+            },
+          ],
+        });
+        expect.unreachable();
+      } catch (error) {
+        expect(error).toBeInstanceOf(DomainError);
+        expect((error as DomainError).code).toBe("E_BATCH_ABORT");
+        message = String((error as Error).message);
+      }
+      expect(message).toMatch(
+        /^\[TO MODEL\] \[E_BATCH_ABORT\] Batch rejected: 1 of 2 edits failed; nothing was written\.$/m,
+      );
+      expect(message).toContain("- edits[1] (copy-batch-malformed.txt) [E_MALFORMED_ANCHOR]:");
+      expect(await readFile(path, "utf-8")).toBe("a\nb\nc\nd\n");
+    });
+  });
+
+  it("a stale target refuses with rows and the retry works without a re-read", async () => {
+    await withTempFile("copy-stale-target.txt", "a\nb\nc\nd\n", async ({ cwd, path }) => {
+      const harness = setupIntegrationTest(cwd);
+      const first = getText(
+        await harness.readTool.execute("read", { path: "copy-stale-target.txt" }),
+      );
+      const targetFrom = anchorFor(first, "c");
+      const targetTo = anchorFor(first, "d");
+      const refFrom = anchorFor(first, "a");
+      const refTo = anchorFor(first, "b");
+      await writeFile(path, "a\nb\nc\nzzz\n", "utf-8");
+
+      let message = "";
+      try {
+        await harness.editTool.execute("copy", {
+          file: "copy-stale-target.txt",
+          edits: [
+            {
+              anchor_from: targetFrom,
+              anchor_to: targetTo,
+              text_ref: { anchor_from: refFrom, anchor_to: refTo, mode: "copy" },
+            },
+          ],
+        });
+        expect.unreachable();
+      } catch (error) {
+        message = String((error as Error).message);
+      }
+      expect(message).toContain("[E_STALE_ANCHOR]");
+      expect(message).toContain("│");
+      expect(await readFile(path, "utf-8")).toBe("a\nb\nc\nzzz\n");
+
+      const echoTargetFrom = contextAnchorFor(message, "c");
+      const echoTargetTo = contextAnchorFor(message, "zzz");
+      await harness.editTool.execute("retry", {
+        file: "copy-stale-target.txt",
+        edits: [
+          {
+            anchor_from: echoTargetFrom,
+            anchor_to: echoTargetTo,
+            text_ref: { anchor_from: refFrom, anchor_to: refTo, mode: "copy" },
+          },
+        ],
+      });
+      expect(await readFile(path, "utf-8")).toBe("a\nb\na\nb\n");
     });
   });
 });

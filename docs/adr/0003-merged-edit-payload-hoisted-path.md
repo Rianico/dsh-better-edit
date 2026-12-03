@@ -61,3 +61,5 @@ Engine semantics: the reference resolves in-turn against the live batch buffer t
 No store migration — `HASH_STORE_VERSION` stays 10. The engine seam keeps `replace_with` as the internal mutation vocabulary. The `edit` description, guidance and seeded `edit.md` gain the `text_ref` copy and refused-arm lines on top of E1 (guidance-only); the live tool still refuses unknown shapes at the dsh value-schema gate before the contract shape line.
 
 Consequences: a minor (1.5.0), not a major — E2 strictly widens admission (every E1-shaped item still validates), the sole caller adopts the schema at once, and nothing persisted migrates.
+
+Two-stage `file: ""` refusal: the live schema admits it (dsh value-schemas carry no `minLength`), so the contract fold refuses it with `E_BAD_PAYLOAD` naming the shape line.

@@ -274,6 +274,11 @@ function resolveSameFileCopy(args: {
       args.leaseSource,
       args.spanMode,
     );
+    const literalBypass = formatWarning("W_LITERAL_BYPASS", {});
+    for (const warning of probed.warnings ?? []) {
+      if (warning === literalBypass || args.warnings.includes(warning)) continue;
+      args.warnings.push(warning);
+    }
     const lines = splitLines(args.content);
     return collapseSpanToText(lines.slice(probed.range.startLine - 1, probed.range.endLine));
   } catch (error) {

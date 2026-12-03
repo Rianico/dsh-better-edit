@@ -298,7 +298,6 @@ export function sanitizePath(value: unknown): string | null {
 }
 
 /**
-/**
  * The one shape line an admission refusal appends (spec #214): the root keys the payload
  * contract accepts, then the item shape. Deliberately NOT the old canonical-payload paragraph
  * and NOT the submitted input — the model already knows what it sent.
