@@ -264,42 +264,6 @@ describe("text_ref engine — same-file copy", () => {
     });
   });
 
-  it("naming another file refuses with E_BAD_PAYLOAD and writes nothing", async () => {
-    await withTempFile("copy-main.txt", "a\nb\n", async ({ cwd, path }) => {
-      const harness = setupIntegrationTest(cwd);
-      await writeFile(`${cwd}/copy-other.txt`, "x\ny\n", "utf-8");
-      const anchors = await anchorsOf(harness, "copy-main.txt");
-      const other = await anchorsOf(harness, "copy-other.txt");
-      let message = "";
-      try {
-        await harness.editTool.execute("copy", {
-          file: "copy-main.txt",
-          edits: [
-            {
-              anchor_from: anchors[1]!,
-              anchor_to: anchors[1]!,
-              text_ref: {
-                anchor_from: other[0]!,
-                anchor_to: other[0]!,
-                file: "copy-other.txt",
-                mode: "copy",
-              },
-            },
-          ],
-        });
-        expect.unreachable();
-      } catch (error) {
-        expect(error).toBeInstanceOf(DomainError);
-        expect((error as DomainError).code).toBe("E_BAD_PAYLOAD");
-        message = String((error as Error).message);
-      }
-      expect(message).toContain("[E_BAD_PAYLOAD]");
-      expect(message).toContain("text_ref");
-      expect(await readFile(path, "utf-8")).toBe("a\nb\n");
-      expect(await readFile(`${cwd}/copy-other.txt`, "utf-8")).toBe("x\ny\n");
-    });
-  });
-
   it("mode cut refuses with E_BAD_PAYLOAD and writes nothing", async () => {
     await withTempFile("copy-cut.txt", "a\nb\nc\n", async ({ cwd, path }) => {
       const harness = setupIntegrationTest(cwd);

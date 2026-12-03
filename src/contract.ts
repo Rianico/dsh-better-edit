@@ -607,15 +607,14 @@ export const editTupleSchema = {
 export const textRefModeSchema = {
   type: "string",
   enum: ["copy", "cut"],
-  description:
-    '"copy" re-inserts the referenced span bytes; "cut" additionally retires them (refuses until E3)',
+  description: '"copy" re-inserts the referenced span bytes; "cut" additionally retires them',
 } as const;
 
 export const textRefFileDescription =
-  "Served file to read the span from (omit to reference this file; other files refuse until E3)";
+  "Served file to read the span from (omit to reference this file)";
 
 export const textRefDescription =
-  "{ anchor_from, anchor_to, file?, mode } — the bytes of a served span (same-file copy only; other files and cut refuse until E3)";
+  "{ anchor_from, anchor_to, file?, mode } — the bytes of a served span";
 
 export const textRefSchema = {
   type: "object",

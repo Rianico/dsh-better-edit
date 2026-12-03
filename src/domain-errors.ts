@@ -52,6 +52,8 @@ export type DomainErrorCode =
   | "E_UNDO_STALE"
   | "E_UNDO_UNAVAILABLE"
   | "E_UNDO_NOT_RECORDED"
+  | "E_UNDO_TRANSACTION_OPEN"
+  | "E_UNDO_REVERT_FAILED"
   | "E_UNKNOWN"
   | "E_LARGE_FILE"
   | "E_UNSERVED_RANGE"
@@ -227,6 +229,12 @@ export interface ErrorPayloadMap {
     batch?: boolean;
   };
   E_UNDO_NOT_RECORDED: {
+    path: string;
+  };
+  E_UNDO_TRANSACTION_OPEN: {
+    path: string;
+  };
+  E_UNDO_REVERT_FAILED: {
     path: string;
   };
   E_UNKNOWN: {
@@ -607,6 +615,22 @@ export const ERROR_REGISTRY: { [K in DomainErrorCode]: CodeSpec<ErrorPayloadMap[
       `The file no longer matches the recorded post-edit content, so the next undo_last_edit ` +
       `refuses as stale and keeps that history.`,
     remedy: "Re-read the file; the next undo_last_edit will refuse as stale and keep the history.",
+  },
+  E_UNDO_TRANSACTION_OPEN: {
+    audience: "MODEL",
+    format: ({ path }) =>
+      `Cannot undo on ${path}: its cut transaction is still open, so the paired files have not settled ` +
+      `and a single-file revert would split them. Nothing was written. ` +
+      `Retry the undo after the next edit converges the transaction.`,
+    remedy: "Retry the undo after the next edit converges the open transaction.",
+  },
+  E_UNDO_REVERT_FAILED: {
+    audience: "MODEL",
+    format: ({ path }) =>
+      `Undo of the cut transaction was interrupted: ${path} could not be restored while other ` +
+      `files of the transaction already were. No undo history was cleared; the files stay ` +
+      `half-reverted and the next edit repairs the transaction.`,
+    remedy: "Run any edit so repair converges the transaction, then retry the undo.",
   },
   E_UNDO_UNAVAILABLE: {
     audience: "MODEL",

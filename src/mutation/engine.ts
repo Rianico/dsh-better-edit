@@ -116,9 +116,12 @@ export interface PreparedItem {
   anchor_to: string;
   replace_with: string;
   /**
-   * Same-file span copy (E2): the referenced served span, resolved in-turn against the live
-   * buffer and submitted as this item's replacement through the text path's verification.
-   * A `file` naming another file and any `mode: "cut"` refuse before any write (E3).
+  /**
+   * Span copy/cut (E2 same-file copy; E3 foreign source): the referenced served span, resolved
+   * in-turn against the live buffer (same file) or read from the named file's served view
+   * (foreign `file`), and submitted as this item's replacement through the text path's
+   * verification. A same-file `mode: "cut"` refuses before any write; a foreign `cut` also
+   * deletes the span from its file under the ordered cut transaction (Mutation seam).
    */
   textRef?: { anchor_from: string; anchor_to: string; file?: string; mode: "copy" | "cut" };
   /** Resolved serving file for `textRef.file`; absent means the edited file. */
@@ -288,6 +291,91 @@ function resolveSameFileCopy(args: {
   }
 }
 
+/**
+ * True when this item's `text_ref` names another file (E3, #263): the span resolves from
+ * that file's served view instead of this call's live buffer. Same-file spellings (no `file`,
+ * or a `file` resolving to this file) stay on the E2 in-turn path.
+ */
+export function isForeignTextRef(item: PreparedItem, absolutePath: string): boolean {
+  return (
+    item.textRef !== undefined &&
+    item.textRefAbsolutePath !== undefined &&
+    item.textRefAbsolutePath !== absolutePath
+  );
+}
+
+/**
+ * Resolve a foreign-source `text_ref` (E3, #263) to the replacement bytes: the named file is
+ * read through the same load the edit path uses (`statVersion` → `readText` → `normFromText`
+ * → served verification), and the span is verified by a full `applyEdit` probe whose mutation
+ * is discarded — a stale or retired foreign span refuses with rows exactly like a stale target
+ * anchor. A span covering the whole file probes as a whole-file delete (`E_EMPTY_RANGE`) yet
+ * copies as the whole file, mirroring the same-file path. The bytes join exactly like the wire
+ * joins authored text (`collapseSpanToText`), so the foreign write is normalised like a local
+ * one when the target persists at its own effective ending.
+ */
+async function resolveForeignCopy(args: {
+  io: FileIO;
+  ref: NonNullable<PreparedItem["textRef"]>;
+  sourceAbsolutePath: string;
+  sourceDisplayPath: string;
+  sessionKey: string;
+  signal?: AbortSignal;
+  warnings: string[];
+  mode: EditMode | undefined;
+  spanMode: SpanMode;
+}): Promise<string> {
+  const perSessionRetired = await loadRetiredAnchors(args.sessionKey, args.sourceAbsolutePath);
+  const currentVersion = await args.io.statVersion(args.sourceAbsolutePath, args.signal);
+  const encodingHint = encodingHintAtVersion(args.sourceAbsolutePath, currentVersion);
+  const rawText = await args.io.readText(args.sourceAbsolutePath, args.signal, encodingHint);
+  const { normalized, fileHashes } = await normFromText({
+    absolutePath: args.sourceAbsolutePath,
+    rawText,
+    displayPath: args.sourceDisplayPath,
+    signal: args.signal,
+    retiredHashes: perSessionRetired,
+  });
+  const served = await loadServed(args.sessionKey, args.sourceAbsolutePath);
+  const servedCanons = await loadServedCanons(args.sessionKey, args.sourceAbsolutePath);
+  const leaseStore = await loadLeaseStore();
+  const leaseSource =
+    leaseStore === undefined
+      ? undefined
+      : makeLeaseSource(leaseStore, args.sessionKey, args.sourceAbsolutePath, normalized);
+  const probe = resEdit({
+    anchor_from: args.ref.anchor_from,
+    anchor_to: args.ref.anchor_to,
+    replace_with: "",
+  });
+  try {
+    const probed = applyEdit(
+      normalized,
+      probe,
+      args.signal,
+      fileHashes,
+      args.sourceDisplayPath,
+      served,
+      servedCanons,
+      perSessionRetired,
+      args.mode,
+      leaseSource,
+      args.spanMode,
+    );
+    const literalBypass = formatWarning("W_LITERAL_BYPASS", {});
+    for (const warning of probed.warnings ?? []) {
+      if (warning === literalBypass || args.warnings.includes(warning)) continue;
+      args.warnings.push(warning);
+    }
+    return collapseSpanToText(
+      splitLines(normalized).slice(probed.range.startLine - 1, probed.range.endLine),
+    );
+  } catch (error) {
+    if (error instanceof DomainError && error.code === "E_EMPTY_RANGE")
+      return collapseSpanToText(splitLines(normalized));
+    throw error;
+  }
+}
 export interface ApplyOneInput {
   content: string;
   hashes: string[];
@@ -967,14 +1055,15 @@ export async function runFileEdits(
   for (const item of items) {
     const ref = item.textRef;
     if (ref === undefined) continue;
-    if (ref.mode === "cut") {
+    const foreign =
+      item.textRefAbsolutePath !== undefined && item.textRefAbsolutePath !== absolutePath;
+    if (ref.mode === "cut" && !foreign) {
       failures.push({
         index: item.index,
         error: new DomainError("E_BAD_PAYLOAD", {
           message:
-            `edits[${item.index}] (${item.file}) "text_ref" with mode "cut" is not supported in this build: ` +
-            `only a same-file "copy" runs (foreign sources and "cut" land with the E3 cut transaction). ` +
-            `Resend with mode "copy" against this file. Nothing was written.`,
+            `edits[${item.index}] (${item.file}) "text_ref" with mode "cut" against this file is not supported: ` +
+            `a cut names another file and retires the span there. Nothing was written.`,
         }),
       });
     } else if (ref.file !== undefined && item.textRefAbsolutePath === undefined) {
@@ -983,21 +1072,7 @@ export async function runFileEdits(
         error: new DomainError("E_BAD_PAYLOAD", {
           message:
             `edits[${item.index}] (${item.file}) "text_ref" names another file ("${ref.file ?? ""}") ` +
-            `whose serving path was never resolved: only a same-file "copy" runs in this build ` +
-            `(foreign copy/cut land with E3). Nothing was written.`,
-        }),
-      });
-    } else if (
-      item.textRefAbsolutePath !== undefined &&
-      item.textRefAbsolutePath !== absolutePath
-    ) {
-      failures.push({
-        index: item.index,
-        error: new DomainError("E_BAD_PAYLOAD", {
-          message:
-            `edits[${item.index}] (${item.file}) "text_ref" names another file ("${ref.file ?? ""}"): ` +
-            `only a same-file "copy" runs in this build (foreign copy lands with E3). ` +
-            `Omit "file" to copy from this file. Nothing was written.`,
+            `whose serving path was never resolved. Nothing was written.`,
         }),
       });
     } else {
@@ -1073,21 +1148,34 @@ export async function runFileEdits(
     const retiredForItem = new Set([...perSessionRetired, ...Array.from(newlyRetired)]);
     let replaceWith = item.replace_with;
     if (item.textRef !== undefined) {
+      const foreign = isForeignTextRef(item, absolutePath);
       try {
-        replaceWith = resolveSameFileCopy({
-          ref: item.textRef,
-          content: currentContent,
-          hashes: currentHashes,
-          displayPath: item.file,
-          ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
-          warnings,
-          served,
-          servedCanons,
-          retired: retiredForItem,
-          mode: item.mode,
-          leaseSource,
-          spanMode,
-        });
+        replaceWith = foreign
+          ? await resolveForeignCopy({
+              io,
+              ref: item.textRef,
+              sourceAbsolutePath: item.textRefAbsolutePath!,
+              sourceDisplayPath: item.textRef.file ?? item.file,
+              sessionKey: opts.sessionKey,
+              ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+              warnings,
+              mode: item.mode,
+              spanMode,
+            })
+          : resolveSameFileCopy({
+              ref: item.textRef,
+              content: currentContent,
+              hashes: currentHashes,
+              displayPath: item.file,
+              ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+              warnings,
+              served,
+              servedCanons,
+              retired: retiredForItem,
+              mode: item.mode,
+              leaseSource,
+              spanMode,
+            });
       } catch (error) {
         if (error instanceof AnchorMismatchError || error instanceof ServedRejectionError) {
           return throwBatchRejection({
