@@ -204,7 +204,7 @@ describe("arch: domain-error registry", () => {
     for (const code of deferred) {
       expect(
         DEFERRED_PRODUCERS[code]!.trigger.holds(new Set()),
-        `${code} trigger no longer holds — the entry must be removed or reconciled`,
+        `${code} trigger no longer holds — reconcile DEFERRED_PRODUCERS in test/arch/domain-error-registry.test.ts (scanner rules live in test/support/arch-scan.ts)`,
       ).toBe(true);
       expect(
         produced.has(code),
@@ -426,7 +426,7 @@ describe("arch: domain-error registry", () => {
       ).toBe(true);
       expect(
         entry.trigger.holds(fired),
-        `${field} trigger no longer holds — the entry must be removed or reconciled`,
+        `${field} trigger no longer holds — reconcile DECLARATION_ONLY_FIELDS in test/arch/domain-error-registry.test.ts (scanner rules live in test/support/arch-scan.ts)`,
       ).toBe(true);
       expect(readersOfField(files, field), `${field} is no longer declaration-only`).toEqual([]);
     }

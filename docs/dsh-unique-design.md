@@ -403,7 +403,7 @@ and emits `fs/observed`, but never records served state, so it cannot authorize 
 
 - Same wire contract as the built-in; no new `encoding` parameter.
 - `view` never grants anchors.
-- `str_replace`/`insert` without a prior `view`/`read` fail loud with `E_BAD_PAYLOAD`.
+- `str_replace`/`insert` without a prior `view`/`read` fail loud with `E_BLIND_REPLACE`.
 - `create` defaults to UTF-8 without BOM.
 - Installed only when the preset composed the tool.
 

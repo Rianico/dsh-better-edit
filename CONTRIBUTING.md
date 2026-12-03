@@ -9,7 +9,10 @@
 
 ## Changelog
 
-`CHANGELOG.md` `## [Unreleased]` gated by `scripts/changelog-gate.py` in `changelog-check.yml` (a PR run reads the `Landing:` declaration from the PR body; the `main` run is the durable one); `release.yml` runs `scripts/changelog-unreleased.py clear` then `semantic-release` owns versioned sections. Do not hand-edit versioned sections. Commit a sync as a hidden type (e.g. `chore: sync changelog unreleased section`) so it mints no ledger entry. Hidden types `style|chore|refactor|test|build|ci` only appear when `!`/`BREAKING CHANGE`. Local read-only probe: `python3 scripts/changelog-unreleased.py check` (exit-only, never amends) — the pre-push guard is retired, so a stale `## [Unreleased]` is no longer auto-amended; curation replaced projection.
+`CHANGELOG.md` `## [Unreleased]` is a curated ledger gated by `scripts/changelog-gate.py` in `changelog-check.yml` (the PR run reads `Landing:` from the PR body; the `main` run is the durable floor). At release, `release.yml` retires baselines (`python scripts/changelog-gate.py ledger --update-baseline`) and `semantic-release` (`scripts/release-changelog.mjs`) promotes `## [Unreleased]` directly into the versioned section. Do not hand-edit versioned sections. Hidden types `style|chore|refactor|test|build|ci` only appear when `!`/`BREAKING CHANGE`.
+
+- **Local checks**: run `python3 scripts/changelog-gate.py ticket` (PR-free shape floor) and `python3 scripts/changelog-gate.py ledger` (baseline-aware ledger floor). Legacy `scripts/changelog-unreleased.py` is retired (curation replaced commit-subject projection; see [ADR-0024](docs/adr/0024-changelog-prepush-guard-retired-gate-owns-boundaries.md)).
+- **PR attribution**: leave new `## [Unreleased]` entries **unattributed** on feature/lane branches — never stamp an issue number `(#NN)` in-lane; `pr-land` auto-stamps the real PR number `(#PR)` after opening the PR.
 
 ## Release
 

@@ -384,3 +384,33 @@ Cursor UNCHANGED (`0b1934c`).
 **Gate.** `pnpm run typecheck && pnpm test && pnpm run build` exit 0 (248 files / 2589 tests). Prompt parity pins green; the retired v1.4.0 body (`79df738…`) classifies `refresh`.
 
 Cursor UNCHANGED (`0b1934c`).
+
+## Checkpoint history & targeted-port ledger (archived from `AGENTS.md`)
+
+Moved out of `AGENTS.md` on 2026-12-03 so turn-0 context stays lean; `AGENTS.md` keeps the live cursor SHA (`0b1934ccd39dbabcb97ea9957e84b08d730391e7`) and sync procedure, while this section preserves every prior checkpoint and targeted port verbatim.
+
+### Cursor checkpoints (newest first)
+
+- **2026-11-04** — cursor `0925f1a19555adbd7c1974af94d397154511451d` → `0b1934ccd39dbabcb97ea9957e84b08d730391e7` (upstream `chore(release): 2.5.0`, 19 commits) — lane `a245` dispositioned all 19 commits: eight triaged by ticket (`665a05d` #96 source-multiset undo counts, `8ad9a51`+`3e1f6dc` #97/ADR-0028 `retired` vocabulary, `a7bc3de` #98 CAND-9/CAND-3 adapted, `5dacf56`+`6b9faa6` #100 wire-shape pinned / typebox peer declined, `b0a3e30` #101 prebuilt bundle declined / manifest half pinned, `a0691f5` #102 release ledger declined), eleven dispositioned without absorption (docs, pi-lens bridges, dependency pins, merge/release commits). T4 (#99) PARKED-gated-on-D1-ruling. See §Sync 2026-11-04.
+- **2026-10-29** — cursor `b92e0ec81db0bbcf38849e2cacadb0b5ccb635e5` → `0925f1a19555adbd7c1974af94d397154511451d` (upstream `v2.3.0`, 4 commits — 3 semantic + 1 release) — lane `a230` absorbed `31d67d8`, `71e0107`, `ab06895` (`e98c62d`/`8eff495`/`fbac4e6`); `0925f1a` release bump not ported.
+- **2026-09-26** — cursor `00f8c34` → `b92e0ec81db0bbcf38849e2cacadb0b5ccb635e5` (`00f8c34..b92e0ec` scaffold/CI-only, no semantic absorption claimed) — FU follow-up conformance re-audit (`5fb9141..a2b211d`: FU-1..FU-8, including FU-6 overruling ADR-0023 to port `2334352` multi-window reads). See §Follow-up lane.
+- **2026-09-26** — `87a17eb..00f8c34` (`v1.6.0` → `v2.2.0-1-g00f8c34`, 33 commits) — v2 absorb on `map/absorb-v2` (T1–T6b line-identity rewrite, S1–S3 scaffold/CI, T7 docs, P0-61 #62/#63, ADR-0025).
+- **2026-09-05** — `7b9195851..87a17eb` (`v1.2.1` → `v1.6.0`, 64 commits) — absorbed as #45–#48 (`dd1a779`, `95c4703`, `e67f493`, `3918292`).
+- **2026-08-21** — `7b9195851037623484fe2840d081dab09f9f29d1` — dense post-edit `servedRows` (0.3.x fix).
+- **2026-08-20** — `6a9cefca6c6e7011f5a20f058f9e17e3375419da` → `c1f080048cc28c6b9cc5bb7ede2f3f572dc8b450` (`v1.1.4`, 54 commits) — absorbed as `v0.3.0` (ADRs 0002–0004, 0007–0008).
+
+### Targeted ports outside cursor `0b1934c` (newest first)
+
+- **2026-12-01 (`undo155`, #254–#258)**: upstream `b676aa7` (PR #370) — session-scoped, content-versioned undo (`HASH_STORE_VERSION = 10`, ADR-0060).
+- **2026-11-28 (`anchor4`, #240–#243)**: upstream `e23af4a0` + `f58a7483` (PR #49) — 4-char digit-reserved anchors seeded by `xxh32(canonicalAbsolutePath)`, `ANCHOR_GENERATION = 3` (ADR-0058).
+- **2026-11-26 (`cgate`, #232–#235)**: upstream `51cb819` (PR #280) — settled comment grammar + two-parser ratchet (`benchmark/**` ignored, `pi-lens-ignore` dropped, ADR-0056).
+- **2026-11-26 (`dsh152`, #152)**: upstream PR #362 — per-workspace store lifecycle slots and drain barrier (ADR-0057).
+- **2026-11-26 (`dshrwb-r1`, #153/#229/#230)**: upstream `c499b3b` (PR #361) — separate intrinsic 200 KiB line cap from remaining multi-window read budget.
+- **2026-11-25 (`unify-diagnosis`, #214–#219)**: upstream `958f874` (PR #349) — unified batch-rejection grammar & `throwBatchRejection` assembler (ADR-0046 amended).
+- **2026-11-25 (`debt-res`, #221–#223)**: upstream `cb50d94` (PR #322, ADR-0053 unserved-interior formatter), `7e9c982` (PR #340, ADR-0054 snapshot epoch fence), `af83291` (PR #316, ADR-0055 `served_session_meta` owns live state, v8 → v9).
+- **2026-11-24 (`i151`, #151)**: upstream `1ba3186` (PR #331) — pair duplicate diff lines by anchor identity (ADR-0048).
+- **2026-11-24 (`e147`, #168–#172)**: upstream `aa10e61` (PR #318) — effective EOL ladder, mixed-EOL read notice, and normalized undo (ADR-0047).
+- **2026-11-24 (`strict144`, #144)**: upstream `feeef35` (PR #309) — dual-mode `spanMode: hint | strict` verification & disclosure (ADR-0045).
+- **2026-11-23 (`i143`, #162)**: upstream `edc82c1` (PR #300) — neutral oversized-line read notice.
+- **2026-11-22 (`i140`/`i150`/`i142`/`i146`)**: upstream `5412d3f` (#150/ADR-0042), `47a04f7` (#142/ADR-0043), `9937e18` (#140), and focused `windows-smoke` CI job (#146/ADR-0044; upstream removal of Windows CI refused).
+- **2026-11-21 (`i135`, #137–#138)**: upstream `6675a47` (canon v4 trim-only, ADR-0040) and `a14fbc7` (raw-byte anchor identity, ADR-0041).
