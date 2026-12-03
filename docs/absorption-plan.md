@@ -407,6 +407,25 @@ Cursor UNCHANGED (`0b1934c`).
 
 **Fixture tags (provisional).** `v2.0.0/edit.md` pins the E1 body and `v1.5.0/edit.md` pins the E2 body; both tags are provisional while `## [Unreleased]` is unpromoted (semantic-release assigns the real version at promotion). Do not rename: fixtures are immutable and hash-pinned by `test/guidance-seed-history.test.ts`.
 
+## Targeted port 2026-12-03 — lane `econtract` (E3 #263): foreign `text_ref` cut as one ordered-commit transaction
+
+**Basis:** spec #260 E3 (`Rianico/dsh-better-edit#263`), porting-and-adapting upstream `pi-better-edit`'s correlated multi-file cut transaction (archived ADR-0028; `cut_intent`, `src/cut-repair.ts`) onto the downstream store and session-scoped undo. This is a **targeted port outside the absorbed cursor**: the cursor stays `0b1934ccd39dbabcb97ea9957e84b08d730391e7`.
+
+| Ticket         | Subject                                                                                                   | Downstream commits |
+| -------------- | --------------------------------------------------------------------------------------------------------- | ------------------ |
+| #263           | foreign `text_ref` copy/cut: ordered commit, durable intent, live-apply repair, correlated undo (v10→v11) | `9f9521e5`         |
+| #263 (records) | docs: CHANGELOG, divergence §10 (D-13/D-17/D-31/D-32), ADR-0061, this record                              | this section       |
+
+**What ports.** The wire admits a `text_ref` naming another served file and any `"cut"` (E2's refused arm is deleted for these shapes); the cut commits target-first (insert renamed before the source retires) under one shared `transaction_id`, with a durable `cut_intent(txn_id, target_path, direction, created_at)` row that repairs on the next live apply — previews skip repair and show the target-side insert only. Undo of a cut member is correlated across the transaction (`E_UNDO_TRANSACTION_OPEN` while the pair is open, `E_UNDO_REVERT_FAILED` on a defeated revert). Acceptance plus `error.code` refusal coverage (unserved/unknown source, stale source/target, cross-session anchors); README rows reconciled to the repair wording.
+
+**Downstream deviations.** No `raw_pre` column — the PRE candidate is the canonical serialization (`bom` + ending + content) at each member's own effective ending (ADR-0047); upstream's `raw_pre` byte capture and lossy-text admission guard are not ported. Store v10 → v11 in one forward copy. Undo stays session-scoped (ADR-0060): the correlation rides the session's own `file_undo` rows, and a single-file undo of a member refuses instead of splitting the pair.
+
+**Seed ledger.** UNCHANGED — E3 touches no guidance body (`git diff 83c13b74..HEAD --name-only` lists no guidance/prompts/seed file), so no new hash, no new fixture, no count-pin change; `test/guidance-prompt-parity.test.ts` + `test/guidance-seed-history.test.ts` pass (12 tests) on the untouched tree.
+
+**Gate.** `python3 scripts/changelog-gate.py ticket` exit 0; `ledger` exit 1 (deferred stamp — the new entry is deliberately unstamped in-lane, `pr-land` stamps `(#PR)`; never force green). Full `pnpm run verify` left to the code lane (records-only task).
+
+Cursor UNCHANGED (`0b1934c`).
+
 ## Checkpoint history & targeted-port ledger (archived from `AGENTS.md`)
 
 Moved out of `AGENTS.md` on 2026-12-03 so turn-0 context stays lean; `AGENTS.md` keeps the live cursor SHA (`0b1934ccd39dbabcb97ea9957e84b08d730391e7`) and sync procedure, while this section preserves every prior checkpoint and targeted port verbatim.
