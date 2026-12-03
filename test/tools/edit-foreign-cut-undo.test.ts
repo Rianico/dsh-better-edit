@@ -302,6 +302,7 @@ describe("text_ref foreign cut — correlated undo (E3, #263)", () => {
       store.deleteUndoPair(sourcePath, "test-session");
       const text = await undoText(harness, "shrunken-target.txt");
       expect(text).toContain("[E_UNDO_STALE]");
+      expect(text).toContain("the cut transaction is incomplete; nothing was written");
       expect(await readFile(path, "utf-8")).toBe(targetPost);
       expect(await readFile(sourcePath, "utf-8")).toBe(sourcePost);
     });
