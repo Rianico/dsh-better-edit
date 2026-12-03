@@ -86,6 +86,11 @@ export interface UndoRecord {
   migratedFrom?: string | null;
   /** 1 when the abandoned codec carried a BOM the UTF-8 revert cannot restore; null = not recorded. */
   migratedFromBOM?: number | null;
+  /**
+   * The E3 cut-correlation key (#263): the `transaction_id` shared by the member rows of one
+   * cut, null on every ordinary single-file row. Absent on a pre-v11 row (NULL is stored).
+   */
+  transactionId?: string | null;
 }
 
 /** The v7 undo row contract: legacy state plus the snapshot pin. */
@@ -107,6 +112,11 @@ export interface FileUndoRecord {
   migratedFrom?: string | null;
   /** Same pair property as `UndoRecord.migratedFromBOM`. */
   migratedFromBOM?: number | null;
+  /**
+   * The E3 cut-correlation key (#263): the `transaction_id` shared by the member rows of one
+   * cut, NULL on every ordinary single-file row and on every pre-v11 row.
+   */
+  transactionId?: string | null;
 }
 
 /**
@@ -130,6 +140,7 @@ interface FileUndoRow {
   migrated_from: string | null;
   migrated_from_bom: number | null;
   session_id: string | null;
+  transaction_id: string | null;
 }
 
 /**
@@ -151,6 +162,7 @@ function mapFileUndoRow(row: Record<string, unknown>): FileUndoRow {
   const migratedFrom = row["migrated_from"];
   const migratedFromBOM = row["migrated_from_bom"];
   const sessionId = row["session_id"];
+  const transactionId = row["transaction_id"];
   if (
     typeof content !== "string" ||
     typeof bom !== "string" ||
@@ -163,7 +175,8 @@ function mapFileUndoRow(row: Record<string, unknown>): FileUndoRow {
     !(preImageMixed === null || typeof preImageMixed === "number") ||
     !(migratedFrom === null || typeof migratedFrom === "string") ||
     !(migratedFromBOM === null || typeof migratedFromBOM === "number") ||
-    !(sessionId === null || typeof sessionId === "string")
+    !(sessionId === null || typeof sessionId === "string") ||
+    !(transactionId === null || typeof transactionId === "string")
   ) {
     throw new TypeError("invalid file_undo row shape");
   }
@@ -180,6 +193,7 @@ function mapFileUndoRow(row: Record<string, unknown>): FileUndoRow {
     migrated_from: migratedFrom,
     migrated_from_bom: migratedFromBOM,
     session_id: sessionId,
+    transaction_id: transactionId,
   };
 }
 
@@ -190,7 +204,10 @@ interface Prepared {
   fileUndoPruneOlderThan: (...params: SqlParams) => void;
   fileUndoUpsert: (...params: (string | number | null)[]) => void;
   fileUndoGet: (...params: SqlParams) => FileUndoRow | undefined;
+  fileUndoGetTransaction: (...params: SqlParams) => Record<string, unknown>[];
   fileUndoDelete: (...params: SqlParams) => void;
+  fileUndoDeleteTransaction: (...params: SqlParams) => void;
+  fileUndoDeleteTransactionRows: (...params: SqlParams) => void;
   fileUndoDeletePath: (...params: SqlParams) => void;
   servedMetaGet: (...params: SqlParams) => Record<string, unknown> | undefined;
   servedMetaUpsert: (...params: SqlParams) => void;
@@ -206,6 +223,9 @@ interface Prepared {
   servedMetaDeletePath: (...params: SqlParams) => void;
   servedMetaWipe: (...params: SqlParams) => void;
   servedMetaPruneOlderThan: (...params: SqlParams) => void;
+  cutIntentUpsert: (...params: (string | number | null)[]) => void;
+  cutIntentList: () => { txn_id: string; target_path: string; direction: string | null }[];
+  cutIntentDelete: (...params: SqlParams) => void;
 }
 
 /**
@@ -254,8 +274,24 @@ export interface HashStore {
   deleteUndoPair(path: string, sessionKey: string): void;
   /** Purge every session's undo row for a path — the seam for callers with no session in scope. */
   deleteUndoForPath(path: string): void;
+  /**
+   * The durable half-applied-cut marker (E3, #263): one row per open cut transaction. Written
+   * before the first rename, deleted after the last; a surviving row means the next live apply
+   * must converge the transaction (repair on the next live apply). `direction` is null on a forward cut.
+   */
+  writeCutIntent(txnId: string, targetPath: string, direction?: string | null): void;
+  /** Drop the durable marker once the transaction's last rename landed. */
+  deleteCutIntent(txnId: string): void;
+  /** Every open cut marker, oldest first — the repair seam. */
+  listCutIntents(): CutIntent[];
   /** The v7 undo row owned by one session (same healing contract as `getUndo`, plus the pin/stamp). */
   getFileUndo(path: string, sessionKey: string): FileUndoRecord | undefined;
+  /** Every member row of one cut transaction, oldest path first — the repair read. */
+  getUndoTransaction(txnId: string): CutTransactionMember[];
+  /** Drop one session's member rows of a cut transaction — the correlated-undo clear seam. */
+  deleteUndoTransaction(txnId: string, sessionKey: string): void;
+  /** Drop every member row of a cut transaction — the repair seam (repair has no session). */
+  deleteUndoTransactionRows(txnId: string): void;
   /** Delete every row family's entries for paths that no longer exist on disk. */
   pruneMissing(): Promise<void>;
   /**
@@ -265,6 +301,20 @@ export interface HashStore {
   vacuumSnapshots(): VacuumResult;
 }
 
+/** One durable half-applied-cut marker (E3, #263): the open transaction and its target. */
+export interface CutIntent {
+  txnId: string;
+  targetPath: string;
+  direction: string | null;
+}
+/**
+ * One member row of a correlated cut transaction (E3, #263): the undo row plus its path.
+ * Repair reads the whole transaction by `transaction_id` across sessions; an invalid row
+ * throws instead of healing, so repair keeps the intent rather than acting on partial evidence.
+ */
+export interface CutTransactionMember extends FileUndoRecord {
+  path: string;
+}
 /**
  * Served persistence — internal, owned by SessionView. Not part of the public HashStore API.
  * SessionView is the sole owner of the served merge invariant; HashStore is the persistence adapter.
@@ -474,10 +524,13 @@ function addColumnIfMissing(db: DatabaseSync, table: string, column: string, typ
 }
 
 /**
- * The one `file_undo` shape (v10): one row per `(session_id, path)`. The DDL and the rebuild copy
+ * The one `file_undo` shape (v11): one row per `(session_id, path)`. The DDL and the rebuild copy
  * list both derive from this field list, so a column cannot be created but never copied.
  * `session_id` stays nullable: SQLite treats NULLs as distinct in a composite primary key, so a
- * legacy `(NULL, path)` row survives unowned and no real session can match it.
+ * legacy `(NULL, path)` row survives unowned and no real session can match it. `transaction_id`
+ * is the E3 cut-correlation key (#263): NULL on every ordinary single-file row, shared by the
+ * member rows of one cut. There is no `raw_pre` downstream: the repaired PRE image is the
+ * existing canonical serialisation (`bom` + `ending` + `content`).
  */
 const FILE_UNDO_FIELDS: ReadonlyArray<readonly [string, string]> = [
   ["path", "TEXT NOT NULL"],
@@ -492,6 +545,7 @@ const FILE_UNDO_FIELDS: ReadonlyArray<readonly [string, string]> = [
   ["migrated_from", "TEXT"],
   ["migrated_from_bom", "INTEGER"],
   ["snapshot_hash", "TEXT"],
+  ["transaction_id", "TEXT"],
   ["updated_at", "INTEGER NOT NULL"],
 ];
 
@@ -503,12 +557,26 @@ const FILE_UNDO_DDL = "CREATE TABLE IF NOT EXISTS file_undo (" + FILE_UNDO_BODY 
 const FILE_UNDO_REBUILD_DDL = "CREATE TABLE file_undo_new (" + FILE_UNDO_BODY + ")";
 
 /**
+ * The durable half-applied-cut marker (v11, #263): one row per open cut transaction, naming the
+ * transaction and its target. `direction` is NULL on a forward cut; the intent writes, the repair
+ * pass, and the correlated undo all read this table (ADR-0061). v10 stores gain it by
+ * additive migration.
+ */
+const CUT_INTENT_DDL =
+  "CREATE TABLE IF NOT EXISTS cut_intent (" +
+  "txn_id TEXT NOT NULL PRIMARY KEY, " +
+  "target_path TEXT NOT NULL, " +
+  "direction TEXT, " +
+  "created_at INTEGER NOT NULL" +
+  ")";
+/**
  * v7 state tables. All additive (IF NOT EXISTS), owned by this build: a v6
  * process never names them, so a version flap cannot cost v7 anything.
  */
 function ensureV7Tables(db: DatabaseSync): void {
   ensureLineageTables(db);
   db.exec(FILE_UNDO_DDL);
+  db.exec(CUT_INTENT_DDL);
   db.exec(
     "CREATE TABLE IF NOT EXISTS served_session_meta (" +
       "session_id TEXT NOT NULL, " +
@@ -617,8 +685,10 @@ function ensureSchema(db: DatabaseSync): void {
   addColumnIfMissing(db, "file_undo", "migrated_from", "TEXT");
   addColumnIfMissing(db, "file_undo", "migrated_from_bom", "INTEGER");
   addColumnIfMissing(db, "file_undo", "session_id", "TEXT");
+  addColumnIfMissing(db, "file_undo", "transaction_id", "TEXT");
   if (!fileUndoKeyedBySession(db)) rebuildFileUndoTable(db);
   db.exec("CREATE INDEX IF NOT EXISTS idx_file_undo_path ON file_undo (path)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_file_undo_transaction_id ON file_undo (transaction_id)");
   const servedColumns = db.prepare("PRAGMA table_info(served)").all() as {
     name: string;
   }[];
@@ -724,14 +794,14 @@ function anchorStamp(): string {
 /**
  * The open-time reclaim of anchor-bearing state minted under a foreign identity generation (#138).
  *
- * Runs AFTER `migrateForward`, and never inside the migration transaction: this is key-prefix
- * housekeeping, not a schema step, and it must stay idempotent on every open. There is NO schema
- * change and NO per-row generation column — every v7 row family that carries anchors is keyed by a
- * snapshot key, so "not under the current prefix" IS the marker.
+ * Runs AFTER `migrateForward`, never inside its transaction: key-prefix housekeeping, idempotent
+ * on every open. No schema change, no per-row generation column — anchor-bearing rows are keyed
+ * by snapshot key, so "not under the current prefix" IS the marker. Retention only, never validity
+ * (see `src/snapshot-store/epoch.ts`, ADR-0054).
  *
- * Retention only, never validity: the sweep keeps the FULL-epoch prefix (`${CANON_VERSION}:${ANCHOR_GENERATION}:`),
- * and a row that outlives it — one a concurrent mixed-version writer mints after this open — is still
- * refused as evidence by every reuse seam (`src/snapshot-store/epoch.ts`, ADR-0054).
+ * `cut_intent` carries no epoch, but its `file_undo` members do and are reclaimed wholesale; a
+ * memberless intent is epoch-free correlation state with no repair evidence, so the sweep clears
+ * it here and repair owns only live-epoch orphans.
  */
 function sweepForeignAnchorGeneration(db: DatabaseSync): void {
   const stamp = anchorStamp();
@@ -753,6 +823,7 @@ function sweepForeignAnchorGeneration(db: DatabaseSync): void {
     db.prepare("DELETE FROM file_undo WHERE snapshot_hash IS NULL OR snapshot_hash NOT LIKE ?").run(
       prefix,
     );
+    db.prepare("DELETE FROM cut_intent").run();
     db.prepare(
       "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).run(ANCHOR_STAMP_KEY, stamp);
@@ -790,13 +861,30 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
   );
   const fileUndoPruneOlderThanStmt = db.prepare("DELETE FROM file_undo WHERE updated_at < ?");
   const fileUndoUpsertStmt = db.prepare(
-    "INSERT INTO file_undo (path, session_id, content, bom, ending, hashes, result_content, effective_ending, pre_image_mixed, migrated_from, migrated_from_bom, snapshot_hash, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-      "ON CONFLICT(session_id, path) DO UPDATE SET session_id = excluded.session_id, content = excluded.content, bom = excluded.bom, ending = excluded.ending, hashes = excluded.hashes, result_content = excluded.result_content, effective_ending = excluded.effective_ending, pre_image_mixed = excluded.pre_image_mixed, migrated_from = excluded.migrated_from, migrated_from_bom = excluded.migrated_from_bom, snapshot_hash = excluded.snapshot_hash, updated_at = excluded.updated_at",
+    "INSERT INTO file_undo (path, session_id, content, bom, ending, hashes, result_content, effective_ending, pre_image_mixed, migrated_from, migrated_from_bom, snapshot_hash, transaction_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(session_id, path) DO UPDATE SET session_id = excluded.session_id, content = excluded.content, bom = excluded.bom, ending = excluded.ending, hashes = excluded.hashes, result_content = excluded.result_content, effective_ending = excluded.effective_ending, pre_image_mixed = excluded.pre_image_mixed, migrated_from = excluded.migrated_from, migrated_from_bom = excluded.migrated_from_bom, snapshot_hash = excluded.snapshot_hash, transaction_id = excluded.transaction_id, updated_at = excluded.updated_at",
   );
   const fileUndoGetStmt = db.prepare(
-    "SELECT content, bom, ending, hashes, result_content, snapshot_hash, updated_at, effective_ending, pre_image_mixed, migrated_from, migrated_from_bom, session_id FROM file_undo WHERE session_id = ? AND path = ?",
+    "SELECT content, bom, ending, hashes, result_content, snapshot_hash, updated_at, effective_ending, pre_image_mixed, migrated_from, migrated_from_bom, session_id, transaction_id FROM file_undo WHERE session_id = ? AND path = ?",
+  );
+  const fileUndoGetTransactionStmt = db.prepare(
+    "SELECT path, content, bom, ending, hashes, result_content, snapshot_hash, updated_at, effective_ending, pre_image_mixed, migrated_from, migrated_from_bom, session_id, transaction_id FROM file_undo WHERE transaction_id = ? ORDER BY path",
   );
   const fileUndoDelStmt = db.prepare("DELETE FROM file_undo WHERE session_id = ? AND path = ?");
+  const fileUndoDelTransactionStmt = db.prepare(
+    "DELETE FROM file_undo WHERE transaction_id = ? AND session_id = ?",
+  );
+  const fileUndoDelTransactionRowsStmt = db.prepare(
+    "DELETE FROM file_undo WHERE transaction_id = ?",
+  );
+  const cutIntentUpsertStmt = db.prepare(
+    "INSERT INTO cut_intent (txn_id, target_path, direction, created_at) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT(txn_id) DO UPDATE SET target_path = excluded.target_path, direction = excluded.direction, created_at = excluded.created_at",
+  );
+  const cutIntentListStmt = db.prepare(
+    "SELECT txn_id, target_path, direction FROM cut_intent ORDER BY created_at",
+  );
+  const cutIntentDelStmt = db.prepare("DELETE FROM cut_intent WHERE txn_id = ?");
   const fileUndoDelPathStmt = db.prepare("DELETE FROM file_undo WHERE path = ?");
   const servedMetaGetStmt = db.prepare(
     "SELECT hashes, reported, retired, canons, cards FROM served_session_meta WHERE session_id = ? AND file_path = ?",
@@ -859,14 +947,42 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
       const row = fileUndoGetStmt.get(...params);
       return row === undefined ? undefined : mapFileUndoRow(row);
     },
+    fileUndoGetTransaction: (...params) =>
+      fileUndoGetTransactionStmt.all(...params) as Record<string, unknown>[],
     fileUndoDelete: (...params) => {
       withBusyRetry(() => {
         fileUndoDelStmt.run(...params);
       });
     },
+    fileUndoDeleteTransaction: (...params) => {
+      withBusyRetry(() => {
+        fileUndoDelTransactionStmt.run(...params);
+      });
+    },
+    fileUndoDeleteTransactionRows: (...params) => {
+      withBusyRetry(() => {
+        fileUndoDelTransactionRowsStmt.run(...params);
+      });
+    },
     fileUndoDeletePath: (...params) => {
       withBusyRetry(() => {
         fileUndoDelPathStmt.run(...params);
+      });
+    },
+    cutIntentUpsert: (...params) => {
+      withBusyRetry(() => {
+        cutIntentUpsertStmt.run(...params);
+      });
+    },
+    cutIntentList: () =>
+      cutIntentListStmt.all() as {
+        txn_id: string;
+        target_path: string;
+        direction: string | null;
+      }[],
+    cutIntentDelete: (...params) => {
+      withBusyRetry(() => {
+        cutIntentDelStmt.run(...params);
       });
     },
     servedMetaGet: (...params) =>
@@ -994,6 +1110,7 @@ function makeDomainStore(
         record.migratedFrom ?? null,
         record.migratedFromBOM ?? null,
         record.snapshotHash,
+        record.transactionId ?? null,
         stamp,
       );
     });
@@ -1027,6 +1144,7 @@ function makeDomainStore(
         migratedFrom: row.migrated_from,
         migratedFromBOM: row.migrated_from_bom,
         ...(typeof row.session_id === "string" ? { sessionId: row.session_id } : {}),
+        ...(typeof row.transaction_id === "string" ? { transactionId: row.transaction_id } : {}),
       };
     } catch (error) {
       const healable = error instanceof TypeError || error instanceof SyntaxError;
@@ -1100,10 +1218,38 @@ function makeDomainStore(
         preImageMixed: record.preImageMixed ?? null,
         migratedFrom: record.migratedFrom ?? null,
         migratedFromBOM: record.migratedFromBOM ?? null,
+        ...(record.transactionId === undefined ? {} : { transactionId: record.transactionId }),
       };
     },
     getFileUndo(path, sessionKey) {
       return loadFileUndo(path, sessionKey);
+    },
+    getUndoTransaction(txnId) {
+      return stmts.fileUndoGetTransaction(txnId).map((row) => {
+        const parsed = JSON.parse(row["hashes"] as string);
+        if (!isValidHashList(parsed)) throw new TypeError("invalid file_undo row shape");
+        const path = row["path"];
+        if (typeof path !== "string") throw new TypeError("invalid file_undo row shape");
+        const mapped = mapFileUndoRow(row);
+        return {
+          path,
+          content: mapped.content,
+          bom: mapped.bom,
+          ending: mapped.ending,
+          hashes: parsed as string[],
+          resultContent: mapped.result_content,
+          snapshotHash: mapped.snapshot_hash,
+          updatedAt: mapped.updated_at,
+          effectiveEnding: mapped.effective_ending,
+          preImageMixed: mapped.pre_image_mixed,
+          migratedFrom: mapped.migrated_from,
+          migratedFromBOM: mapped.migrated_from_bom,
+          ...(typeof mapped.session_id === "string" ? { sessionId: mapped.session_id } : {}),
+          ...(typeof mapped.transaction_id === "string"
+            ? { transactionId: mapped.transaction_id }
+            : {}),
+        };
+      });
     },
     writeUndo(path, record) {
       writeUndoImpl(path, record);
@@ -1115,6 +1261,33 @@ function makeDomainStore(
       withUndoTxn(() => {
         stmts.fileUndoDeletePath(path);
       });
+    },
+    deleteUndoTransaction(txnId, sessionKey) {
+      withUndoTxn(() => {
+        stmts.fileUndoDeleteTransaction(txnId, sessionKey);
+      });
+    },
+    deleteUndoTransactionRows(txnId) {
+      withUndoTxn(() => {
+        stmts.fileUndoDeleteTransactionRows(txnId);
+      });
+    },
+    writeCutIntent(txnId, targetPath, direction) {
+      withUndoTxn(() => {
+        stmts.cutIntentUpsert(txnId, targetPath, direction ?? null, Date.now());
+      });
+    },
+    deleteCutIntent(txnId) {
+      withUndoTxn(() => {
+        stmts.cutIntentDelete(txnId);
+      });
+    },
+    listCutIntents() {
+      return stmts.cutIntentList().map((row) => ({
+        txnId: row.txn_id,
+        targetPath: row.target_path,
+        direction: row.direction,
+      }));
     },
 
     getServed(sessionKey, path) {

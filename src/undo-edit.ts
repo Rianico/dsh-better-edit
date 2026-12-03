@@ -47,8 +47,12 @@ export interface UndoEntry {
    * seam took the verdict on the non-faithful legacy arm — never recomputed here.
    */
   migration?: EncodingMigration;
+  /**
+   * The E3 cut-correlation key (#263): the `transaction_id` shared by the member rows of one
+   * cut. Absent (never invented) on every ordinary single-file row.
+   */
+  transactionId?: string;
 }
-
 /**
  * A stored ending narrowed to the type the restore can spell: anything else (including NULL from a
  * pre-#171 row) is "not recorded" and falls back to `originalEnding` at the call site.
@@ -85,7 +89,19 @@ export async function saveUndo(
       migratedFromBOM: entry.migration === undefined ? undefined : entry.migration.hasBOM ? 1 : 0,
       snapshotHash: snapshotHashFor(entry.content),
       sessionId: sessionKey,
+      ...(entry.transactionId === undefined ? {} : { transactionId: entry.transactionId }),
     });
+    const supersededTxn =
+      typeof previous?.transactionId === "string" ? previous.transactionId : undefined;
+    if (supersededTxn !== undefined && supersededTxn !== entry.transactionId) {
+      try {
+        const store = await loadHashStore();
+        store.deleteUndoTransactionRows(supersededTxn);
+        store.deleteCutIntent(supersededTxn);
+      } catch (clearError) {
+        console.error("Failed to clear the superseded cut transaction:", clearError);
+      }
+    }
   } catch (error) {
     console.error("Failed to persist undo entry:", error);
     return { persisted: false, restore: async () => undefined };
@@ -137,6 +153,9 @@ export async function getUndo(path: string, sessionKey: string): Promise<UndoEnt
       ...(migration === undefined ? {} : { migration }),
       hashes: record.hashes,
       resultContent: record.resultContent,
+      ...(record.transactionId === undefined || record.transactionId === null
+        ? {}
+        : { transactionId: record.transactionId }),
     };
   } catch (error) {
     console.error("Failed to load undo entry:", error);

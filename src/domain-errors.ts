@@ -52,6 +52,8 @@ export type DomainErrorCode =
   | "E_UNDO_STALE"
   | "E_UNDO_UNAVAILABLE"
   | "E_UNDO_NOT_RECORDED"
+  | "E_UNDO_TRANSACTION_OPEN"
+  | "E_UNDO_REVERT_FAILED"
   | "E_UNKNOWN"
   | "E_LARGE_FILE"
   | "E_UNSERVED_RANGE"
@@ -220,7 +222,7 @@ export interface ErrorPayloadMap {
   };
   E_UNDO_STALE: {
     path: string;
-    reason?: "deleted" | "modified";
+    reason?: "deleted" | "modified" | "incomplete";
   };
   E_UNDO_UNAVAILABLE: {
     path: string;
@@ -228,6 +230,14 @@ export interface ErrorPayloadMap {
   };
   E_UNDO_NOT_RECORDED: {
     path: string;
+    transaction?: boolean;
+  };
+  E_UNDO_TRANSACTION_OPEN: {
+    path: string;
+  };
+  E_UNDO_REVERT_FAILED: {
+    path: string;
+    landed?: boolean;
   };
   E_UNKNOWN: {
     errorName: string;
@@ -597,16 +607,42 @@ export const ERROR_REGISTRY: { [K in DomainErrorCode]: CodeSpec<ErrorPayloadMap[
     format: ({ path, reason }) =>
       reason === "deleted"
         ? `Cannot undo on ${path}: the file no longer exists; nothing was written.`
-        : `Cannot undo on ${path}: the file changed since your last edit; nothing was written.`,
+        : reason === "incomplete"
+          ? `Cannot undo on ${path}: the cut transaction is incomplete; nothing was written.`
+          : `Cannot undo on ${path}: the file changed since your last edit; nothing was written.`,
   },
   E_UNDO_NOT_RECORDED: {
     audience: "MODEL",
-    format: ({ path }) =>
-      `Reverted ${path} on disk, but the hash store could not record the revert — the previous ` +
-      `undo history is still in place and the stored snapshot still describes the pre-revert file. ` +
-      `The file no longer matches the recorded post-edit content, so the next undo_last_edit ` +
-      `refuses as stale and keeps that history.`,
+    format: ({ path, transaction }) =>
+      transaction === true
+        ? `Reverted ${path} on disk, but the hash store could not clear the cut transaction — the ` +
+          `transaction rows and revert intent are still in place. The files no longer match the ` +
+          `recorded post-edit content, so the next undo_last_edit refuses and keeps that history.`
+        : `Reverted ${path} on disk, but the hash store could not record the revert — the previous ` +
+          `undo history is still in place and the stored snapshot still describes the pre-revert file. ` +
+          `The file no longer matches the recorded post-edit content, so the next undo_last_edit ` +
+          `refuses as stale and keeps that history.`,
     remedy: "Re-read the file; the next undo_last_edit will refuse as stale and keep the history.",
+  },
+  E_UNDO_TRANSACTION_OPEN: {
+    audience: "MODEL",
+    format: ({ path }) =>
+      `Cannot undo on ${path}: its cut transaction is still open, so the paired files have not settled ` +
+      `and a single-file revert would split them. Nothing was written. ` +
+      `Retry the undo after the next edit converges the transaction.`,
+    remedy: "Retry the undo after the next edit converges the open transaction.",
+  },
+  E_UNDO_REVERT_FAILED: {
+    audience: "MODEL",
+    format: ({ path, landed }) =>
+      landed === false
+        ? `Undo of the cut transaction was interrupted: ${path} could not be restored before any ` +
+          `file of the transaction was restored. No undo history was cleared; the files stay ` +
+          `unreverted and the next edit repairs the transaction.`
+        : `Undo of the cut transaction was interrupted: ${path} could not be restored while other ` +
+          `files of the transaction already were. No undo history was cleared; the files stay ` +
+          `half-reverted and the next edit repairs the transaction.`,
+    remedy: "Run any edit so repair converges the transaction, then retry the undo.",
   },
   E_UNDO_UNAVAILABLE: {
     audience: "MODEL",

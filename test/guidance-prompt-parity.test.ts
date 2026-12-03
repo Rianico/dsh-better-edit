@@ -7,20 +7,21 @@ import { KNOWN_HISTORICAL_SEEDS } from "../src/guidance/seed-history.js";
 import { EDIT_GUIDANCE } from "../src/prompts.js";
 
 /**
- * E2 (#262): the seeded `edit.md` body states the flat contract plus the same-file
- * `text_ref` copy and its refused arm, on top of the E1 bullets, and the body
- * that shipped before it is a `refresh` seed (not a user customization).
+ * E3 (#263; spec #260): the seeded `edit.md` body states the admitted E3
+ * contract — foreign-source `text_ref` copy/cut plus the ordered cut
+ * transaction with per-file atomicity — on top of the E1/E2 bullets, and the
+ * E2 body that shipped before it is a `refresh` seed (not a user customization).
  */
 
 const bullets = (lines: readonly string[]): string => lines.map((line) => `- ${line}`).join("\n");
 const BODY = [EDIT_GUIDANCE.intro, "", bullets(EDIT_GUIDANCE.lines)].join("\n");
 
-const V150 = readFileSync(
-  fileURLToPath(new URL("./fixtures/guidance-seeds/v1.5.0/edit.md", import.meta.url)),
+const V160 = readFileSync(
+  fileURLToPath(new URL("./fixtures/guidance-seeds/v1.6.0/edit.md", import.meta.url)),
   "utf-8",
 );
 const RETIRED = readFileSync(
-  fileURLToPath(new URL("./fixtures/guidance-seeds/v1.4.0/edit.md", import.meta.url)),
+  fileURLToPath(new URL("./fixtures/guidance-seeds/v1.5.0/edit.md", import.meta.url)),
   "utf-8",
 );
 
@@ -28,9 +29,14 @@ describe("edit prompt parity — the flat contract", () => {
   it("states the item shape, payloads, placement, and serving producers", () => {
     expect(BODY).toContain("{ anchor_from, anchor_to, text | text_ref, at? }");
     expect(BODY).toContain("exactly one payload");
-    expect(BODY).toContain("`text_ref` copies a span served for this file");
-    expect(BODY).toContain('`mode` is required and only `"copy"` runs');
-    expect(BODY).toContain("refuses with `E_BAD_PAYLOAD`");
+    expect(BODY).toContain("`text_ref` names a served span");
+    expect(BODY).toContain('`mode` `"copy"` or `"cut"`');
+    expect(BODY).toContain("name another served file for a foreign span");
+    expect(BODY).toContain('A same-file `"cut"` refuses with `E_BAD_PAYLOAD`');
+    expect(BODY).toContain("a foreign `cut` commits as one ordered transaction");
+    expect(BODY).toContain("duplicates the span at both files instead of losing it");
+    expect(BODY).toContain("No cross-file atomicity is claimed");
+    expect(BODY).toContain("reverts every member of the pair or none");
     expect(BODY).toMatch(/"before"`\/`"after"` splice/);
     expect(BODY).toContain("`read`, `write`, or a diff");
     expect(BODY).toContain("`replace_with` item is refused");
@@ -38,15 +44,15 @@ describe("edit prompt parity — the flat contract", () => {
     expect(BODY).not.toContain("text is the only payload");
     expect(BODY).not.toContain("bash view");
   });
-  it("the live body matches the v1.5.0 fixture (drift fails CI)", () => {
-    expect(seedHash(V150)).toBe(seedHash(BODY));
+  it("the live body matches the v1.6.0 fixture (drift fails CI)", () => {
+    expect(seedHash(V160)).toBe(seedHash(BODY));
   });
 });
 
 describe("edit prompt parity — the seed ledger", () => {
   it("retires the previous default as a refresh seed", () => {
     const retiredHash = seedHash(RETIRED);
-    expect(retiredHash).toBe("79df738b3424e7ebd5b9bbe596a7bbffbf3b4827cdb611abd33b9b22a842eefa");
+    expect(retiredHash).toBe("8937f9d4a06f7a59e1e87cd8570dd4a75324df49cfacfd5c179218f2f97b8c69");
     expect(KNOWN_HISTORICAL_SEEDS["standard/edit.md"]).toContain(retiredHash);
     expect(
       decideSeededFile({

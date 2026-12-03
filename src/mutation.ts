@@ -21,8 +21,8 @@ import { canon } from "./hashline/hash-assign.js";
 import type { LineEnding } from "./edit-diff.js";
 import { recordServedTruncated, retireAnchors } from "./session-view.js";
 import { abortIf, splitLines } from "./utils.js";
-import { runFileEdits } from "./mutation/engine.js";
-import type { PreparedItem } from "./mutation/engine.js";
+import { runFileEdits, isForeignTextRef } from "./mutation/engine.js";
+import type { FileEditResult, PreparedItem } from "./mutation/engine.js";
 import { saveUndo } from "./undo-edit.js";
 import { restoreEndings } from "./edit-diff.js";
 import { buildBatchResult } from "./edit-response.js";
@@ -34,6 +34,9 @@ import { resolveEncodingMigrationConsent } from "./encoding-consent.js";
 import type { EncodingMigrationConsent } from "./encoding-consent.js";
 import { loadConfig } from "./store-config.js";
 
+import { loadHashStore } from "./hash-store.js";
+import { repairCutIntents } from "./cut-repair.js";
+import { randomUUID } from "node:crypto";
 interface UndoWriteFile {
   absolutePath: string;
   displayPath: string;
@@ -200,6 +203,166 @@ export async function persistUndoAndWrite(opts: PersistWriteOptions): Promise<Ap
   return appliedMigrations;
 }
 
+/** The `commitFile` shape for one committed member, from its computed result. */
+function commitFileFor(result: FileEditResult): UndoWriteFile {
+  return {
+    absolutePath: result.absolutePath,
+    displayPath: result.displayPath,
+    originalNormalized: result.originalNormalized,
+    bom: result.bom,
+    originalEnding: result.originalEnding,
+    effectiveEnding: result.effectiveEnding,
+    preImageMixed: result.preImageMixed,
+    originalHashes: result.originalHashes,
+    result: result.result,
+  };
+}
+
+/**
+ * Test hooks for the ordered cut commit (E3, #263): the crash-window test fails a
+ * write between two renames through these, so the seam — not the production path — owns
+ * the interleave. Production callers never pass hooks.
+ */
+export interface CutTransactionHooks {
+  onBeforeFirstCutWrite?: () => Promise<void>;
+  onCutBetweenWrites?: (writtenAbsolutePath: string) => Promise<void>;
+}
+
+/**
+ * The foreign-source cut as one correlated transaction (E3, #263 — port of upstream
+ * `runCutTransaction` by symbol: no `raw_pre` downstream; PRE is `bom`+`ending`+`content`).
+ * ORDERED COMMIT: the target insert renames BEFORE any source retirement, so a crash in
+ * the window duplicates the span (recoverable), never loses it. The member undo rows
+ * (one shared `transaction_id`) plus ONE `cut_intent` row land before the first rename;
+ * the intent drops after the last. A failed write reports failure — written members and
+ * the open intent stay for the next live apply to converge (repair on the next live apply).
+ */
+export async function commitCutTransaction(opts: {
+  io: FileIO;
+  /** ORDERED members: the target insert first, then each retired source. */
+  files: UndoWriteFile[];
+  exec: ToolExecution;
+  sandbox: FsSandboxController;
+  sandboxPolicy: SandboxExecutionPolicy | undefined;
+  signal?: AbortSignal;
+  sessionKey: string;
+  /** Absolute target path recorded in the `cut_intent` row. */
+  intentTargetPath: string;
+  undoUnavailableMessage: (displayPath: string) => string;
+  allowEncodingMigration?: EncodingMigrationConsent;
+  hooks?: CutTransactionHooks;
+  transactionId?: string;
+}): Promise<{ transactionId: string; appliedMigrations: AppliedMigration[] }> {
+  const { io, files } = opts;
+  if (files[0]?.absolutePath !== opts.intentTargetPath) {
+    throw new Error(
+      "commitCutTransaction: the target insert must sort first for the ordered-commit rename guarantee",
+    );
+  }
+  const txnId = opts.transactionId ?? randomUUID();
+  const consent = resolveEncodingMigrationConsent(opts.allowEncodingMigration, loadConfig());
+  const prepared: Array<{
+    file: UndoWriteFile;
+    textToWrite: string;
+    migration?: EncodingMigration;
+  }> = files.map((file) => {
+    const recorded = getEncodingState(file.absolutePath);
+    const state: FileEncodingState = recorded ?? {
+      encoding: file.bom ? "utf8bom" : "utf8",
+      hasBOM: file.bom !== "",
+      lineEnding: file.originalEnding,
+      version: undefined,
+    };
+    const prep = prepareForSave(file.result, state, {
+      migrationConsent: consent,
+      displayPath: file.displayPath,
+      lineEnding: file.effectiveEnding,
+    });
+    return {
+      file,
+      textToWrite: prep.textToWrite,
+      ...(prep.migration === undefined ? {} : { migration: prep.migration }),
+    };
+  });
+
+  const appliedMigrations: AppliedMigration[] = [];
+  for (const { file, migration } of prepared) {
+    if (migration !== undefined) {
+      appliedMigrations.push({ displayPath: file.displayPath, migration });
+    }
+  }
+
+  const restores: Array<() => Promise<void>> = [];
+  for (const { file, migration } of prepared) {
+    const undo = await saveUndo(
+      file.absolutePath,
+      {
+        content: file.originalNormalized,
+        bom: file.bom,
+        originalEnding: file.originalEnding,
+        hashes: file.originalHashes,
+        resultContent: file.result,
+        effectiveEnding: file.effectiveEnding,
+        preImageMixed: file.preImageMixed,
+        ...(migration === undefined ? {} : { migration }),
+        transactionId: txnId,
+      },
+      opts.sessionKey,
+    );
+    if (!undo.persisted) {
+      for (const restore of restores) {
+        try {
+          await restore();
+        } catch (error) {
+          console.error("Failed to restore undo entry after abort:", error);
+        }
+      }
+      throw new Error(opts.undoUnavailableMessage(file.displayPath));
+    }
+    restores.push(undo.restore);
+  }
+  try {
+    const store = await loadHashStore();
+    store.writeCutIntent(txnId, opts.intentTargetPath, null);
+  } catch (error) {
+    for (const restore of restores) {
+      try {
+        await restore();
+      } catch (restoreError) {
+        console.error("Failed to restore undo entry after abort:", restoreError);
+      }
+    }
+    throw error;
+  }
+
+  try {
+    await opts.hooks?.onBeforeFirstCutWrite?.();
+    for (const { file, textToWrite } of prepared) {
+      abortIf(opts.signal);
+      await io.writeText(
+        file.absolutePath,
+        textToWrite,
+        opts.signal,
+        opts.exec,
+        opts.sandboxPolicy,
+        undefined,
+        { lineEnding: file.effectiveEnding, migrationConsent: consent },
+      );
+      await opts.hooks?.onCutBetweenWrites?.(file.absolutePath);
+    }
+  } catch (error) {
+    throw opts.sandbox.mapError(error, opts.sandboxPolicy);
+  }
+
+  try {
+    const store = await loadHashStore();
+    store.deleteCutIntent(txnId);
+  } catch (error) {
+    console.warn("Failed to clear the cut intent after commit:", error);
+  }
+
+  return { transactionId: txnId, appliedMigrations };
+}
 /** The canonical `edit` value: the model-facing text plus the replayable card source. */
 export interface EditExecutionResult {
   text: string;
@@ -234,23 +397,56 @@ export async function execute(opts: {
   allowEncodingMigration?: EncodingMigrationConsent;
 }): Promise<EditExecutionResult> {
   const { io, items, sessionKey, signal, exec, sandbox, sandboxPolicy, dryRun = false } = opts;
+  if (!dryRun) await repairCutIntents({ io, exec, sandbox, sandboxPolicy, signal });
 
   const fileResult = await runFileEdits(io, items, { signal, sessionKey, dryRun });
 
-  const toSection = (): BatchSection => ({
-    path: fileResult.displayPath,
-    originalNormalized: fileResult.originalNormalized,
-    result: fileResult.result,
-    originalHashes: fileResult.originalHashes,
-    resultHashes: fileResult.resultHashes,
-    warnings: fileResult.warnings,
-    driftNotice: fileResult.driftNotice,
-    appliedCount: fileResult.appliedCount,
-    noopCount: fileResult.noopCount,
-    totalAddedLines: fileResult.totalAddedLines,
-    totalRemovedLines: fileResult.totalRemovedLines,
-    ...(fileResult.served === undefined ? {} : { served: fileResult.served }),
+  const cutGroups = new Map<string, PreparedItem[]>();
+  for (const item of items) {
+    if (item.textRef?.mode !== "cut") continue;
+    if (!isForeignTextRef(item, fileResult.absolutePath)) continue;
+    const sourcePath = item.textRefAbsolutePath!;
+    const group = cutGroups.get(sourcePath);
+    if (group) group.push(item);
+    else cutGroups.set(sourcePath, [item]);
+  }
+  const sourceResults: FileEditResult[] = [];
+  for (const sourcePath of [...cutGroups.keys()].sort()) {
+    const cuts = cutGroups.get(sourcePath)!;
+    const sourceDisplay = cuts[0]!.textRef!.file ?? cuts[0]!.file;
+    sourceResults.push(
+      await runFileEdits(
+        io,
+        cuts.map((cut) => ({
+          index: cut.index,
+          file: sourceDisplay,
+          absolutePath: sourcePath,
+          anchor_from: cut.textRef!.anchor_from,
+          anchor_to: cut.textRef!.anchor_to,
+          replace_with: "",
+          ...(cut.mode !== undefined ? { mode: cut.mode } : {}),
+        })),
+        { signal, sessionKey, dryRun },
+      ),
+    );
+  }
+
+  const toSectionFor = (result: FileEditResult): BatchSection => ({
+    path: result.displayPath,
+    originalNormalized: result.originalNormalized,
+    result: result.result,
+    originalHashes: result.originalHashes,
+    resultHashes: result.resultHashes,
+    warnings: result.warnings,
+    driftNotice: result.driftNotice,
+    appliedCount: result.appliedCount,
+    noopCount: result.noopCount,
+    totalAddedLines: result.totalAddedLines,
+    totalRemovedLines: result.totalRemovedLines,
+    ...(result.served === undefined ? {} : { served: result.served }),
   });
+
+  const toSection = (): BatchSection => toSectionFor(fileResult);
 
   const serveNotRecordedNotice =
     "WARNING: the edit applied and stands \u2014 nothing was rolled back \u2014 but the edited rows " +
@@ -259,18 +455,23 @@ export async function execute(opts: {
   const withServeNotice = (text: string, serveLanded: boolean): string =>
     serveLanded ? text : `${text}\n\n${serveNotRecordedNotice}`;
 
-  const recordIfNeeded = async (built: ReturnType<typeof buildBatchResult>): Promise<boolean> => {
+  const recordIfNeeded = async (
+    result: FileEditResult,
+    built: ReturnType<typeof buildBatchResult>,
+  ): Promise<boolean> => {
     if (built.details.servedRows && built.details.servedRows.length > 0) {
-      const entry = built.details.servedByPath?.[0];
+      const entry = built.details.servedByPath?.find(
+        (candidate) => candidate.path === result.displayPath,
+      );
       if (entry) {
         return recordServedTruncated(
           sessionKey,
-          fileResult.absolutePath,
+          result.absolutePath,
           entry.servedRows,
-          splitLines(fileResult.result).length,
-          fileResult.range.startLine - 1,
-          splitLines(fileResult.result).map((l) => canon(l)),
-          { content: fileResult.result, hashes: fileResult.resultHashes },
+          splitLines(result.result).length,
+          result.range.startLine - 1,
+          splitLines(result.result).map((l) => canon(l)),
+          { content: result.result, hashes: result.resultHashes },
         );
       }
     }
@@ -278,48 +479,71 @@ export async function execute(opts: {
   };
 
   const publishServe = async (built: ReturnType<typeof buildBatchResult>): Promise<boolean> =>
-    dryRun ? true : recordIfNeeded(built);
-
+    dryRun ? true : recordIfNeeded(fileResult, built);
   //
-  const retireFreedAnchors = async (): Promise<void> => {
-    if (fileResult.newlyRetired.length === 0) return;
+  const retireFreedAnchors = async (result: FileEditResult): Promise<void> => {
+    if (result.newlyRetired.length === 0) return;
     try {
-      await retireAnchors(sessionKey, fileResult.absolutePath, fileResult.newlyRetired);
+      await retireAnchors(sessionKey, result.absolutePath, result.newlyRetired);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       console.warn("Failed to retire freed anchors after the edit landed:", error);
-      fileResult.warnings.push(
-        "WARNING: the edit applied and stands \u2014 nothing was rolled back \u2014 but the anchors it " +
+      result.warnings.push(
+        "WARNING: the edit applied and stands — nothing was rolled back — but the anchors it " +
           `freed could not be retired for this session (${detail}). The next use of a freed anchor ` +
           "will reject as stale; re-read the file to refresh.",
       );
     }
   };
 
-  const isSingleCall = items.length === 1 && fileResult.appliedCount + fileResult.noopCount === 1;
-
-  const commitFile: UndoWriteFile = {
-    absolutePath: fileResult.absolutePath,
-    displayPath: fileResult.displayPath,
-    originalNormalized: fileResult.originalNormalized,
-    bom: fileResult.bom,
-    originalEnding: fileResult.originalEnding,
-    effectiveEnding: fileResult.effectiveEnding,
-    preImageMixed: fileResult.preImageMixed,
-    originalHashes: fileResult.originalHashes,
-    result: fileResult.result,
-  };
-
-  const pushAppliedWriteNotices = (migrations: AppliedMigration[]): void => {
-    if (fileResult.eolRewriteWarning !== undefined) {
-      fileResult.warnings.push(fileResult.eolRewriteWarning);
+  const pushAppliedWriteNotices = (
+    result: FileEditResult,
+    migrations: AppliedMigration[],
+  ): void => {
+    if (result.eolRewriteWarning !== undefined) {
+      result.warnings.push(result.eolRewriteWarning);
     }
     for (const { displayPath, migration } of migrations) {
-      fileResult.warnings.push(
+      result.warnings.push(
         formatWarning("W_ENCODING_MIGRATED", { path: displayPath, ...migration }),
       );
     }
   };
+  if (sourceResults.length > 0) {
+    const members = [fileResult, ...sourceResults];
+    const sections = members.map((result) => toSectionFor(result));
+    if (!dryRun) {
+      const { appliedMigrations } = await commitCutTransaction({
+        io,
+        files: members.map((result) => commitFileFor(result)),
+        exec,
+        sandbox,
+        sandboxPolicy,
+        signal,
+        sessionKey,
+        intentTargetPath: fileResult.absolutePath,
+        undoUnavailableMessage: (displayPath) =>
+          formatError("E_UNDO_UNAVAILABLE", { path: displayPath, batch: true }),
+        ...(opts.allowEncodingMigration === undefined
+          ? {}
+          : { allowEncodingMigration: opts.allowEncodingMigration }),
+      });
+      for (const result of members) await retireFreedAnchors(result);
+      for (const result of members) pushAppliedWriteNotices(result, appliedMigrations);
+    }
+    const cutBuilt = buildBatchResult(sections, dryRun);
+    const cutServeLanded = dryRun
+      ? true
+      : (await Promise.all(members.map((result) => recordIfNeeded(result, cutBuilt)))).every(
+          Boolean,
+        );
+    return {
+      text: withServeNotice(cutBuilt.content[0]!.text, cutServeLanded),
+      presentation: cutBuilt.details.presentation,
+    };
+  }
+
+  const isSingleCall = items.length === 1 && fileResult.appliedCount + fileResult.noopCount === 1;
 
   if (isSingleCall) {
     if (fileResult.appliedCount === 0) {
@@ -333,7 +557,7 @@ export async function execute(opts: {
     if (!dryRun) {
       const migrations = await persistUndoAndWrite({
         io,
-        files: [commitFile],
+        files: [commitFileFor(fileResult)],
         exec,
         sandbox,
         sandboxPolicy,
@@ -345,8 +569,8 @@ export async function execute(opts: {
         undoUnavailableMessage: (displayPath) =>
           formatError("E_UNDO_UNAVAILABLE", { path: displayPath }),
       });
-      await retireFreedAnchors();
-      pushAppliedWriteNotices(migrations);
+      await retireFreedAnchors(fileResult);
+      pushAppliedWriteNotices(fileResult, migrations);
     }
 
     const built = buildBatchResult([toSection()], dryRun);
@@ -362,7 +586,7 @@ export async function execute(opts: {
     if (!dryRun) {
       const migrations = await persistUndoAndWrite({
         io,
-        files: [commitFile],
+        files: [commitFileFor(fileResult)],
         exec,
         sandbox,
         sandboxPolicy,
@@ -374,8 +598,8 @@ export async function execute(opts: {
         undoUnavailableMessage: (displayPath) =>
           formatError("E_UNDO_UNAVAILABLE", { path: displayPath, batch: true }),
       });
-      await retireFreedAnchors();
-      pushAppliedWriteNotices(migrations);
+      await retireFreedAnchors(fileResult);
+      pushAppliedWriteNotices(fileResult, migrations);
     }
   }
 
