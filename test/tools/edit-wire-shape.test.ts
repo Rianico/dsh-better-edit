@@ -60,8 +60,9 @@ describe("edit payload wire shape", () => {
       "anchor_to",
       "at",
       "text",
+      "text_ref",
     ]);
-    expect([...(named.required ?? [])].sort()).toEqual(["anchor_from", "anchor_to", "text"]);
+    expect([...(named.required ?? [])].sort()).toEqual(["anchor_from", "anchor_to"]);
     expect(named.additionalProperties).toBe(false);
     const tuple = tupleItemBranch(params);
     expect(tuple.items?.type).toBe("string");

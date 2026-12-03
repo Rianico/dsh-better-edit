@@ -7,28 +7,39 @@ import { KNOWN_HISTORICAL_SEEDS } from "../src/guidance/seed-history.js";
 import { EDIT_GUIDANCE } from "../src/prompts.js";
 
 /**
- * E1 (#261): the seeded `edit.md` body states the flat contract, and the body
+ * E2 (#262): the seeded `edit.md` body states the flat contract plus the same-file
+ * `text_ref` copy and its refused arm, on top of the E1 bullets, and the body
  * that shipped before it is a `refresh` seed (not a user customization).
  */
 
 const bullets = (lines: readonly string[]): string => lines.map((line) => `- ${line}`).join("\n");
 const BODY = [EDIT_GUIDANCE.intro, "", bullets(EDIT_GUIDANCE.lines)].join("\n");
 
+const V150 = readFileSync(
+  fileURLToPath(new URL("./fixtures/guidance-seeds/v1.5.0/edit.md", import.meta.url)),
+  "utf-8",
+);
 const RETIRED = readFileSync(
   fileURLToPath(new URL("./fixtures/guidance-seeds/v1.4.0/edit.md", import.meta.url)),
   "utf-8",
 );
 
 describe("edit prompt parity — the flat contract", () => {
-  it("states the item shape, text payload, placement, and serving producers", () => {
-    expect(BODY).toContain("{ anchor_from, anchor_to, text, at? }");
-    expect(BODY).toContain("`text` is the only payload");
+  it("states the item shape, payloads, placement, and serving producers", () => {
+    expect(BODY).toContain("{ anchor_from, anchor_to, text | text_ref, at? }");
+    expect(BODY).toContain("exactly one payload");
+    expect(BODY).toContain("`text_ref` copies a span served for this file");
+    expect(BODY).toContain('`mode` is required and only `"copy"` runs');
+    expect(BODY).toContain("refuses with `E_BAD_PAYLOAD`");
     expect(BODY).toMatch(/"before"`\/`"after"` splice/);
     expect(BODY).toContain("`read`, `write`, or a diff");
     expect(BODY).toContain("`replace_with` item is refused");
     expect(BODY).toContain("do not repeat replaced lines you are not keeping");
-    expect(BODY).not.toContain("text_ref");
+    expect(BODY).not.toContain("text is the only payload");
     expect(BODY).not.toContain("bash view");
+  });
+  it("the live body matches the v1.5.0 fixture (drift fails CI)", () => {
+    expect(seedHash(V150)).toBe(seedHash(BODY));
   });
 });
 

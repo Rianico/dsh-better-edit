@@ -385,6 +385,28 @@ Cursor UNCHANGED (`0b1934c`).
 
 Cursor UNCHANGED (`0b1934c`).
 
+## Targeted port 2026-12-03 — lane `econtract` (E2 #262): same-file `text_ref` copy
+
+**Basis:** spec #260 E2 (`Rianico/dsh-better-edit#262`), adopting upstream `pi-better-edit`'s `text_ref` span payload (`src/payload-contract.ts`, `collapseSpanToText`; audit `pi-better-edit#371`) against the edit's own file only. This is a **targeted port outside the absorbed cursor**: the cursor stays `0b1934ccd39dbabcb97ea9957e84b08d730391e7`.
+
+| Ticket    | Subject                                                               | Downstream commits |
+| --------- | --------------------------------------------------------------------- | ------------------ |
+| #262 (T1) | wire contract: `text` xor `text_ref`, `file?` = own file, cut refused | this lane          |
+| #262 (T2) | engine: probe-verified same-file copy, byte-exact collapse            | this lane          |
+| #262 (T3) | prompts, seed ledger + `v1.5.0/edit.md` fixture, parity re-pin        | this lane          |
+| #262 (T4) | suite: `text_ref` admission and copy/refusal coverage                 | this lane          |
+| #262 (T5) | docs: CHANGELOG, divergence §10, ADR-0003 amendment, this record      | this section       |
+
+**What ports.** The wire item is `{ anchor_from, anchor_to, text }` xor `{ anchor_from, anchor_to, text_ref[, at] }`; `text_ref` is `{ anchor_from, anchor_to, file?, mode }` with `mode: "copy" | "cut"`. A same-file `"copy"` (omitted `file`) resolves through the target-range verification and lands byte-exact (`collapseSpanToText`, the `parseText` inverse); a foreign `file` or any `"cut"` refuses `E_BAD_PAYLOAD` with the documented refused arm before any write. `EDIT_PAYLOAD_SHAPE` names `text|text_ref`.
+
+**Downstream deviations.** No cut transaction and no cross-file copy — the foreign/cut refusal carries the E3 pointer instead of a recovery path. The probe reuses the in-turn `applyEdit` verification (mutation discarded), so a stale reference refuses exactly like a stale target with rows recorded as served. `HASH_STORE_VERSION` stays 10; the engine keeps `replace_with` internally.
+
+**Gate.** `npx vitest run test/guidance-prompt-parity.test.ts test/guidance-seed-history.test.ts` exit 0; `python3 scripts/changelog-gate.py ticket` and `ledger` exit 0. Full `pnpm run verify` left to the code lane (records-only task).
+
+Cursor UNCHANGED (`0b1934c`).
+
+**Fixture tags (provisional).** `v2.0.0/edit.md` pins the E1 body and `v1.5.0/edit.md` pins the E2 body; both tags are provisional while `## [Unreleased]` is unpromoted (semantic-release assigns the real version at promotion). Do not rename: fixtures are immutable and hash-pinned by `test/guidance-seed-history.test.ts`.
+
 ## Checkpoint history & targeted-port ledger (archived from `AGENTS.md`)
 
 Moved out of `AGENTS.md` on 2026-12-03 so turn-0 context stays lean; `AGENTS.md` keeps the live cursor SHA (`0b1934ccd39dbabcb97ea9957e84b08d730391e7`) and sync procedure, while this section preserves every prior checkpoint and targeted port verbatim.
