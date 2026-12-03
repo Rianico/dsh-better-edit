@@ -17,20 +17,20 @@ export interface ToolGuidance {
 export const EDIT_DESCRIPTION =
   'Edit a range of lines in a text file with `{ "file": file, "edits": [{ "anchor_from": a, "anchor_to": b, "text": text }, ...] }` (atomic, one file per call). ' +
   `\`file\` is the text file. Use rows served this session: \`read\`, \`write\`, or a diff. \`anchor_from\`/\`anchor_to\` are the bare ${ANCHOR_LEN}-char HASH anchors, never \`HASH│content\`. ` +
-  `Each item is \`{ anchor_from, anchor_to, text, at? }\`: \`text\` is bare content (\\n joins lines, "" deletes); \`at\` is "in-place" (default), "before", or "after" and needs a single-line target. ` +
+  `Each item is \`{ anchor_from, anchor_to, text | text_ref, at? }\` with one payload: \`text\` is bare content; \`text_ref\` copies served bytes in this file; \`at\` is "in-place" (default), "before", or "after" and needs a single-line target. ` +
   `Legacy tuples still fold; a replace_with item is refused with that shape. Reuse the diff's anchors unless it says NOT recorded as served, then re-read. ` +
   "`[TO MODEL]` errors need a retry; `[USER]` is human-only.";
 
 export const EDIT_GUIDANCE: ToolGuidance = {
-  intro: `Edit a range of lines via a bare ${ANCHOR_LEN}-char HASH anchor — each item is { anchor_from, anchor_to, text, at? } (single-file atomic; legacy tuples still fold pre-validation).`,
+  intro: `Edit a range of lines via a bare ${ANCHOR_LEN}-char HASH anchor — each item is { anchor_from, anchor_to, text | text_ref, at? } (single-file atomic; exactly one payload; legacy tuples still fold pre-validation).`,
   lines: [
     `\`edit\`: \`HASH\` vs \`HASH│content\` — \`HASH\` is the bare ${ANCHOR_LEN}-char (e.g. "wUpX"), \`HASH│content\` is a row this session served from \`read\`, \`write\`, or a diff (e.g. \`wUpX│    "site": {\`); never mix them.`,
     `\`edit\`: get \`anchor_from\`/\`anchor_to\` by copying only the ${ANCHOR_LEN} chars before \`│\` from a served row — never include \`│\` or content after it.`,
-    '`edit`: each item is `{ anchor_from, anchor_to, text }` plus optional `at`; `text` is the only payload (bare content, "" deletes). A `replace_with` item is refused and names this shape; legacy `remove_from`/`remove_to`/`replacement_text` keys still fold.',
+    '`edit`: each item carries exactly one payload — `text` (bare content, "" deletes) or `text_ref` `{ anchor_from, anchor_to, mode, file? }` (the bytes of a served span). A `replace_with` item is refused and names this shape; legacy `remove_from`/`remove_to`/`replacement_text` keys still fold.',
     '`edit`: `text` is plain file content — never prefix a line with `HASH\u2502` or paste an anchor hash into it, do not repeat replaced lines you are not keeping, and to add lines next to a target without replacing it use `at: "before"`/`"after"` with only the new lines; every `\\n` separates lines and trailing blank lines must be mirrored explicitly.',
     '`edit`: place the payload with `at`. `"in-place"` (default) rewrites the resolved range; `"before"`/`"after"` splice at the zero-width point at its boundary and require a single-line resolved target; `text: ""` with `before`/`after` writes nothing (a noop).',
-    "`edit`: `anchor_from`/`anchor_to` bound an inclusive range and in-place rewrites both boundary lines. Out-of-band writes (scripts, formatters) bypass serve recording; when a served line changes, the refusal serves the current rows — copy fresh anchors from it.",
-    "`edit`: `edits` entries are named objects `{anchor_from, anchor_to, text, at?}` — legacy tuples still fold pre-validation; unknown fields are rejected.",
+    '`edit`: `text_ref` copies a span served for this file — `mode` is required and only `"copy"` runs; omit `file` to copy from this file. The span verifies like a target range and lands byte-exact (CRLF and a missing trailing newline round-trip), so prefer it to retyping served bytes; use `text` for content you author.',
+    '`edit`: a `text_ref` naming another file, or any `"cut"`, refuses with `E_BAD_PAYLOAD` and writes nothing — foreign copy/cut and the correlated transaction arrive in E3. A stale reference refuses like a stale anchor: its echo shows current rows, recorded as served, so retry with fresh anchors directly.',
     "`edit`: after an edit whose serve landed, the returned diff shows fresh anchors (`HASH\u2502content`) — copy new `HASH` values from there for the next edit; if the result says the rows were NOT recorded as served, re-read instead.",
     "`edit`: batch multiple edits to the same file only when independent — they validate before the first rename and apply atomically (fail → nothing written).",
     "`edit`: `[TO MODEL]` errors (e.g. `E_STALE_*`, `E_UNSERVED_*`, `E_BAD_PAYLOAD`, `E_SUSPICIOUS_TEXT`) need a retry; a `[MODEL]`-routed warning carries an action you must take (e.g. resending a no-op rejects) — `[USER]` warnings/`drift:` notices are human-only. In a batch the verdict line names `K of N` and that the whole call rolled back, and each `- edits[i] (path) [E_*]:` bullet opens that item's own instruction; a one-item call shows the bare code and its own line instead of a verdict.",

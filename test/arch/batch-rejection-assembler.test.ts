@@ -109,8 +109,10 @@ describe("batch rejection assembler (#215)", () => {
     expect(hitsOf(/\b(?:collectAbortPart|buildBatchAbort|AbortPart)\b/)).toEqual([]);
   });
 
-  it("pins the seam-call set: four engine sites, every one with a recorder", () => {
+  it("pins the seam-call set: six engine sites, every one with a recorder", () => {
     expect(seamCalls().map((call) => `${call.file}#${call.fn}`)).toEqual([
+      "src/mutation/engine.ts#runFileEdits",
+      "src/mutation/engine.ts#runFileEdits",
       "src/mutation/engine.ts#runFileEdits",
       "src/mutation/engine.ts#runFileEdits",
       "src/mutation/engine.ts#runFileEdits",
@@ -119,7 +121,7 @@ describe("batch rejection assembler (#215)", () => {
     expect(ROWLESS_ALLOWLIST).toHaveLength(0);
     const bare = seamCalls().filter((call) => !call.hasRecord);
     expect(bare).toEqual([]);
-    expect(seamCalls()).toHaveLength(4);
+    expect(seamCalls()).toHaveLength(6);
   });
 
   it("throws TypeError, never a silent skip, when rows arrive with no recorder", async () => {

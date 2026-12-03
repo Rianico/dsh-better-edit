@@ -120,7 +120,7 @@ describe("coverage: contract.ts", () => {
 
   it("prepareEditArguments refuses with the fault and one shape line", () => {
     const SHAPE =
-      "Edit payload: { file, edits: [{ anchor_from, anchor_to, text, at? }], mode?, dry_run?, allow_encoding_migration? }";
+      "Edit payload: { file, edits: [{ anchor_from, anchor_to, text|text_ref, at? }], mode?, dry_run?, allow_encoding_migration? }";
     expect(() => prepareEditArguments({ path: "a", edits: [["a", "b", "c"]] })).not.toThrow();
     for (const bad of [
       null,

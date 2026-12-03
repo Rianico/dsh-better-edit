@@ -53,7 +53,7 @@ export function buildEditTool(io: FileIO, sandbox: FsSandboxController) {
       edits: {
         type: "array",
         description:
-          "Ordered list of edit items — one edit per item, single-file atomic; each item is a named object { anchor_from, anchor_to, text, at? }, legacy tuples still fold pre-validation",
+          "Ordered list of edit items — one edit per item, single-file atomic; each item is a named object { anchor_from, anchor_to, text | text_ref, at? } with exactly one payload, legacy tuples still fold pre-validation",
         items: {
           oneOf: [
             {
@@ -62,7 +62,23 @@ export function buildEditTool(io: FileIO, sandbox: FsSandboxController) {
               properties: {
                 anchor_from: { type: "string", required: true },
                 anchor_to: { type: "string", required: true },
-                text: { ...textSchema, required: true },
+                text: { ...textSchema },
+                text_ref: {
+                  type: "object",
+                  additionalProperties: false,
+                  description:
+                    "{ anchor_from, anchor_to, file?, mode } — the bytes of a served span (same-file copy only; other files and cut refuse until E3)",
+                  properties: {
+                    anchor_from: { type: "string", required: true },
+                    anchor_to: { type: "string", required: true },
+                    file: {
+                      type: "string",
+                      description:
+                        "Served file to read the span from (omit to reference this file)",
+                    },
+                    mode: { type: "string", required: true },
+                  },
+                },
                 at: editAtSchema,
               },
             },
@@ -153,16 +169,39 @@ export function buildEditTool(io: FileIO, sandbox: FsSandboxController) {
           const items: (PreparedItem & { at?: EditPlacement })[] = [];
           for (let index = 0; index < req.edits.length; index++) {
             const e = req.edits[index]!;
-            items.push({
-              index,
-              file: resolvedFile,
-              absolutePath: await io.resolve(resolvedFile, cwd, signal),
-              anchor_from: e.anchor_from,
-              anchor_to: e.anchor_to,
-              replace_with: e.text,
-              ...(e.at !== undefined ? { at: e.at } : {}),
-              ...(req.mode !== undefined ? { mode: req.mode } : {}),
-            });
+            if (e.text_ref !== undefined) {
+              const ref = e.text_ref;
+              items.push({
+                index,
+                file: resolvedFile,
+                absolutePath: await io.resolve(resolvedFile, cwd, signal),
+                anchor_from: e.anchor_from,
+                anchor_to: e.anchor_to,
+                replace_with: "",
+                textRef: {
+                  anchor_from: ref.anchor_from,
+                  anchor_to: ref.anchor_to,
+                  mode: ref.mode,
+                  ...(ref.file === undefined ? {} : { file: ref.file }),
+                },
+                ...(ref.file === undefined
+                  ? {}
+                  : { textRefAbsolutePath: await io.resolve(ref.file, cwd, signal) }),
+                ...(e.at !== undefined ? { at: e.at } : {}),
+                ...(req.mode !== undefined ? { mode: req.mode } : {}),
+              });
+            } else {
+              items.push({
+                index,
+                file: resolvedFile,
+                absolutePath: await io.resolve(resolvedFile, cwd, signal),
+                anchor_from: e.anchor_from,
+                anchor_to: e.anchor_to,
+                replace_with: e.text ?? "",
+                ...(e.at !== undefined ? { at: e.at } : {}),
+                ...(req.mode !== undefined ? { mode: req.mode } : {}),
+              });
+            }
           }
 
           return execute({

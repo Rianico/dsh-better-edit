@@ -4,7 +4,7 @@
  * declared once here; every tool validates through these asserts, and the
  * E_BAD_PAYLOAD vocabulary is shared instead of re-implemented per tool.
  *
- * Contract mirrors upstream ADR-0015: {file: string, edits: [{anchor_from, anchor_to, text[, at]},...]} named-object payload
+ * Contract mirrors upstream ADR-0015: {file: string, edits: [{anchor_from, anchor_to, text | text_ref[, at]},...]} named-object payload
  * (plus legacy tuple items and legacy key spellings folded pre-validation), single-file, atomic. batch_edit is removed.
  * @module dsh-better-edit/contract
  */
@@ -24,10 +24,20 @@ export type { EditMode };
 
 export type { EditPlacement };
 
+export type TextRefMode = "copy" | "cut";
+
+export interface TextRef {
+  anchor_from: string;
+  anchor_to: string;
+  file?: string;
+  mode: TextRefMode;
+}
+
 export type EditItem = {
   anchor_from: string;
   anchor_to: string;
-  text: string;
+  text?: string;
+  text_ref?: TextRef;
   at?: EditPlacement;
 };
 
@@ -89,6 +99,29 @@ export function isNormalizedEdit(input: unknown): input is NormalizedEditRequest
   return isRec(input) && (input as Record<string | symbol, unknown>)[normalizedEdit] === true;
 }
 
+function isTextRefMode(value: unknown): value is TextRefMode {
+  return value === "copy" || value === "cut";
+}
+
+function textRefFromEntry(value: unknown): TextRef | undefined {
+  if (!isRec(value)) return undefined;
+  const folded = value as Record<string, unknown>;
+  const keys = new Set(Object.keys(folded));
+  if (typeof folded.anchor_from !== "string" || typeof folded.anchor_to !== "string")
+    return undefined;
+  if (!isTextRefMode(folded.mode)) return undefined;
+  if (folded.file !== undefined && (typeof folded.file !== "string" || folded.file.length === 0))
+    return undefined;
+  const allowed = new Set(["anchor_from", "anchor_to", "file", "mode"]);
+  if ([...keys].some((key) => !allowed.has(key))) return undefined;
+  return {
+    anchor_from: folded.anchor_from,
+    anchor_to: folded.anchor_to,
+    ...(folded.file === undefined ? {} : { file: folded.file as string }),
+    mode: folded.mode,
+  };
+}
+
 export function itemFromTuple(value: unknown): EditItem | undefined {
   if (!Array.isArray(value) || value.length !== 3) return undefined;
   const [anchor_from, anchor_to, text] = value as unknown[];
@@ -98,35 +131,56 @@ export function itemFromTuple(value: unknown): EditItem | undefined {
 }
 
 /**
- * Accept the named-object form ({ anchor_from, anchor_to, text[, at] }),
- * the legacy tuple form ([a, b, t]), and the legacy-key form
- * ({ remove_from, remove_to, replacement_text }) per edits entry — all fold
- * to the named triple (plus `at` when the named form carries it). Mixed
- * old/new keys, extra keys, a `replace_with` spelling, and 2-/4-position
- * tuples return undefined so the caller rejects with E_BAD_PAYLOAD.
+ * Accept the named-object form ({ anchor_from, anchor_to, text[, at] } or
+ * { anchor_from, anchor_to, text_ref[, at] }), the legacy tuple form
+ * ([a, b, t]), and the legacy-key form ({ remove_from, remove_to,
+ * replacement_text }) per edits entry — all fold to the named item with exactly
+ * one payload (plus `at` when the named form carries it). Mixed old/new keys,
+ * extra keys, a `replace_with` spelling, both payloads, neither payload, and
+ * 2-/4-position tuples return undefined so the caller rejects with E_BAD_PAYLOAD.
+ * A null in any slot refuses: admission is strict (E1) — only the top-level `dry_run`
+ * reads null as absent.
  */
 export function itemFromEntry(value: unknown): EditItem | undefined {
   if (Array.isArray(value)) return itemFromTuple(value);
   if (isRec(value)) {
     const rec = value as Record<string, unknown>;
-    const keys = new Set(Object.keys(rec));
+    const folded = rec;
+    const keys = new Set(Object.keys(folded));
     const useLegacy =
       keys.size === LEGACY_ITEM_KS.size && [...LEGACY_ITEM_KS].every((k) => keys.has(k));
-    const useNamed =
-      NAMED_ITEM_KS.every((k) => keys.has(k)) && [...keys].every((k) => ITEM_KS.has(k));
-    if (!useNamed && !useLegacy) return undefined;
-    const from = useNamed ? rec.anchor_from : rec.remove_from;
-    const to = useNamed ? rec.anchor_to : rec.remove_to;
-    const text = useNamed ? rec.text : rec.replacement_text;
+    const useText =
+      ["anchor_from", "anchor_to", "text"].every((k) => keys.has(k)) &&
+      [...keys].every((k) => TEXT_ITEM_KS.has(k));
+    const useRef =
+      ["anchor_from", "anchor_to", "text_ref"].every((k) => keys.has(k)) &&
+      [...keys].every((k) => REF_ITEM_KS.has(k));
+    if (!useLegacy && !useText && !useRef) return undefined;
+    if (!useLegacy) {
+      const from = folded.anchor_from;
+      const to = folded.anchor_to;
+      if (typeof from !== "string" || typeof to !== "string") return undefined;
+      const placed = "at" in folded;
+      if (placed && !isEditPlacement(folded.at)) return undefined;
+      const placement =
+        placed && isEditPlacement(folded.at) ? { at: folded.at as EditPlacement } : {};
+      if (useText) {
+        if (typeof folded.text !== "string") return undefined;
+        return { anchor_from: from, anchor_to: to, text: folded.text as string, ...placement };
+      }
+      const ref = textRefFromEntry(folded.text_ref);
+      if (ref === undefined) return undefined;
+      return { anchor_from: from, anchor_to: to, text_ref: ref, ...placement };
+    }
+    const from = rec.remove_from;
+    const to = rec.remove_to;
+    const text = rec.replacement_text;
     if (typeof from !== "string" || typeof to !== "string" || typeof text !== "string")
       return undefined;
-    const placed = useNamed && "at" in rec;
-    if (placed && !isEditPlacement(rec.at)) return undefined;
     return {
       anchor_from: from,
       anchor_to: to,
       text,
-      ...(placed ? { at: rec.at as EditPlacement } : {}),
     };
   }
   return undefined;
@@ -249,7 +303,7 @@ export function sanitizePath(value: unknown): string | null {
  * and NOT the submitted input — the model already knows what it sent.
  */
 const EDIT_PAYLOAD_SHAPE =
-  "Edit payload: { file, edits: [{ anchor_from, anchor_to, text, at? }], mode?, dry_run?, allow_encoding_migration? }";
+  "Edit payload: { file, edits: [{ anchor_from, anchor_to, text|text_ref, at? }], mode?, dry_run?, allow_encoding_migration? }";
 
 const EDIT_KS = new Set([
   "file",
@@ -261,8 +315,8 @@ const EDIT_KS = new Set([
   "justification",
 ]);
 const READ_KS = new Set(["path", "offset", "limit", "encoding", "windows"]);
-const NAMED_ITEM_KS = ["anchor_from", "anchor_to", "text"] as const;
-const ITEM_KS = new Set<string>([...NAMED_ITEM_KS, "at"]);
+const TEXT_ITEM_KS = new Set(["anchor_from", "anchor_to", "text", "at"]);
+const REF_ITEM_KS = new Set(["anchor_from", "anchor_to", "text_ref", "at"]);
 const LEGACY_ITEM_KS = new Set(["remove_from", "remove_to", "replacement_text"]);
 
 /**
@@ -377,6 +431,33 @@ function hasUnusableEncodingConsent(request: Record<string, unknown>): boolean {
   return value !== undefined && !isEncodingMigrationConsent(value);
 }
 
+function isWellFormedRef(value: unknown): value is TextRef {
+  if (!isRec(value)) return false;
+  const rec = value as Record<string, unknown>;
+  if (typeof rec.anchor_from !== "string" || typeof rec.anchor_to !== "string") return false;
+  if (!isTextRefMode(rec.mode)) return false;
+  if (rec.file !== undefined && (typeof rec.file !== "string" || rec.file.length === 0))
+    return false;
+  const keys = new Set(Object.keys(rec));
+  return (
+    ["anchor_from", "anchor_to", "mode"].every((key) => keys.has(key)) &&
+    [...keys].every(
+      (key) => key === "anchor_from" || key === "anchor_to" || key === "file" || key === "mode",
+    )
+  );
+}
+
+function isWellFormedItem(item: EditItem): boolean {
+  if (typeof item.anchor_from !== "string" || typeof item.anchor_to !== "string") return false;
+  if (item.at !== undefined && !isEditPlacement(item.at)) return false;
+  const hasText = item.text !== undefined;
+  const hasRef = item.text_ref !== undefined;
+  if (hasText === hasRef) return false;
+  if (hasText && typeof item.text !== "string") return false;
+  if (hasRef && !isWellFormedRef(item.text_ref)) return false;
+  return true;
+}
+
 export function assertEditRequest(request: unknown): asserts request is NormalizedEditRequest {
   if (isRec(request) && namesNoFile(request)) {
     throw new DomainError("E_BAD_PAYLOAD", { message: FILE_REQUIRED_MESSAGE });
@@ -424,14 +505,13 @@ export function assertEditRequest(request: unknown): asserts request is Normaliz
   }
   for (let index = 0; index < req.edits.length; index++) {
     const item = req.edits[index]!;
-    if (
-      typeof item.anchor_from !== "string" ||
-      typeof item.anchor_to !== "string" ||
-      typeof item.text !== "string" ||
-      (item.at !== undefined && !isEditPlacement(item.at))
-    ) {
+    if (!isWellFormedItem(item)) {
       throw new DomainError("E_BAD_PAYLOAD", {
-        message: `Edit request edits[${index}] must be { anchor_from, anchor_to, text, at? }: two bare ${ANCHOR_LEN}-char anchors, the replacement text, and an optional at of "in-place", "before", or "after".`,
+        message:
+          `Edit request edits[${index}] must be { anchor_from, anchor_to, text, at? } or ` +
+          `{ anchor_from, anchor_to, text_ref, at? }: two bare ${ANCHOR_LEN}-char anchors, exactly one ` +
+          `payload — the replacement text, or a served-span reference { anchor_from, anchor_to, file?, ` +
+          `mode: "copy" | "cut" } — and an optional at of "in-place", "before", or "after".`,
       });
     }
   }
@@ -513,24 +593,48 @@ export const editTupleSchema = {
   description: "[anchor_from, anchor_to, text] (legacy tuple form)",
 } as const;
 
+export const textRefSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["anchor_from", "anchor_to", "mode"],
+  properties: {
+    anchor_from: anchorFromSchema,
+    anchor_to: anchorToSchema,
+    file: {
+      type: "string",
+      minLength: 1,
+      description:
+        "Served file to read the span from (omit to reference this file; other files refuse until E3)",
+    },
+    mode: {
+      type: "string",
+      enum: ["copy", "cut"],
+      description:
+        '"copy" re-inserts the referenced span bytes; "cut" additionally retires them (refuses until E3)',
+    },
+  },
+  description: "{ anchor_from, anchor_to, file?, mode } — the bytes of a served span",
+} as const;
+
 export const editObjectSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["anchor_from", "anchor_to", "text"] as const,
+  required: ["anchor_from", "anchor_to"] as const,
   properties: {
     anchor_from: anchorFromSchema,
     anchor_to: anchorToSchema,
     text: textSchema,
+    text_ref: textRefSchema,
     at: editAtSchema,
   },
-  description: "{anchor_from, anchor_to, text, at?}",
+  description: "{anchor_from, anchor_to, text | text_ref, at?} — exactly one payload",
 } as const;
 
 export const editItemSchema = {
   anyOf: [editTupleSchema, editObjectSchema],
-  description: "Edit entry — either tuple or object form (mixed batches allowed)",
+  description:
+    "Edit entry — either tuple or object form (mixed batches allowed); an object item carries exactly one payload, text or text_ref",
 } as const;
-
 export const editToolSchema = {
   type: "object",
   additionalProperties: false,

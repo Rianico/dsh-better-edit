@@ -115,6 +115,14 @@ export interface PreparedItem {
   anchor_from: string;
   anchor_to: string;
   replace_with: string;
+  /**
+   * Same-file span copy (E2): the referenced served span, resolved in-turn against the live
+   * buffer and submitted as this item's replacement through the text path's verification.
+   * A `file` naming another file and any `mode: "cut"` refuse before any write (E3).
+   */
+  textRef?: { anchor_from: string; anchor_to: string; file?: string; mode: "copy" | "cut" };
+  /** Resolved serving file for `textRef.file`; absent means the edited file. */
+  textRefAbsolutePath?: string;
   /** Placement relative to the resolved span; absent means "in-place". */
   at?: EditPlacement;
   /** Request-level edit mode ("general" default, "literal" bypasses served-echo). */
@@ -212,6 +220,66 @@ export function countLineChanges(
     totalAddedLines: Math.max(0, edit.content_lines.length - removedAutoFixes),
     totalRemovedLines,
   };
+}
+
+/**
+ * Join a resolved span's lines exactly as the wire joins authored text, including the
+ * all-blank edge: `splitLines` drops one trailing newline, so joining an all-blank span
+ * with `"\\n"` would lose a line. A span is never empty, so the join never deletes.
+ * (Port of upstream `collapseSpanToText`: the N-newline / N-blank-line inverse of `parseText`.)
+ */
+function collapseSpanToText(span: string[]): string {
+  if (span.length > 0 && span.every((line) => line.length === 0)) return "\n".repeat(span.length);
+  return span.join("\n");
+}
+
+/**
+ * Resolve a same-file `text_ref` copy against the live batch buffer, through the same
+ * verification the `text` path uses: the probe is a full `applyEdit` pass whose mutation is
+ * discarded, so stale or retired references refuse with rows exactly like a stale target
+ * anchor. A span covering the whole file probes as a whole-file delete (`E_EMPTY_RANGE`)
+ * yet copies as the whole file, so that code returns the buffer instead of refusing.
+ */
+function resolveSameFileCopy(args: {
+  ref: NonNullable<PreparedItem["textRef"]>;
+  content: string;
+  hashes: string[];
+  displayPath: string;
+  signal?: AbortSignal;
+  warnings: string[];
+  served: (string | null)[];
+  servedCanons: (string | null)[] | undefined;
+  retired: ReadonlySet<string> | undefined;
+  mode: EditMode | undefined;
+  leaseSource: LeaseSpanSource | undefined;
+  spanMode: SpanMode;
+}): string {
+  const probe = resEdit({
+    anchor_from: args.ref.anchor_from,
+    anchor_to: args.ref.anchor_to,
+    replace_with: "",
+  });
+  try {
+    const probed = applyEdit(
+      args.content,
+      probe,
+      args.signal,
+      args.hashes,
+      args.displayPath,
+      args.served,
+      args.servedCanons,
+      args.retired,
+      args.mode,
+      args.leaseSource,
+      args.spanMode,
+    );
+    args.warnings.push(...(probed.warnings ?? []));
+    const lines = splitLines(args.content);
+    return collapseSpanToText(lines.slice(probed.range.startLine - 1, probed.range.endLine));
+  } catch (error) {
+    if (error instanceof DomainError && error.code === "E_EMPTY_RANGE") return args.content;
+    throw error;
+  }
 }
 
 export interface ApplyOneInput {
@@ -891,6 +959,42 @@ export async function runFileEdits(
   };
   const failures: BatchFailure[] = [];
   for (const item of items) {
+    const ref = item.textRef;
+    if (ref === undefined) continue;
+    if (ref.mode === "cut") {
+      failures.push({
+        index: item.index,
+        error: new DomainError("E_BAD_PAYLOAD", {
+          message:
+            `edits[${item.index}] (${item.file}) "text_ref" with mode "cut" is not supported in this build: ` +
+            `only a same-file "copy" runs (foreign sources and "cut" land with the E3 cut transaction). ` +
+            `Resend with mode "copy" against this file. Nothing was written.`,
+        }),
+      });
+    } else if (
+      item.textRefAbsolutePath !== undefined &&
+      item.textRefAbsolutePath !== absolutePath
+    ) {
+      failures.push({
+        index: item.index,
+        error: new DomainError("E_BAD_PAYLOAD", {
+          message:
+            `edits[${item.index}] (${item.file}) "text_ref" names another file ("${ref.file ?? ""}"): ` +
+            `only a same-file "copy" runs in this build (foreign copy lands with E3). ` +
+            `Omit "file" to copy from this file. Nothing was written.`,
+        }),
+      });
+    }
+  }
+  if (failures.length > 0) {
+    return throwBatchRejection({
+      failures,
+      total: items.length,
+      path: first.file,
+      record: rejectionRecord,
+    });
+  }
+  for (const item of items) {
     abortIf(opts.signal);
 
     if (item.at !== undefined && item.at !== "in-place" && item.replace_with === "") continue;
@@ -932,19 +1036,56 @@ export async function runFileEdits(
   for (const item of items) {
     abortIf(opts.signal);
 
-    if (item.at !== undefined && item.at !== "in-place" && item.replace_with === "") {
-      noopCount += 1;
-      warnings.push(
-        `edits[${item.index}] (${item.file}) was a noop: the range already contains the replacement text.`,
-      );
-      continue;
-    }
     const leaseSource =
       leaseStore === undefined
         ? undefined
         : currentIds !== undefined && currentIds.length === splitLines(currentContent).length
           ? leaseSourceFrom(leaseStore, opts.sessionKey, absolutePath, positionsFromIds(currentIds))
           : makeLeaseSource(leaseStore, opts.sessionKey, absolutePath, currentContent);
+    const retiredForItem = new Set([...perSessionRetired, ...Array.from(newlyRetired)]);
+    let replaceWith = item.replace_with;
+    if (item.textRef !== undefined) {
+      try {
+        replaceWith = resolveSameFileCopy({
+          ref: item.textRef,
+          content: currentContent,
+          hashes: currentHashes,
+          displayPath: item.file,
+          ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+          warnings,
+          served,
+          servedCanons,
+          retired: retiredForItem,
+          mode: item.mode,
+          leaseSource,
+          spanMode,
+        });
+      } catch (error) {
+        if (error instanceof AnchorMismatchError || error instanceof ServedRejectionError) {
+          return throwBatchRejection({
+            failures: [
+              collectFailure(
+                item.index,
+                error,
+                currentContent !== originalNormalized ? frames : undefined,
+              ),
+            ],
+            total: items.length,
+            path: item.file,
+            record: rejectionRecord,
+          });
+        }
+        throw error;
+      }
+    }
+
+    if (item.at !== undefined && item.at !== "in-place" && replaceWith === "") {
+      noopCount += 1;
+      warnings.push(
+        `edits[${item.index}] (${item.file}) was a noop: the range already contains the replacement text.`,
+      );
+      continue;
+    }
     const applied = await applyOne(
       {
         content: currentContent,
@@ -952,7 +1093,7 @@ export async function runFileEdits(
         served,
         anchorFrom: item.anchor_from,
         anchorTo: item.anchor_to,
-        replaceWith: item.replace_with,
+        replaceWith,
         at: item.at,
         absolutePath,
         displayPath: item.file,
@@ -962,7 +1103,7 @@ export async function runFileEdits(
         persist: false,
         reservedHashes,
         servedCanons,
-        retired: new Set([...perSessionRetired, ...Array.from(newlyRetired)]),
+        retired: retiredForItem,
         mode: item.mode,
         leaseSource,
         spanMode,
@@ -1009,12 +1150,7 @@ export async function runFileEdits(
     if (applied.noop) {
       noopCount += 1;
       if (opts.dryRun !== true) {
-        const payload = noopPayloadKey(
-          absolutePath,
-          item.anchor_from,
-          item.anchor_to,
-          item.replace_with,
-        );
+        const payload = noopPayloadKey(absolutePath, item.anchor_from, item.anchor_to, replaceWith);
         const count = trackNoopPayload(opts.sessionKey, absolutePath, payload);
         const decision = await enforceNoopLoop({
           anchorFrom: item.anchor_from,

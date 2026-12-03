@@ -310,6 +310,8 @@ Use this table as the port checklist. `D-*` ids are stable; add rows, do not ren
 | D-29 | Upstream backlog beyond the cursor                                                                                                        | `DEBT`              | `AGENTS.md`, `docs/absorption-plan.md`                              |
 | D-30 | Undo entry keyed by `(session_id, path)`, keep-on-stale refusal, configurable undo TTL                                                    | `ADAPTED-PORT`      | ADR-0060                                                            |
 
+| D-31 | Same-file `text_ref` span copy adopted (`text` xor `text_ref`, omitted `file` = own file, `mode: "copy"` only); a foreign `file` and any `"cut"` refuse `E_BAD_PAYLOAD`, the cut transaction stays E3 | `ADAPTED-PORT` | `src/contract.ts`, `src/mutation/engine.ts`, ADR-0003 |
+
 ## 11. Port decision checklist
 
 Before absorbing an upstream commit:

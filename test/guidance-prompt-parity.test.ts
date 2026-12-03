@@ -20,14 +20,17 @@ const RETIRED = readFileSync(
 );
 
 describe("edit prompt parity — the flat contract", () => {
-  it("states the item shape, text payload, placement, and serving producers", () => {
-    expect(BODY).toContain("{ anchor_from, anchor_to, text, at? }");
-    expect(BODY).toContain("`text` is the only payload");
+  it("states the item shape, payloads, placement, and serving producers", () => {
+    expect(BODY).toContain("{ anchor_from, anchor_to, text | text_ref, at? }");
+    expect(BODY).toContain("exactly one payload");
+    expect(BODY).toContain("`text_ref` copies a span served for this file");
+    expect(BODY).toContain('`mode` is required and only `"copy"` runs');
+    expect(BODY).toContain("refuses with `E_BAD_PAYLOAD`");
     expect(BODY).toMatch(/"before"`\/`"after"` splice/);
     expect(BODY).toContain("`read`, `write`, or a diff");
     expect(BODY).toContain("`replace_with` item is refused");
     expect(BODY).toContain("do not repeat replaced lines you are not keeping");
-    expect(BODY).not.toContain("text_ref");
+    expect(BODY).not.toContain("text is the only payload");
     expect(BODY).not.toContain("bash view");
   });
 });

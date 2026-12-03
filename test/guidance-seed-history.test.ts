@@ -17,7 +17,7 @@ const FILES: readonly SeededFileName[] = ["read.md", "edit.md", "undo_last_edit.
 
 const EXPECTED_DISTINCT_PER_FILE: Readonly<Record<SeededFileName, number>> = {
   "read.md": 4,
-  "edit.md": 10,
+  "edit.md": 11,
   "undo_last_edit.md": 4,
 };
 
@@ -64,14 +64,14 @@ function ledgerFor(preset: (typeof PRESETS)[number], file: SeededFileName): read
 }
 
 describe("guidance seed history — fixtures", () => {
-  it("ships exactly 18 fixtures", () => {
-    expect(FIXTURES.length).toBe(18);
+  it("ships exactly 19 fixtures", () => {
+    expect(FIXTURES.length).toBe(19);
   });
 
-  it("has no duplicate (tag, file) fixture and exactly 18 distinct hashes", () => {
+  it("has no duplicate (tag, file) fixture and exactly 19 distinct hashes", () => {
     const paths = FIXTURES.map((fixture) => fixture.path);
     expect(new Set(paths).size).toBe(paths.length);
-    expect(new Set(FIXTURES.map((fixture) => fixture.hash)).size).toBe(18);
+    expect(new Set(FIXTURES.map((fixture) => fixture.hash)).size).toBe(19);
   });
 
   it("has the expected distinct count per file", () => {
@@ -91,8 +91,8 @@ describe("guidance seed history — ledger", () => {
     );
   });
 
-  it("holds exactly 18 distinct hashes", () => {
-    expect(LEDGER_HASHES.size).toBe(18);
+  it("holds exactly 19 distinct hashes", () => {
+    expect(LEDGER_HASHES.size).toBe(19);
   });
 
   it("backs every ledger hash with a fixture (no orphan ledger entries)", () => {

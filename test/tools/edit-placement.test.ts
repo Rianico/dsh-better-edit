@@ -67,7 +67,7 @@ describe("flat item contract — wire", () => {
 
   it("refuses a replace_with item and names the admitted shape", () => {
     const shape =
-      "Edit payload: { file, edits: [{ anchor_from, anchor_to, text, at? }], mode?, dry_run?, allow_encoding_migration? }";
+      "Edit payload: { file, edits: [{ anchor_from, anchor_to, text|text_ref, at? }], mode?, dry_run?, allow_encoding_migration? }";
     const request = {
       file: "a.txt",
       edits: [{ anchor_from: "h1", anchor_to: "h2", replace_with: "x" }],
