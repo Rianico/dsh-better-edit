@@ -17,7 +17,7 @@ All notable changes to this project will be documented in this file.
 
 ### Documentation
 
-* **docs:** state that the `str_replace_editor` shadow exists only when the composed preset mounts `@deepseek-ai/dsh-tool-str-replace-editor`, cross-reference the built-in's `FS_ALREADY_EXISTS`, and correct the shadow's blind-edit description to `E_BLIND_REPLACE` (#179)
+* **docs:** state that the `str_replace_editor` shadow exists only when the composed preset mounts `@deepseek-ai/dsh-tool-str-replace-editor`, cross-reference the built-in's `FS_ALREADY_EXISTS`, and correct the shadow's blind-edit description to `E_BLIND_REPLACE` (#268)
 
 ## [1.4.0] - 2026-12-02
 
