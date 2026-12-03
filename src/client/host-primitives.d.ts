@@ -5,31 +5,36 @@ declare module "@deepseek-ai/dsh-client-ui-primitives" {
     unwrapLabel: string;
   }
 
-  export interface DiffHunk {
-    path: string;
-    oldText: string | null;
-    newText: string;
-  }
-
-  export interface DiffBlockLabels extends CodeToolbarLabels {
-    copy: string;
-    copied: string;
-    collapseAria: string;
-    expandAria: (hidden: number) => string;
-    collapse: string;
-    expand: (hidden: number) => string;
-  }
-
-  export interface DiffBlockProps {
-    diffs: DiffHunk[];
-    labels: DiffBlockLabels;
-    maxLines?: number;
+  export interface DisclosureRowProps {
+    icon: import("react").ReactNode;
+    title: string;
+    open: boolean;
+    expandable: boolean;
+    onToggle: () => void;
+    running?: boolean;
+    expandOnRowClick?: boolean;
+    previewChevron?: boolean;
+    keepContentWhenOpen?: boolean;
+    collapsedContent?: import("react").ReactNode;
+    headerAccessory?: import("react").ReactNode;
+    children?: import("react").ReactNode;
     className?: string;
+    rowClassName?: string;
+    contentClassName?: string;
+    contentLayoutClassName?: string;
+    leadingClassName?: string;
+    chevronClassName?: string;
+    titleClassName?: string;
   }
 
-  export function DiffBlock(props: DiffBlockProps): import("react").ReactElement | null;
+  export function DisclosureRow(props: DisclosureRowProps): import("react").ReactElement;
 
-  export function diffTotals(diffs: DiffHunk[]): { added: number; removed: number };
+  export function PathLabel(props: {
+    path: string;
+    className?: string;
+  }): import("react").ReactElement;
+
+  export function IconEditOutlineRegular(props: { size?: number }): import("react").ReactElement;
 
   export interface ReadBlockLine {
     number: number;

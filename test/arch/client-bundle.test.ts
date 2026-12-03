@@ -1,5 +1,5 @@
 /**
- * Client-bundle contract pin (#247, #248, #250). The web half is only correct if the loader can
+ * Client-bundle contract pin (#247, #248, #250, #280). The web half is only correct if the loader can
  * execute it, so this cell runs the real build script into a throwaway directory and reads what
  * shipped: the `window.__ModuleLoader__` wrapper, BOTH toolview registrations (`edit`, `read`) at
  * one shadowing rank, a dependency-free graph, `require(...)` calls for React and the UI primitives
@@ -52,6 +52,12 @@ describe("client bundle shape (#247, #248)", () => {
       ).toBe(2);
       expect(bundle).toContain('require("react")');
       expect(bundle).toContain('require("@deepseek-ai/dsh-client-ui-primitives")');
+      expect(bundle, "the edit card composes the host's own row atom").toContain("DisclosureRow");
+      expect(bundle, "the summary renders the path through the host chip").toContain("PathLabel");
+      expect(
+        bundle,
+        "the edit card renders the server's rows, so it no longer hands them to DiffBlock",
+      ).not.toContain("DiffBlock");
       expect(bundle).not.toContain("maxEditLength");
       expect(bundle, "no Node Buffer reaches the browser graph").not.toContain("Buffer");
       expect(bundle, "no domain error class reaches the browser graph").not.toContain(

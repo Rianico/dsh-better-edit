@@ -1,9 +1,12 @@
 /**
  * Browser-safe card models: the key/priority decisions, the chat/details row caps, the render-site
- * labels, and the pure metadata-to-DiffBlock/ReadBlock mappings. No host or React import, so the
- * client bundle carries only this module and the narrowers it reuses.
+ * labels, and the pure metadata-to-card mappings. The edit card is a composed row (summary + one
+ * section per file + a client line clamp over the server's rows); the read card is still the host
+ * `ReadBlock`. No host or React import, so the client bundle carries only this module and the
+ * narrowers it reuses.
  */
 import { narrowEditPresentation, narrowReadPresentation } from "../presentation-meta.js";
+import type { EditRow } from "../presentation-meta.js";
 
 /**
  * The DOM view markers: one attribute carrying which branch drew the row. `diff`/`read` name the
@@ -33,53 +36,81 @@ export const EDIT_TOOLVIEW_REGISTRATION = {
 export const CHAT_DIFF_MAX_LINES = 9;
 export const DETAILS_DIFF_MAX_LINES = 16;
 
-export interface DiffHunk {
-  path: string;
-  oldText: string | null;
-  newText: string;
-}
-
-export interface DiffBlockLabels {
-  codeLabel: string;
-  wrapLabel: string;
-  unwrapLabel: string;
-  copy: string;
-  copied: string;
-  collapseAria: string;
-  expandAria: (hidden: number) => string;
-  collapse: string;
-  expand: (hidden: number) => string;
-}
-
-export const EDIT_DIFF_LABELS: DiffBlockLabels = {
-  codeLabel: "text",
-  wrapLabel: "Wrap lines",
-  unwrapLabel: "No wrap",
-  copy: "Copy",
-  copied: "Copied",
-  collapseAria: "Collapse the diff",
-  expandAria: (hidden) => `Expand ${hidden} hidden diff lines`,
-  collapse: "Collapse",
-  expand: (hidden) => `Show ${hidden} more diff lines`,
-};
-
 export type EditCardSurface = "chat" | "details";
 
+/**
+ * The collapsed header's content: the one path a single-file edit touched, or the file count for a
+ * multi-file edit, plus per-file totals only when they describe a single file. A multi-file edit
+ * never re-aggregates the per-file numbers the server already sent.
+ */
+export interface EditCardSummary {
+  path?: string;
+  fileCount: number;
+  added?: number;
+  removed?: number;
+}
+
+/** One file's block in the expanded body: its path, its own totals and the rows to render. */
+export interface EditCardSection {
+  path: string;
+  absolutePath: string;
+  added: number;
+  removed: number;
+  rows: EditRow[];
+  showHeader: boolean;
+}
+
 export interface EditCardModel {
-  diffs: DiffHunk[];
+  summary: EditCardSummary;
+  sections: EditCardSection[];
   maxLines: number;
 }
 
-/** Map persisted `edit` metadata to DiffBlock props; `undefined` declines to the generic row. */
+/** The composed row starts collapsed: the header carries the path, the body carries the diff. */
+export const EDIT_CARD_DEFAULT_OPEN = false;
+
+export interface EditCardSlice {
+  head: EditRow[];
+  tail: EditRow[];
+  fold?: string;
+}
+
+/**
+ * Clamp a file's rows to `maxLines` by keeping both ends and folding the middle into one notice. A
+ * cap below 2 cannot show both ends, so the rows pass whole rather than half-rendered.
+ */
+export function editCardSlice(rows: readonly EditRow[], maxLines: number): EditCardSlice {
+  if (rows.length <= maxLines || maxLines < 2) return { head: [...rows], tail: [] };
+  const headLen = Math.ceil(maxLines / 2);
+  const tailLen = maxLines - headLen;
+  const hidden = rows.length - maxLines;
+  return {
+    head: rows.slice(0, headLen),
+    tail: rows.slice(rows.length - tailLen),
+    fold: `Show ${hidden} more diff lines (lines ${headLen + 1}–${rows.length - tailLen})`,
+  };
+}
+
+/** Map persisted `edit` metadata to the composed row; `undefined` declines to the generic row. */
 export function editCardModel(
   meta: unknown,
   surface: EditCardSurface = "chat",
 ): EditCardModel | undefined {
   const presentation = narrowEditPresentation(meta);
   if (presentation === undefined || presentation.diffs.length === 0) return undefined;
+  const maxLines = surface === "details" ? DETAILS_DIFF_MAX_LINES : CHAT_DIFF_MAX_LINES;
+  if (presentation.diffs.length === 1) {
+    const [single] = presentation.diffs;
+    return {
+      summary: { path: single.path, fileCount: 1, added: single.added, removed: single.removed },
+      sections: [{ ...single, showHeader: false }],
+      maxLines,
+    };
+  }
   return {
-    diffs: presentation.diffs,
-    maxLines: surface === "details" ? DETAILS_DIFF_MAX_LINES : CHAT_DIFF_MAX_LINES,
+    summary: { fileCount: presentation.diffs.length },
+    sections: presentation.diffs.map((diff) => ({ ...diff, showHeader: true })),
+    maxLines,
   };
 }
 
