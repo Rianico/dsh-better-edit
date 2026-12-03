@@ -1,14 +1,14 @@
 /**
- * Served-prefix guard tiers — FU-5 port of upstream
- * `pi-better-edit@b92e0ec:src/hashline/served-guard.ts`.
- *
- * Three tiers beside the served-echo refusal gate (owned by
- * `anchor-pipeline.ts`'s `findEditHashEcho`, unchanged here):
+ * Served guard tiers — FU-5 port of upstream
+ * `pi-better-edit@b92e0ec:src/hashline/served-guard.ts`, plus the bare-token
+ * sibling (`W_SERVED_BARE_TOKEN`, #182/#264):
  *  - exact reproduction of a served line → the gate refuses (E_SUSPICIOUS_TEXT);
  *  - served anchor, differing content (`W_SERVED_PREFIX_MISMATCH`) → applied-only
- *    note, fires per occurrence, never blocks, never rewrites;
+ *    note, never blocks, never rewrites;
  *  - anchor-shaped prefix never served (`W_NEVER_SERVED_SHAPE`) → shape-only soft
- *    hint, fires regardless of the literal declaration.
+ *    hint, fires regardless of the literal declaration;
+ *  - bare line replaying a served anchor → evidence-gated soft hint, one counted
+ *    note per call, never blocks, never rewrites.
  */
 
 import { formatWarning } from "../domain-errors.js";
@@ -138,7 +138,7 @@ export function findServedPrefixMismatches(
 }
 
 /**
- * SAFETY: the canonical remedy shared verbatim by both applied-hint builders:
+ * SAFETY: the canonical remedy shared verbatim by every applied-hint builder:
  * the bytes were applied, so a retry is knowably safe, and the remedy names the
  * exact failing shape. Pinned byte-identical by test so builders cannot drift.
  */
@@ -215,4 +215,64 @@ export function findNeverServedAnchorShapes(
  */
 export function buildNeverServedEditHint(args: { count: number }): string {
   return `${formatWarning("W_NEVER_SERVED_SHAPE", { count: args.count })} ${ANCHOR_PREFIX_REMEDY}`;
+}
+
+interface BareServedAnchorToken {
+  /** SAFETY: 1-based candidate index within the submitted lines. */
+  k: number;
+  /** SAFETY: absolute candidate line (`start + k - 1`); equals `k` when `start` is 1. */
+  line: number;
+  /** SAFETY: the served anchor the bare line replays. */
+  anchor: string;
+  /** SAFETY: first 1-based served position that carried the anchor. */
+  servedLine: number;
+}
+
+/**
+ * SAFETY: Bare served-anchor lines — the evidence-gated sibling of the
+ * never-served shape tier (#182 bare-token repro, #264).
+ *
+ * A candidate reports here when the line, after one optional leading diff
+ * marker and trimming, is exactly an anchor served for this session and
+ * file. Served-ness is the whole signal: a bare short token is ordinary
+ * content otherwise, so shape alone never reports and the repeated-content
+ * case stays guidance-only. Never blocks, never rewrites, pure.
+ */
+export function findBareServedAnchorTokens(
+  lines: readonly string[],
+  served: readonly (string | null)[],
+  start = 1,
+): BareServedAnchorToken[] {
+  const servedLineByAnchor = new Map<string, number>();
+  for (let pos = 0; pos < served.length; pos++) {
+    const anchor = served[pos];
+    if (anchor === null || anchor === undefined) continue;
+    if (!servedLineByAnchor.has(anchor)) servedLineByAnchor.set(anchor, pos + 1);
+  }
+  if (servedLineByAnchor.size === 0) return [];
+  const out: BareServedAnchorToken[] = [];
+  for (let index = 0; index < lines.length; index++) {
+    let text = lines[index]!;
+    if (text.length > 0 && (text[0] === "+" || text[0] === "-" || text[0] === " ")) {
+      text = text.slice(1);
+    }
+    text = text.trim();
+    if (text.length !== ANCHOR_LEN || !ANCHOR_SHAPE_RE.test(text)) continue;
+    const servedLine = servedLineByAnchor.get(text);
+    if (servedLine === undefined) continue;
+    out.push({ k: index + 1, line: start + index, anchor: text, servedLine });
+  }
+  return out;
+}
+
+/**
+ * SAFETY: Soft hint for an applied edit replaying bare served anchors.
+ * Applied-only, bytes untouched, never blocks: the bytes were written as-is
+ * with no rewrite. `count` states how many replacement lines are bare served
+ * anchors. The per-item count travels as data (`bareServedCount`,
+ * anchor-pipeline); the batch engine aggregates, rendering ONE counted hint
+ * per CALL. Surfaced through the warnings seam on the model-visible channel.
+ */
+export function buildBareServedAnchorHint(args: { count: number }): string {
+  return `${formatWarning("W_SERVED_BARE_TOKEN", { count: args.count })} ${ANCHOR_PREFIX_REMEDY}`;
 }

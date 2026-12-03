@@ -31,7 +31,7 @@ import {
   MAX_HASH_LINES,
   SERVED_MAX_LINES,
 } from "../hashline/hash-assign.js";
-import { buildNeverServedEditHint } from "../hashline/served-guard.js";
+import { buildBareServedAnchorHint, buildNeverServedEditHint } from "../hashline/served-guard.js";
 import { encodingHintAtVersion } from "../file-encoding-state.js";
 import { loadConfig } from "../store-config.js";
 import type { SpanMode } from "../span-mode.js";
@@ -440,7 +440,10 @@ export interface ApplyOneResult {
   totalRemovedLines: number;
   anchorWarnings: string[] | undefined;
   /** Offending never-served anchor-shaped lines, as data (FU-R, upstream pipeline.ts:261,269); the batch renders one counted hint per call. */
+  /** Offending never-served anchor-shaped lines, as data (FU-R, upstream pipeline.ts:261,269); the batch renders one counted hint per call. */
   neverServedCount: number;
+  /** Bare lines replaying served anchors, as data (#182/#264); the batch renders one counted hint per call. */
+  bareServedCount: number;
 }
 
 /**
@@ -568,6 +571,7 @@ export async function applyOne(
     totalRemovedLines,
     anchorWarnings: anchorResult.warnings,
     neverServedCount: anchorResult.neverServedCount ?? 0,
+    bareServedCount: anchorResult.bareServedCount ?? 0,
   };
 }
 
@@ -1011,9 +1015,15 @@ export async function runFileEdits(
   const servedCanons = await loadServedCanons(opts.sessionKey, absolutePath);
   const warnings: string[] = [];
   let neverServedTotal = 0;
-  const pushAppliedWarnings = (list: string[] | undefined, hintCount: number): void => {
+  let bareServedTotal = 0;
+  const pushAppliedWarnings = (
+    list: string[] | undefined,
+    hintCount: number,
+    bareCount: number,
+  ): void => {
     if (list) warnings.push(...list);
     neverServedTotal += hintCount;
+    bareServedTotal += bareCount;
   };
   const pushNoopWarnings = (list: string[] | undefined): void => {
     if (list) warnings.push(...list);
@@ -1330,11 +1340,14 @@ export async function runFileEdits(
     }
     currentHashes = applied.hashes;
     if (opts.dryRun !== true) clearNoopLoop(opts.sessionKey, absolutePath);
-    pushAppliedWarnings(applied.anchorWarnings, applied.neverServedCount);
+    pushAppliedWarnings(applied.anchorWarnings, applied.neverServedCount, applied.bareServedCount);
   }
 
   if (neverServedTotal > 0) {
     warnings.push(buildNeverServedEditHint({ count: neverServedTotal }));
+  }
+  if (bareServedTotal > 0) {
+    warnings.push(buildBareServedAnchorHint({ count: bareServedTotal }));
   }
 
   const result = currentContent;

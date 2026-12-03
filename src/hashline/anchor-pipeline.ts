@@ -29,6 +29,7 @@ import { fmtServedRows, verifyServedRange } from "./served-evidence.js";
 import type { LeaseSpanSource, ResolvedRange } from "./served-evidence.js";
 import {
   buildServedEditPrefixNote,
+  findBareServedAnchorTokens,
   findNeverServedAnchorShapes,
   findServedPrefixMismatches,
 } from "./served-guard.js";
@@ -677,9 +678,8 @@ export function applyEdit(
   warnings?: string[];
   noopEdit?: NEdit;
   neverServedCount?: number;
+  bareServedCount?: number;
 } {
-  abortIf(signal);
-
   const lineIndex = buildIdx(content);
   const fileHashes = precomputedHashes ?? lineHashesPure(content);
   const warnings: string[] = [];
@@ -851,6 +851,11 @@ export function applyEdit(
   if (neverServed.length > 0) {
     neverServedCount = neverServed.length;
   }
+  const bareServed = findBareServedAnchorTokens(resolved.content_lines, served ?? [], 1);
+  let bareServedCount = 0;
+  if (bareServed.length > 0) {
+    bareServedCount = bareServed.length;
+  }
 
   return {
     content: result,
@@ -859,6 +864,7 @@ export function applyEdit(
     range: resolvedRange(resolved),
     ...(warnings.length ? { warnings } : {}),
     ...(neverServedCount > 0 ? { neverServedCount } : {}),
+    ...(bareServedCount > 0 ? { bareServedCount } : {}),
   };
 }
 

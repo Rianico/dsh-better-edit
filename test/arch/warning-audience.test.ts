@@ -25,6 +25,7 @@ type WarningFixtures = { [K in DomainWarningCode]: WarningPayloadMap[K][] };
 
 const FIXTURES: WarningFixtures = {
   W_NEVER_SERVED_SHAPE: [{ count: 1 }, { count: 3 }],
+  W_SERVED_BARE_TOKEN: [{ count: 1 }, { count: 2 }],
   W_SERVED_PREFIX_MISMATCH: [{ k: 2, anchor: "aB3", servedLine: 7 }],
   W_REVERSED_ANCHORS: [{ fromHash: "aB3", toHash: "Zz9" }],
   W_UNICODE_LITERAL: [{ line: 4 }],

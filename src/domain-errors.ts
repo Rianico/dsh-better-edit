@@ -79,6 +79,7 @@ export type DomainErrorCode =
  */
 export type DomainWarningCode =
   | "W_NEVER_SERVED_SHAPE"
+  | "W_SERVED_BARE_TOKEN"
   | "W_SERVED_PREFIX_MISMATCH"
   | "W_REVERSED_ANCHORS"
   | "W_UNICODE_LITERAL"
@@ -707,6 +708,9 @@ export interface WarningPayloadMap {
   W_NEVER_SERVED_SHAPE: {
     count: number;
   };
+  W_SERVED_BARE_TOKEN: {
+    count: number;
+  };
   W_SERVED_PREFIX_MISMATCH: {
     k: number;
     anchor: string;
@@ -801,6 +805,18 @@ function neverServedShapeFormat(payload: WarningPayloadMap["W_NEVER_SERVED_SHAPE
   );
 }
 
+function servedBareTokenFormat(payload: WarningPayloadMap["W_SERVED_BARE_TOKEN"]): string {
+  if (payload.count === 1) {
+    return (
+      "1 replacement line replays the bare anchor served for this session and file. " +
+      "Applied verbatim."
+    );
+  }
+  return (
+    `${payload.count} replacement lines replay bare anchors served for this session and file. ` +
+    "Applied verbatim."
+  );
+}
 function servedPrefixMismatchFormat(
   payload: WarningPayloadMap["W_SERVED_PREFIX_MISMATCH"],
 ): string {
@@ -875,6 +891,10 @@ export const WARNING_REGISTRY: {
   W_NEVER_SERVED_SHAPE: {
     audience: "MODEL",
     format: neverServedShapeFormat,
+  },
+  W_SERVED_BARE_TOKEN: {
+    audience: "MODEL",
+    format: servedBareTokenFormat,
   },
   W_SERVED_PREFIX_MISMATCH: {
     audience: "MODEL",
