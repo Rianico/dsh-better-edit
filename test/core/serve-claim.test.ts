@@ -194,7 +194,7 @@ function shownAnchorsFromReadText(text: string): string[] {
 
 describe("guidance — the anchor claim is conditional on the serve", () => {
   it("makes the edit guidance and description conditional", () => {
-    const line = guidanceLine(EDIT_GUIDANCE, "fresh anchors");
+    const line = guidanceLine(EDIT_GUIDANCE, "after an edit whose serve landed");
     expect({
       namesNotRecorded: /NOT recorded as served/.test(line),
       namesReread: /[Rr]e-read/.test(line),

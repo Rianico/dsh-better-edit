@@ -16,7 +16,7 @@ describe("coverage: contract.ts", () => {
     expect(itemFromTuple(["a", "b", "c"])).toEqual({
       anchor_from: "a",
       anchor_to: "b",
-      replace_with: "c",
+      text: "c",
     });
     expect(itemFromTuple(["a", "b"])).toBeUndefined();
     expect(itemFromTuple(["a", "b", "c", "d"])).toBeUndefined();
@@ -85,7 +85,7 @@ describe("coverage: contract.ts", () => {
     expect(sandbox.escalationModes.length).toBeGreaterThan(0);
     const tool = buildEditTool(localIO() as any, sandbox);
     const params = tool.parameters as any;
-    const item = { anchor_from: "a", anchor_to: "a", replace_with: "b" };
+    const item = { anchor_from: "a", anchor_to: "a", text: "b" };
     expect(
       validateJsonSchemaValue(params, { file: "f.ts", edits: [item], mode: "literal" }),
     ).toEqual([]);
@@ -120,7 +120,7 @@ describe("coverage: contract.ts", () => {
 
   it("prepareEditArguments refuses with the fault and one shape line", () => {
     const SHAPE =
-      "Edit payload: { file, edits: [{ anchor_from, anchor_to, replace_with }], mode?, dry_run?, allow_encoding_migration? }";
+      "Edit payload: { file, edits: [{ anchor_from, anchor_to, text, at? }], mode?, dry_run?, allow_encoding_migration? }";
     expect(() => prepareEditArguments({ path: "a", edits: [["a", "b", "c"]] })).not.toThrow();
     for (const bad of [
       null,
@@ -150,7 +150,7 @@ describe("coverage: contract.ts", () => {
     expect(() =>
       assertEditRequest({
         path: "a",
-        edits: [{ anchor_from: "a", anchor_to: "b", replace_with: "c" }],
+        edits: [{ anchor_from: "a", anchor_to: "b", text: "c" }],
       } as any),
     ).toThrow(/E_BAD_PAYLOAD/);
 
@@ -160,7 +160,7 @@ describe("coverage: contract.ts", () => {
 
     const emptyPath: any = {
       file: "",
-      edits: [{ anchor_from: "a", anchor_to: "b", replace_with: "c" }],
+      edits: [{ anchor_from: "a", anchor_to: "b", text: "c" }],
     };
     Object.defineProperty(emptyPath, normalizedEdit, { value: true, enumerable: false });
     expect(() => assertEditRequest(emptyPath)).toThrow(/file must be a non-empty string/);
@@ -174,7 +174,7 @@ describe("coverage: contract.ts", () => {
       edits: Array.from({ length: 33 }, () => ({
         anchor_from: "a",
         anchor_to: "b",
-        replace_with: "c",
+        text: "c",
       })),
     };
     Object.defineProperty(many, normalizedEdit, { value: true, enumerable: false });
@@ -182,7 +182,7 @@ describe("coverage: contract.ts", () => {
 
     const badItem: any = {
       file: "a",
-      edits: [{ anchor_from: 123 as any, anchor_to: "b", replace_with: "c" }],
+      edits: [{ anchor_from: 123 as any, anchor_to: "b", text: "c" }],
     };
     Object.defineProperty(badItem, normalizedEdit, { value: true, enumerable: false });
     expect(() => assertEditRequest(badItem)).toThrow(/edits\[0\]/);
@@ -210,18 +210,18 @@ describe("object-form edits entries (#64)", () => {
   it("accepts object entries", () => {
     const req = editRequestFrom({
       path: "file.txt",
-      edits: [{ anchor_from: "a", anchor_to: "b", replace_with: "c" }],
+      edits: [{ anchor_from: "a", anchor_to: "b", text: "c" }],
     });
-    expect(req?.edits).toEqual([{ anchor_from: "a", anchor_to: "b", replace_with: "c" }]);
+    expect(req?.edits).toEqual([{ anchor_from: "a", anchor_to: "b", text: "c" }]);
   });
 
   it("accepts mixed tuple/object batches", () => {
     const req = editRequestFrom({
       path: "file.txt",
-      edits: [["a", "a", "x"], { anchor_from: "b", anchor_to: "b", replace_with: "y" }],
+      edits: [["a", "a", "x"], { anchor_from: "b", anchor_to: "b", text: "y" }],
     });
     expect(req?.edits).toHaveLength(2);
-    expect(req?.edits[1]).toEqual({ anchor_from: "b", anchor_to: "b", replace_with: "y" });
+    expect(req?.edits[1]).toEqual({ anchor_from: "b", anchor_to: "b", text: "y" });
   });
 
   it("still rejects invalid objects (missing/unknown fields)", () => {
@@ -229,13 +229,13 @@ describe("object-form edits entries (#64)", () => {
     expect(
       editRequestFrom({
         path: "file.txt",
-        edits: [{ anchor_from: "a", anchor_to: "b", replace_with: "c", path: "z" }],
+        edits: [{ anchor_from: "a", anchor_to: "b", text: "c", path: "z" }],
       }),
     ).toBeUndefined();
     expect(
       editRequestFrom({
         path: "file.txt",
-        edits: [{ anchor_from: 1 as unknown as string, anchor_to: "b", replace_with: "c" }],
+        edits: [{ anchor_from: 1 as unknown as string, anchor_to: "b", text: "c" }],
       }),
     ).toBeUndefined();
     expect(

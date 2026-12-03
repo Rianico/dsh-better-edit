@@ -445,7 +445,7 @@ describe("mutation transaction — a failed multi-item write leaves undo history
       const two = anchorOf(served, "two");
       await editTool.execute("edit-1", {
         file: "failed-batch-undo.txt",
-        edits: [{ anchor_from: two, anchor_to: two, replace_with: "TWO" }],
+        edits: [{ anchor_from: two, anchor_to: two, text: "TWO" }],
       });
       expect(await readFile(path, "utf-8")).toBe(afterFirstEdit);
 
@@ -457,8 +457,8 @@ describe("mutation transaction — a failed multi-item write leaves undo history
         editTool.execute("edit-2", {
           file: "failed-batch-undo.txt",
           edits: [
-            { anchor_from: one, anchor_to: one, replace_with: "ONE" },
-            { anchor_from: three, anchor_to: three, replace_with: "THREE" },
+            { anchor_from: one, anchor_to: one, text: "ONE" },
+            { anchor_from: three, anchor_to: three, text: "THREE" },
           ],
         }),
       ).rejects.toThrow(/disk full/);

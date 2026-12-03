@@ -134,7 +134,7 @@ describe("issue #221 — the undo producer re-derives a prior-canon pin", () => 
         "e1",
         {
           file: "u.txt",
-          edits: [{ anchor_from: anchor, anchor_to: anchor, replace_with: "bbbX" }],
+          edits: [{ anchor_from: anchor, anchor_to: anchor, text: "bbbX" }],
         },
         undefined,
         undefined,

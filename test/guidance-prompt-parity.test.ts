@@ -1,0 +1,68 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+import { decideSeededFile, seedHash } from "../src/guidance/seed.js";
+import { KNOWN_HISTORICAL_SEEDS } from "../src/guidance/seed-history.js";
+import { EDIT_GUIDANCE } from "../src/prompts.js";
+
+/**
+ * E1 (#261): the seeded `edit.md` body states the flat contract, and the body
+ * that shipped before it is a `refresh` seed (not a user customization).
+ */
+
+const bullets = (lines: readonly string[]): string => lines.map((line) => `- ${line}`).join("\n");
+const BODY = [EDIT_GUIDANCE.intro, "", bullets(EDIT_GUIDANCE.lines)].join("\n");
+
+const RETIRED = readFileSync(
+  fileURLToPath(new URL("./fixtures/guidance-seeds/v1.4.0/edit.md", import.meta.url)),
+  "utf-8",
+);
+
+describe("edit prompt parity — the flat contract", () => {
+  it("states the item shape, text payload, placement, and serving producers", () => {
+    expect(BODY).toContain("{ anchor_from, anchor_to, text, at? }");
+    expect(BODY).toContain("`text` is the only payload");
+    expect(BODY).toMatch(/"before"`\/`"after"` splice/);
+    expect(BODY).toContain("`read`, `write`, or a diff");
+    expect(BODY).toContain("`replace_with` item is refused");
+    expect(BODY).toContain("do not repeat replaced lines you are not keeping");
+    expect(BODY).not.toContain("text_ref");
+    expect(BODY).not.toContain("bash view");
+  });
+});
+
+describe("edit prompt parity — the seed ledger", () => {
+  it("retires the previous default as a refresh seed", () => {
+    const retiredHash = seedHash(RETIRED);
+    expect(retiredHash).toBe("79df738b3424e7ebd5b9bbe596a7bbffbf3b4827cdb611abd33b9b22a842eefa");
+    expect(KNOWN_HISTORICAL_SEEDS["standard/edit.md"]).toContain(retiredHash);
+    expect(
+      decideSeededFile({
+        content: RETIRED,
+        recorded: undefined,
+        currentDefault: BODY,
+        historical: KNOWN_HISTORICAL_SEEDS["standard/edit.md"],
+      }),
+    ).toBe("refresh");
+  });
+
+  it("treats the current default as current and a customization as preserve", () => {
+    expect(
+      decideSeededFile({
+        content: BODY,
+        recorded: undefined,
+        currentDefault: BODY,
+        historical: KNOWN_HISTORICAL_SEEDS["standard/edit.md"],
+      }),
+    ).toBe("current");
+    expect(
+      decideSeededFile({
+        content: `${BODY}\n\n- extra local rule`,
+        recorded: undefined,
+        currentDefault: BODY,
+        historical: KNOWN_HISTORICAL_SEEDS["standard/edit.md"],
+      }),
+    ).toBe("preserve");
+  });
+});

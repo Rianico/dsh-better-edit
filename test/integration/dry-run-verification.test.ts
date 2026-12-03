@@ -74,8 +74,8 @@ describe("edit dry_run — disclosure acceptance", () => {
         file: "t.txt",
         dry_run: true,
         edits: [
-          { anchor_from: served[0]!.hash, anchor_to: served[0]!.hash, replace_with: "ONE" },
-          { anchor_from: served[4]!.hash, anchor_to: served[4]!.hash, replace_with: "FIVE" },
+          { anchor_from: served[0]!.hash, anchor_to: served[0]!.hash, text: "ONE" },
+          { anchor_from: served[4]!.hash, anchor_to: served[4]!.hash, text: "FIVE" },
         ],
       });
 
@@ -109,8 +109,8 @@ describe("edit dry_run — disclosure acceptance", () => {
         file: "t.txt",
         dry_run: false,
         edits: [
-          { anchor_from: served[0]!.hash, anchor_to: served[0]!.hash, replace_with: "ONE" },
-          { anchor_from: served[4]!.hash, anchor_to: served[4]!.hash, replace_with: "FIVE" },
+          { anchor_from: served[0]!.hash, anchor_to: served[0]!.hash, text: "ONE" },
+          { anchor_from: served[4]!.hash, anchor_to: served[4]!.hash, text: "FIVE" },
         ],
       });
 
@@ -173,7 +173,7 @@ describe("edit dry_run — disclosure acceptance", () => {
         await harness.editTool.execute("e1", {
           file: "t.txt",
           dry_run: dryRun,
-          edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, replace_with: "BB" }],
+          edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, text: "BB" }],
         });
       } catch (error) {
         failure = error;
@@ -223,7 +223,7 @@ describe("edit dry_run — disclosure acceptance", () => {
       expect(before, "the read recorded rows the preview could reserve").not.toBe("[]");
       const edit = {
         file: "t.txt",
-        edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, replace_with: "B" }],
+        edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, text: "B" }],
       };
 
       const preview = await harness.editTool.execute("e1", { ...edit, dry_run: true });
@@ -266,7 +266,7 @@ describe("edit dry_run — disclosure acceptance", () => {
       const served = await servedRows(harness, "t.txt");
       const noop = {
         file: "t.txt",
-        edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, replace_with: "bbb" }],
+        edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, text: "bbb" }],
       };
 
       const firstDry = await harness.editTool.execute("e1", { ...noop, dry_run: true });
@@ -312,7 +312,7 @@ describe("edit dry_run — disclosure acceptance", () => {
     const mixed = "alpha\r\nbeta\ngamma\r\n";
     const edit = (hash: string) => ({
       file: "t.txt",
-      edits: [{ anchor_from: hash, anchor_to: hash, replace_with: "BETA" }],
+      edits: [{ anchor_from: hash, anchor_to: hash, text: "BETA" }],
     });
 
     let previewText = "";

@@ -1,13 +1,20 @@
 /**
  * The dsh `edit` tool: hash-anchored literal range edits that shadow the
  * built-in `edit` on the agent's own scope layer. Now the sole mutation tool
- * (batch_edit removed, ADR-0007): payload is { file: string, edits: [{anchor_from,anchor_to,replace_with},...] }
+ * (batch_edit removed, ADR-0007): payload is { file: string, edits: [{anchor_from,anchor_to,text[,at]},...] }
  * single-file atomic batch; the file is named explicitly, never inferred (#117).
  * @module dsh-better-edit/tool-edit
  */
 
 import { defineTool } from "@deepseek-ai/dsh-tools";
-import { normalizeRequest as normReq, assertEditRequest, dryRunSchema } from "./contract.js";
+import {
+  normalizeRequest as normReq,
+  assertEditRequest,
+  dryRunSchema,
+  textSchema,
+  editAtSchema,
+} from "./contract.js";
+import type { EditPlacement } from "./contract.js";
 import { abortIf } from "./utils.js";
 import { execute } from "./mutation.js";
 import { EDIT_DESCRIPTION } from "./prompts.js";
@@ -46,7 +53,7 @@ export function buildEditTool(io: FileIO, sandbox: FsSandboxController) {
       edits: {
         type: "array",
         description:
-          "Ordered list of edit items — one edit per item, single-file atomic; each item is a named object, legacy tuples still fold pre-validation",
+          "Ordered list of edit items — one edit per item, single-file atomic; each item is a named object { anchor_from, anchor_to, text, at? }, legacy tuples still fold pre-validation",
         items: {
           oneOf: [
             {
@@ -55,7 +62,8 @@ export function buildEditTool(io: FileIO, sandbox: FsSandboxController) {
               properties: {
                 anchor_from: { type: "string", required: true },
                 anchor_to: { type: "string", required: true },
-                replace_with: { type: "string", required: true },
+                text: { ...textSchema, required: true },
+                at: editAtSchema,
               },
             },
             { type: "array", items: { type: "string" } },
@@ -142,7 +150,7 @@ export function buildEditTool(io: FileIO, sandbox: FsSandboxController) {
               );
 
           abortIf(signal);
-          const items: PreparedItem[] = [];
+          const items: (PreparedItem & { at?: EditPlacement })[] = [];
           for (let index = 0; index < req.edits.length; index++) {
             const e = req.edits[index]!;
             items.push({
@@ -151,7 +159,8 @@ export function buildEditTool(io: FileIO, sandbox: FsSandboxController) {
               absolutePath: await io.resolve(resolvedFile, cwd, signal),
               anchor_from: e.anchor_from,
               anchor_to: e.anchor_to,
-              replace_with: e.replace_with,
+              replace_with: e.text,
+              ...(e.at !== undefined ? { at: e.at } : {}),
               ...(req.mode !== undefined ? { mode: req.mode } : {}),
             });
           }

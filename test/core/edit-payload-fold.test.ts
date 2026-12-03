@@ -13,7 +13,7 @@ import { validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
 
 /**
  * Named-object payload fold battery (A4, mirrors upstream's fold battery).
- * The taught shape is { file, edits: [{ anchor_from, anchor_to, replace_with }] };
+ * The taught shape is { file, edits: [{ anchor_from, anchor_to, text }] };
  * legacy tuples, legacy root keys and legacy item keys fold pre-validation.
  */
 describe("edit payload fold (named-object + legacy)", () => {
@@ -21,7 +21,7 @@ describe("edit payload fold (named-object + legacy)", () => {
     const req = editRequestFrom({ file: "a.txt", edits: [["h1", "h2", "x"]] });
     expect(req).toEqual({
       file: "a.txt",
-      edits: [{ anchor_from: "h1", anchor_to: "h2", replace_with: "x" }],
+      edits: [{ anchor_from: "h1", anchor_to: "h2", text: "x" }],
       mode: "general",
       dry_run: false,
     });
@@ -40,7 +40,7 @@ describe("edit payload fold (named-object + legacy)", () => {
       file: "a.txt",
       edits: [{ remove_from: "h1", remove_to: "h2", replacement_text: "x" }],
     });
-    expect(req?.edits).toEqual([{ anchor_from: "h1", anchor_to: "h2", replace_with: "x" }]);
+    expect(req?.edits).toEqual([{ anchor_from: "h1", anchor_to: "h2", text: "x" }]);
   });
 
   it("mixed old/new keys are rejected", () => {
@@ -62,7 +62,7 @@ describe("edit payload fold (named-object + legacy)", () => {
     expect(
       editRequestFrom({
         file: "a.txt",
-        edits: [{ anchor_from: "h1", anchor_to: "h2", replace_with: "x", extra: 1 }],
+        edits: [{ anchor_from: "h1", anchor_to: "h2", text: "x", extra: 1 }],
       }),
     ).toBeUndefined();
   });
@@ -96,8 +96,8 @@ describe("edit payload fold (named-object + legacy)", () => {
     ).toEqual({
       file: "a.txt",
       edits: [
-        { anchor_from: "h1", anchor_to: "h2", replace_with: "x" },
-        { anchor_from: "h3", anchor_to: "h4", replace_with: "y" },
+        { anchor_from: "h1", anchor_to: "h2", text: "x" },
+        { anchor_from: "h3", anchor_to: "h4", text: "y" },
       ],
       mode: "general",
       dry_run: false,
@@ -107,7 +107,7 @@ describe("edit payload fold (named-object + legacy)", () => {
   it("assertEditRequest names the new shape", () => {
     const good = normalizeRequest({
       file: "a.txt",
-      edits: [{ anchor_from: "h1", anchor_to: "h2", replace_with: "x" }],
+      edits: [{ anchor_from: "h1", anchor_to: "h2", text: "x" }],
     });
     expect(() => assertEditRequest(good)).not.toThrow();
     expect(() => assertEditRequest({ file: "a.txt", edits: [["h1", "h2"]] as any })).toThrow(
@@ -123,7 +123,7 @@ describe("edit payload fold (named-object + legacy)", () => {
     const params = tool.parameters as any;
     const named = {
       file: "f.ts",
-      edits: [{ anchor_from: "a", anchor_to: "a", replace_with: "b" }],
+      edits: [{ anchor_from: "a", anchor_to: "a", text: "b" }],
     };
     const tuple = { file: "f.ts", edits: [["a", "a", "b"]] };
     expect(validateJsonSchemaValue(params, named)).toEqual([]);

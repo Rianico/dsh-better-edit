@@ -85,7 +85,7 @@ describe("edit dry_run — zero persistence", () => {
       const result = await harness.editTool.execute("e1", {
         file: "t.txt",
         dry_run: true,
-        edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, replace_with: "B" }],
+        edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, text: "B" }],
       });
 
       expect(await readFile(path, "utf-8"), "a dry run writes no bytes").toBe(content);
@@ -131,9 +131,7 @@ describe("edit dry_run — zero persistence", () => {
       const result = await harness.editTool.execute("e1", {
         file: "t.txt",
         dry_run: true,
-        edits: [
-          { anchor_from: served[0]!.hash, anchor_to: served[0]!.hash, replace_with: "a\nNEW" },
-        ],
+        edits: [{ anchor_from: served[0]!.hash, anchor_to: served[0]!.hash, text: "a\nNEW" }],
       });
 
       const text = getText(result);
@@ -218,7 +216,7 @@ describe("edit dry_run — zero persistence", () => {
       const preview = await harness.editTool.execute("e1", {
         file: "t.txt",
         dry_run: true,
-        edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, replace_with: "B" }],
+        edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, text: "B" }],
       });
       expect(getText(preview), "the would-be diff is answered").toContain("B");
       expect(await readFile(path, "utf-8")).toBe(content);
@@ -226,7 +224,7 @@ describe("edit dry_run — zero persistence", () => {
       await harness.editTool.execute("e2", {
         file: "t.txt",
         dry_run: false,
-        edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, replace_with: "B" }],
+        edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, text: "B" }],
       });
       expect(await readFile(path, "utf-8"), "a live edit writes").toBe("a\nB\nc\n");
 
@@ -266,8 +264,8 @@ describe("edit dry_run — zero persistence", () => {
         file: "t.txt",
         dry_run: true,
         edits: [
-          { anchor_from: served[0]!.hash, anchor_to: served[0]!.hash, replace_with: "A" },
-          { anchor_from: served[2]!.hash, anchor_to: served[2]!.hash, replace_with: "C" },
+          { anchor_from: served[0]!.hash, anchor_to: served[0]!.hash, text: "A" },
+          { anchor_from: served[2]!.hash, anchor_to: served[2]!.hash, text: "C" },
         ],
       });
 
@@ -286,7 +284,7 @@ describe("edit dry_run — zero persistence", () => {
 
       await harness.editTool.execute("e2", {
         file: "t.txt",
-        edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, replace_with: "B" }],
+        edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, text: "B" }],
       });
       expect(await readFile(path, "utf-8"), "the pre-batch anchors still serve a live edit").toBe(
         "a\nB\nc\n",
@@ -316,7 +314,7 @@ describe("edit dry_run — the drift scan", () => {
       const preview = await harness.editTool.execute("e1", {
         file: "t.txt",
         dry_run: true,
-        edits: [{ anchor_from: served[0]!.hash, anchor_to: served[0]!.hash, replace_with: "A" }],
+        edits: [{ anchor_from: served[0]!.hash, anchor_to: served[0]!.hash, text: "A" }],
       });
       expect(getText(preview), "the preview answers the diff").toContain("A");
       expect(await readFile(path, "utf-8")).toBe("a\nb\nCH\n");
@@ -330,7 +328,7 @@ describe("edit dry_run — the drift scan", () => {
 
       await harness.editTool.execute("e2", {
         file: "t.txt",
-        edits: [{ anchor_from: served[0]!.hash, anchor_to: served[0]!.hash, replace_with: "A" }],
+        edits: [{ anchor_from: served[0]!.hash, anchor_to: served[0]!.hash, text: "A" }],
       });
       expect(await readFile(path, "utf-8")).toBe("A\nb\nCH\n");
       expect((await reported()).length, "the live run still reports the drift").toBeGreaterThan(
@@ -396,7 +394,7 @@ describe("edit dry_run — fail-closed parity with the live path", () => {
         await writeFile(path, "a\nDRIFTED\nc\n", "utf-8");
         return {
           file: "t.txt",
-          edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, replace_with: "BB" }],
+          edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, text: "BB" }],
         };
       },
     });
@@ -418,7 +416,7 @@ describe("edit dry_run — fail-closed parity with the live path", () => {
         await writeFile(path, "left\nexternal\nright\n", "utf-8");
         return {
           file: "t.txt",
-          edits: [{ anchor_from: served[0]!.hash, anchor_to: served[2]!.hash, replace_with: "R" }],
+          edits: [{ anchor_from: served[0]!.hash, anchor_to: served[2]!.hash, text: "R" }],
         };
       },
     });
@@ -447,7 +445,7 @@ describe("edit dry_run — fail-closed parity with the live path", () => {
           {
             anchor_from: await hypotheticalAnchor("b", path),
             anchor_to: await hypotheticalAnchor("b", path),
-            replace_with: "B",
+            text: "B",
           },
         ],
       }),
@@ -469,7 +467,7 @@ describe("edit dry_run — fail-closed parity with the live path", () => {
       probe: "ghost.txt",
       build: async () => ({
         file: "ghost.txt",
-        edits: [{ anchor_from: "aaa", anchor_to: "aaa", replace_with: "B" }],
+        edits: [{ anchor_from: "aaa", anchor_to: "aaa", text: "B" }],
       }),
     });
 
@@ -493,7 +491,7 @@ describe("edit dry_run — noop loop", () => {
       const noop = {
         file: "t.txt",
         dry_run: true,
-        edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, replace_with: "bbb" }],
+        edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, text: "bbb" }],
       };
 
       let last: Awaited<ReturnType<Tool["execute"]>> | undefined;
@@ -512,7 +510,7 @@ describe("edit dry_run — noop loop", () => {
       const live = await tool.execute("e2", {
         file: "t.txt",
         dry_run: false,
-        edits: [{ anchor_from: served[0]!.hash, anchor_to: served[0]!.hash, replace_with: "AAA" }],
+        edits: [{ anchor_from: served[0]!.hash, anchor_to: served[0]!.hash, text: "AAA" }],
       });
       expect(getText(live)).toContain("Successfully edited");
       expect(await readFile(path, "utf-8")).toBe("AAA\nbbb\nccc\n");
@@ -526,7 +524,7 @@ describe("edit dry_run — noop loop", () => {
       const tool = harness.editTool as unknown as Tool;
       const noop = {
         file: "t.txt",
-        edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, replace_with: "bbb" }],
+        edits: [{ anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, text: "bbb" }],
       };
 
       const first = await tool.execute("e1", { ...noop, dry_run: false });
@@ -545,8 +543,8 @@ describe("edit dry_run — noop loop", () => {
         file: "t.txt",
         dry_run: true,
         edits: [
-          { anchor_from: served[0]!.hash, anchor_to: served[0]!.hash, replace_with: "AAA" },
-          { anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, replace_with: "bbb" },
+          { anchor_from: served[0]!.hash, anchor_to: served[0]!.hash, text: "AAA" },
+          { anchor_from: served[1]!.hash, anchor_to: served[1]!.hash, text: "bbb" },
         ],
       });
       expect(getText(mixed), "the mixed preview answers the applied item").toContain("AAA");

@@ -41,3 +41,13 @@ We decided the `edit` tool is the only mutation tool, carrying one uniform paylo
 ## Amendment (2026-11-16) — a null path is no longer resolvable
 
 The Consequences line _"hooks must still tolerate `null` paths (anchor inference)"_ keeps its first half and loses its parenthetical: [ADR-0031](0031-unnamed-target-refused-at-admission.md) retires anchor inference, so `edit` with a null (or absent) `file` refuses `E_BAD_PAYLOAD` at admission. The wire schema still admits `null` as an undocumented branch so the refusal carries our code rather than dsh's `INVALID_ARGS`; a pre-validation hook therefore still sees a non-string `path` — tolerate it, never assume it resolves.
+
+## Amendment (2026-12-03) — the flat item contract (`text`, optional `at`)
+
+The wire item is now `{ anchor_from, anchor_to, text }` plus optional `at: "in-place" (default) | "before" | "after"` (upstream `pi-better-edit#371`, spec #260 E1). `text` is canonical: the legacy tuple's third position folds to it, and the retired `remove_from`/`remove_to`/`replacement_text` keys still fold. `replace_with` is **refused**, not folded — a fold would preserve a second term in the model's vocabulary and recorded history is already tolerated by renderers, not by the tool. The refusal carries the admitted item shape.
+
+`at` semantics: `"in-place"` rewrites the resolved span byte-identically; `"before"`/`"after"` splice at the adjacent zero-width point and require a single-line resolved target, refusing a multi-line target with `E_BAD_PAYLOAD` before any write; `text: ""` with a placement is a no-op insert that writes nothing and rides the existing noop warning. Line-1 and EOF splices keep byte-exact terminators.
+
+No store migration — `HASH_STORE_VERSION` stays 10. The engine seam retains `replace_with` (`HEdit`/`HTEdit`/`PreparedItem`) as the internal mutation vocabulary; only the wire/admission vocabulary moves. `text_ref` and cut remain E2/E3 and are not part of this decision.
+
+Consequences: a breaking major (`2.0.0`); the `edit` description, guidance and seeded `edit.md` move to the flat shape, with the retired default body added to the seed ledger so it classifies `refresh`; the live tool refuses `replace_with` at the dsh schema gate (`INVALID_ARGS`) before the contract's `E_BAD_PAYLOAD` shape line, while direct contract callers (`prepareEditArguments`/`assertEditRequest`) still see that line.
