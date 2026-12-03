@@ -19,7 +19,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
-* **edit:** state the served-echo refusal in the `text` rule — a replacement line that begins with the `HASH│` anchor served for its line is refused (`E_SUSPICIOUS_TEXT`) — completing the ported upstream text rule (anchor hashes and `HASH│` prefixes stay out of `text`, replaced lines are not repeated, insertion uses `at`; producers are `read`, `write`, or a diff). The bare-anchor sibling (`W_SERVED_BARE_TOKEN`) applies verbatim with one counted hint per call, never blocking. The compiled `edit.md` default moves to v1.7.0, so an override carrying the v1.6.0 default refreshes instead of counting as customization (closes #182).
+* **edit:** state the served-echo refusal in the `text` rule — a replacement line that begins with the `HASH│` anchor served for its line is refused (`E_SUSPICIOUS_TEXT`) — completing the ported upstream text rule (anchor hashes and `HASH│` prefixes stay out of `text`, replaced lines are not repeated, insertion uses `at`; producers are `read`, `write`, or a diff). The bare-anchor sibling (`W_SERVED_BARE_TOKEN`) applies verbatim with one counted hint per call, never blocking. The compiled `edit.md` default moves to v1.7.0, so an override carrying the v1.6.0 default refreshes instead of counting as customization (closes #182). (#274)
 
 ### Documentation
 
