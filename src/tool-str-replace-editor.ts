@@ -23,7 +23,7 @@ export const STR_REPLACE_EDITOR_DESCRIPTION =
   "replaces the unique occurrence of old_str; `insert` {path, insert_line, new_str} inserts " +
   "new line(s) before insert_line (1-indexed, lines+1 appends); `create` {path, file_text} " +
   "creates a new file (fails if it exists). str_replace/insert require a prior view of the " +
-  "file in this session (E_BAD_PAYLOAD otherwise). Encoding is governed: non-UTF-8 files " +
+  "file in this session (E_BLIND_REPLACE otherwise). Encoding is governed: non-UTF-8 files " +
   "decode via auto-guess when enabled, otherwise fail loud with Top-3 candidates.";
 
 type StrReplaceCommand = "view" | "str_replace" | "insert" | "create" | "undo_edit";
