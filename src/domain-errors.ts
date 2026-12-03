@@ -222,7 +222,7 @@ export interface ErrorPayloadMap {
   };
   E_UNDO_STALE: {
     path: string;
-    reason?: "deleted" | "modified";
+    reason?: "deleted" | "modified" | "incomplete";
   };
   E_UNDO_UNAVAILABLE: {
     path: string;
@@ -607,7 +607,9 @@ export const ERROR_REGISTRY: { [K in DomainErrorCode]: CodeSpec<ErrorPayloadMap[
     format: ({ path, reason }) =>
       reason === "deleted"
         ? `Cannot undo on ${path}: the file no longer exists; nothing was written.`
-        : `Cannot undo on ${path}: the file changed since your last edit; nothing was written.`,
+        : reason === "incomplete"
+          ? `Cannot undo on ${path}: the cut transaction is incomplete; nothing was written.`
+          : `Cannot undo on ${path}: the file changed since your last edit; nothing was written.`,
   },
   E_UNDO_NOT_RECORDED: {
     audience: "MODEL",

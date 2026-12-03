@@ -5,7 +5,7 @@ Snapshot date: 2026-11-25. This file records where `dsh-better-edit` differs fro
 
 | Side       | Version | Commit                                     | Package entry                 |
 | ---------- | ------- | ------------------------------------------ | ----------------------------- |
-| Downstream | 1.4.0   | `1018480ff797c16baaf94d397154511451d`      | Cordis host-plane plugin      |
+| Downstream | 1.4.0   | `1018480ff797c16ba464caaf079a656f11a56307` | Cordis host-plane plugin      |
 | Upstream   | 2.21.1  | `ca29e6499de8479e990bcb6320829ecb581c26fc` | pi `ExtensionAPI` entry point |
 
 Absorption cursor: `0b1934ccd39dbabcb97ea9957e84b08d730391e7` (upstream `v2.5.0`).
@@ -145,8 +145,8 @@ Downstream adds its own behaviors:
 - Undo restores at the edit's effective EOL and names a lost pre-edit mixture
   (`docs/adr/0047`); an abandoned legacy codec is named too
   (`docs/adr/0051-undo-names-the-abandoned-codec.md`).
-- Upstream has a correlated cut undo (`E_UNDO_REVERT_FAILED`), which has no carrier here.
 - Upstream has a correlated cut undo (`E_UNDO_REVERT_FAILED`); downstream now carries the same refusal as an adapted port (ADR-0061, D-32).
+- Upstream also clears the caller's entry from its `write` hook; there is no write hook here, so
   a peer's write cannot clear this session's entry — the stale gate refuses and keeps it.
 - Expiry keeps the documented `undo_ttl_s` knob (`-1` = forever); upstream deletes
   unconditionally at `SERVED_TTL_MS`.
@@ -179,15 +179,15 @@ Config ladder differences are behavioral, not cosmetic:
 
 ## 5. Persistence and state
 
-| Aspect            | Downstream                                                                                                                                      | Upstream                                                                                                                        | Class          |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| Schema version    | `HASH_STORE_VERSION = 11`                                                                                                                       | `HASH_STORE_VERSION = 12`                                                                                                       | `DESIGN`       |
-| Tables            | `meta`, `snapshots` (legacy), `undo` (legacy), `file_undo`, `cut_intent`, `file_snapshots`, `line_lineage`, `line_id_counters`, `served_leases` | `meta`, `file_snapshots`, `line_lineage`, `line_id_counters`, `served_leases`, `served_session_meta`, `file_undo`, `cut_intent` | `DESIGN`       |
-| Tenancy           | `central` default (`runtime/<name>-<hash8>/`), `workspace` legacy, or absolute custom root; `.wsPath` sidecar detects hash collision            | Two-root layout; state under `XDG_STATE_HOME`; retirement/adoption of old roots                                                 | `PLATFORM`     |
-| Vacuum            | LRU snapshot vacuum + central janitor (`storeMaxAgeS`, `storeMaxTotalBytes`)                                                                    | Janitor lifecycle hooks + compaction settings                                                                                   | `ADAPTED-PORT` |
-| Retired anchors   | Per `(session, path)` retired-anchor column; single writer (`docs/adr/0036`)                                                                    | Blocked-hash vocabulary; no `retired` spelling                                                                                  | `DESIGN`       |
-| Session isolation | Served rows keyed by session; sub-agent serves never validate main edits                                                                        | `served_leases` keyed `(session_id, file_path, anchor)`                                                                         | `ADAPTED-PORT` |
-| Migration         | Forward-only, schema-version gate, quarantines an unreadable store, legacy JSON import                                                          | Forward migration + epoch/canon fencing + store kernel                                                                          | `ADAPTED-PORT` |
+| Aspect            | Downstream                                                                                                                                                         | Upstream                                                                                                                        | Class          |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| Schema version    | `HASH_STORE_VERSION = 11`                                                                                                                                          | `HASH_STORE_VERSION = 12`                                                                                                       | `DESIGN`       |
+| Tables            | `meta`, `snapshots` (legacy), `served` (legacy), `undo` (legacy), `file_undo`, `cut_intent`, `file_snapshots`, `line_lineage`, `line_id_counters`, `served_leases` | `meta`, `file_snapshots`, `line_lineage`, `line_id_counters`, `served_leases`, `served_session_meta`, `file_undo`, `cut_intent` | `DESIGN`       |
+| Tenancy           | `central` default (`runtime/<name>-<hash8>/`), `workspace` legacy, or absolute custom root; `.wsPath` sidecar detects hash collision                               | Two-root layout; state under `XDG_STATE_HOME`; retirement/adoption of old roots                                                 | `PLATFORM`     |
+| Vacuum            | LRU snapshot vacuum + central janitor (`storeMaxAgeS`, `storeMaxTotalBytes`)                                                                                       | Janitor lifecycle hooks + compaction settings                                                                                   | `ADAPTED-PORT` |
+| Retired anchors   | Per `(session, path)` retired-anchor column; single writer (`docs/adr/0036`)                                                                                       | Blocked-hash vocabulary; no `retired` spelling                                                                                  | `DESIGN`       |
+| Session isolation | Served rows keyed by session; sub-agent serves never validate main edits                                                                                           | `served_leases` keyed `(session_id, file_path, anchor)`                                                                         | `ADAPTED-PORT` |
+| Migration         | Forward-only, schema-version gate, quarantines an unreadable store, legacy JSON import                                                                             | Forward migration + epoch/canon fencing + store kernel                                                                          | `ADAPTED-PORT` |
 
 Evidence: `src/constants.ts` (`HASH_STORE_VERSION`), `src/hash-store.ts`,
 `src/snapshot-store/*`, `src/store-tenancy.ts`, `docs/adr/0016`, `0020`, `0021`.

@@ -290,6 +290,23 @@ describe("text_ref foreign cut — correlated undo (E3, #263)", () => {
     });
   });
 
+  it("refuses a shrunken cut transaction whose member row is gone", async () => {
+    await withTempFile("shrunken-target.txt", "a\nb\n", async ({ cwd, path }) => {
+      const sourcePath = join(cwd, "shrunken-source.txt");
+      await writeFile(sourcePath, "x\ny\n", "utf-8");
+      const harness = setupIntegrationTest(cwd);
+      await cutFirstLine(harness, "shrunken-target.txt", "shrunken-source.txt");
+      const targetPost = await readFile(path, "utf-8");
+      const sourcePost = await readFile(sourcePath, "utf-8");
+      const store = await loadHashStore(cwd);
+      store.deleteUndoPair(sourcePath, "test-session");
+      const text = await undoText(harness, "shrunken-target.txt");
+      expect(text).toContain("[E_UNDO_STALE]");
+      expect(await readFile(path, "utf-8")).toBe(targetPost);
+      expect(await readFile(sourcePath, "utf-8")).toBe(sourcePost);
+    });
+  });
+
   it("clears the correlation when an ordinary edit supersedes one member, so undoing the other writes nothing", async () => {
     await withTempFile("supersede-target.txt", "a\nb\n", async ({ cwd, path }) => {
       const sourcePath = join(cwd, "supersede-source.txt");

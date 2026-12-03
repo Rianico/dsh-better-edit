@@ -283,7 +283,7 @@ async function restoreCorrelatedUndoTransaction(args: {
     return `No undo history for ${requestedPath}. There is no previous edit to revert.`;
   }
   if (rows.length < 2) {
-    return formatError("E_UNDO_STALE", { path: requestedPath, reason: "modified" });
+    return formatError("E_UNDO_STALE", { path: requestedPath, reason: "incomplete" });
   }
   const foreign = rows.filter((row) => row.sessionId !== sessionKey);
   if (foreign.length > 0) {
