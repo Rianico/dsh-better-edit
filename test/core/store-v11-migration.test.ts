@@ -226,7 +226,18 @@ describe("store v11 forward migration — cut_intent lands, file_undo gains tran
           }[]
         ).map((column) => column.name);
         expect(undoColumns).toContain("transaction_id");
-
+        const undoInfo = check
+          .prepare("SELECT name, pk, `notnull` FROM pragma_table_info('file_undo')")
+          .all() as {
+          name: string;
+          pk: number;
+          notnull: number;
+        }[];
+        const undoPk = undoInfo
+          .filter((column) => column.pk > 0)
+          .sort((a, b) => a.pk - b.pk)
+          .map((column) => column.name);
+        expect(undoPk).toEqual(["session_id", "path"]);
         const after = fileUndoDump(check);
         expect(after).toHaveLength(4);
         for (const [index, row] of after.entries()) {
@@ -244,6 +255,17 @@ describe("store v11 forward migration — cut_intent lands, file_undo gains tran
         expect(new Set(intentColumns)).toEqual(
           new Set(["txn_id", "target_path", "direction", "created_at"]),
         );
+        const intentInfo = check
+          .prepare("SELECT name, `notnull` FROM pragma_table_info('cut_intent')")
+          .all() as {
+          name: string;
+          notnull: number;
+        }[];
+        const intentNotNull = new Map(intentInfo.map((column) => [column.name, column.notnull]));
+        expect(intentNotNull.get("txn_id")).toBe(1);
+        expect(intentNotNull.get("target_path")).toBe(1);
+        expect(intentNotNull.get("created_at")).toBe(1);
+        expect(intentNotNull.get("direction")).toBe(0);
         const intents = check.prepare("SELECT * FROM cut_intent").all();
         expect(intents).toEqual([]);
 

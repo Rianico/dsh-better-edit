@@ -5,7 +5,7 @@ Snapshot date: 2026-11-25. This file records where `dsh-better-edit` differs fro
 
 | Side       | Version | Commit                                     | Package entry                 |
 | ---------- | ------- | ------------------------------------------ | ----------------------------- |
-| Downstream | 1.3.0   | `1018480ff797c16ba464caaf079a656f11a56307` | Cordis host-plane plugin      |
+| Downstream | 1.4.0   | `1018480ff797c16baaf94d397154511451d`      | Cordis host-plane plugin      |
 | Upstream   | 2.21.1  | `ca29e6499de8479e990bcb6320829ecb581c26fc` | pi `ExtensionAPI` entry point |
 
 Absorption cursor: `0b1934ccd39dbabcb97ea9957e84b08d730391e7` (upstream `v2.5.0`).
@@ -119,19 +119,19 @@ Upstream: `src/read.ts` (`readToolSchema`, `OUTLINE_MODE_DESCRIPTION`).
 
 ### 3.2 `edit`
 
-| Aspect       | Downstream                                                                                                                    | Upstream                                                             | Class           |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | --------------- |
-| Span payload | None                                                                                                                          | `text_ref: { anchor_from, anchor_to, file?, mode: "copy" \| "cut" }` | `UPSTREAM-ONLY` |
-| Cut path     | No cut transaction, no `cut_intent` table                                                                                     | Correlated multi-file cut transaction with recovery                  | `UPSTREAM-ONLY` |
-| Legacy folds | Tuples `[from,to,text]`; `remove_from`/`remove_to`/`replacement_text` fold; `replace_with` refused; `file`/`path`/`file_path` | Flat wire items, retired shapes tolerated for history only           | `ADAPTED-PORT`  |
-| Dry run      | `dry_run: boolean`; validates anchors/leases, computes diff, writes nothing                                                   | `dry_run: boolean`                                                   | `ADAPTED-PORT`  |
-| Encoding     | `allow_encoding_migration: "refuse" \| "utf8" \| "utf8bom"`                                                                   | No encoding-migration payload                                        | `DESIGN`        |
-| Sandbox      | `sandbox_permissions` + `justification` added when the backend is confining                                                   | No equivalent (pi host sandbox is outside the extension)             | `PLATFORM`      |
-| Mode         | `general` vs `literal` served-echo policy                                                                                     | Same two values                                                      | `ADAPTED-PORT`  |
+| Aspect       | Downstream                                                                                                                                                 | Upstream                                                             | Class          |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | -------------- |
+| Span payload | `text_ref: { anchor_from, anchor_to, file?, mode: "copy" \| "cut" }` — same-file copy (E2) plus foreign copy/cut under one ordered-commit transaction (E3) | `text_ref: { anchor_from, anchor_to, file?, mode: "copy" \| "cut" }` | `ADAPTED-PORT` |
+| Cut path     | Ordered-commit cut transaction under one `transaction_id`: durable `cut_intent` + live-apply repair, correlated undo                                       | Correlated multi-file cut transaction with recovery                  | `ADAPTED-PORT` |
+| Legacy folds | Tuples `[from,to,text]`; `remove_from`/`remove_to`/`replacement_text` fold; `replace_with` refused; `file`/`path`/`file_path`                              | Flat wire items, retired shapes tolerated for history only           | `ADAPTED-PORT` |
+| Dry run      | `dry_run: boolean`; validates anchors/leases, computes diff, writes nothing                                                                                | `dry_run: boolean`                                                   | `ADAPTED-PORT` |
+| Encoding     | `allow_encoding_migration: "refuse" \| "utf8" \| "utf8bom"`                                                                                                | No encoding-migration payload                                        | `DESIGN`       |
+| Sandbox      | `sandbox_permissions` + `justification` added when the backend is confining                                                                                | No equivalent (pi host sandbox is outside the extension)             | `PLATFORM`     |
+| Mode         | `general` vs `literal` served-echo policy                                                                                                                  | Same two values                                                      | `ADAPTED-PORT` |
 
 Evidence: `src/tool-edit.ts`, `src/contract.ts` (`ROOT_INPUT_KS`, `editRequestFrom`,
 `editAtSchema`, `dryRunSchema`), `docs/adr/0003-merged-edit-payload-hoisted-path.md` (2026-12-03
-amendment), `docs/adr/0049-dry-run-previews-an-edit-without-writing.md`.
+amendment), `docs/adr/0049-dry-run-previews-an-edit-without-writing.md`, `docs/adr/0061-foreign-text-ref-cut-as-correlated-transaction.md`.
 Upstream: `src/payload-contract.ts` (`text_ref`, `at`, `dry_run`, `EDIT_DESCRIPTION`).
 
 ### 3.3 `undo_last_edit`
@@ -146,7 +146,7 @@ Downstream adds its own behaviors:
   (`docs/adr/0047`); an abandoned legacy codec is named too
   (`docs/adr/0051-undo-names-the-abandoned-codec.md`).
 - Upstream has a correlated cut undo (`E_UNDO_REVERT_FAILED`), which has no carrier here.
-- Upstream also clears the caller's entry from its `write` hook; there is no write hook here, so
+- Upstream has a correlated cut undo (`E_UNDO_REVERT_FAILED`); downstream now carries the same refusal as an adapted port (ADR-0061, D-32).
   a peer's write cannot clear this session's entry — the stale gate refuses and keeps it.
 - Expiry keeps the documented `undo_ttl_s` knob (`-1` = forever); upstream deletes
   unconditionally at `SERVED_TTL_MS`.
@@ -179,24 +179,22 @@ Config ladder differences are behavioral, not cosmetic:
 
 ## 5. Persistence and state
 
-| Aspect            | Downstream                                                                                                                                  | Upstream                                                                                                                        | Class          |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| Schema version    | `HASH_STORE_VERSION = 8`                                                                                                                    | `HASH_STORE_VERSION = 12`                                                                                                       | `DESIGN`       |
-| Tables            | `meta`, `snapshots` (legacy), `served`, `undo` (legacy), `file_undo`, `file_snapshots`, `line_lineage`, `line_id_counters`, `served_leases` | `meta`, `file_snapshots`, `line_lineage`, `line_id_counters`, `served_leases`, `served_session_meta`, `file_undo`, `cut_intent` | `DESIGN`       |
-| Tenancy           | `central` default (`runtime/<name>-<hash8>/`), `workspace` legacy, or absolute custom root; `.wsPath` sidecar detects hash collision        | Two-root layout; state under `XDG_STATE_HOME`; retirement/adoption of old roots                                                 | `PLATFORM`     |
-| Vacuum            | LRU snapshot vacuum + central janitor (`storeMaxAgeS`, `storeMaxTotalBytes`)                                                                | Janitor lifecycle hooks + compaction settings                                                                                   | `ADAPTED-PORT` |
-| Retired anchors   | Per `(session, path)` retired-anchor column; single writer (`docs/adr/0036`)                                                                | Blocked-hash vocabulary; no `retired` spelling                                                                                  | `DESIGN`       |
-| Session isolation | Served rows keyed by session; sub-agent serves never validate main edits                                                                    | `served_leases` keyed `(session_id, file_path, anchor)`                                                                         | `ADAPTED-PORT` |
-| Migration         | Forward-only, schema-version gate, quarantines an unreadable store, legacy JSON import                                                      | Forward migration + epoch/canon fencing + store kernel                                                                          | `ADAPTED-PORT` |
+| Aspect            | Downstream                                                                                                                                      | Upstream                                                                                                                        | Class          |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| Schema version    | `HASH_STORE_VERSION = 11`                                                                                                                       | `HASH_STORE_VERSION = 12`                                                                                                       | `DESIGN`       |
+| Tables            | `meta`, `snapshots` (legacy), `undo` (legacy), `file_undo`, `cut_intent`, `file_snapshots`, `line_lineage`, `line_id_counters`, `served_leases` | `meta`, `file_snapshots`, `line_lineage`, `line_id_counters`, `served_leases`, `served_session_meta`, `file_undo`, `cut_intent` | `DESIGN`       |
+| Tenancy           | `central` default (`runtime/<name>-<hash8>/`), `workspace` legacy, or absolute custom root; `.wsPath` sidecar detects hash collision            | Two-root layout; state under `XDG_STATE_HOME`; retirement/adoption of old roots                                                 | `PLATFORM`     |
+| Vacuum            | LRU snapshot vacuum + central janitor (`storeMaxAgeS`, `storeMaxTotalBytes`)                                                                    | Janitor lifecycle hooks + compaction settings                                                                                   | `ADAPTED-PORT` |
+| Retired anchors   | Per `(session, path)` retired-anchor column; single writer (`docs/adr/0036`)                                                                    | Blocked-hash vocabulary; no `retired` spelling                                                                                  | `DESIGN`       |
+| Session isolation | Served rows keyed by session; sub-agent serves never validate main edits                                                                        | `served_leases` keyed `(session_id, file_path, anchor)`                                                                         | `ADAPTED-PORT` |
+| Migration         | Forward-only, schema-version gate, quarantines an unreadable store, legacy JSON import                                                          | Forward migration + epoch/canon fencing + store kernel                                                                          | `ADAPTED-PORT` |
 
 Evidence: `src/constants.ts` (`HASH_STORE_VERSION`), `src/hash-store.ts`,
 `src/snapshot-store/*`, `src/store-tenancy.ts`, `docs/adr/0016`, `0020`, `0021`.
 Upstream: `src/store-kernel/constants.ts`, `src/hash-store.ts`, `src/snapshot-store/*`,
 `src/config-dir.ts`.
 
-Note: downstream keeps the legacy `snapshots` and `undo` tables beside the lineage family.
-That is a migration seam, not a second live authority. Upstream has already retired them and
-carries `cut_intent` + `served_session_meta` instead.
+Note: downstream keeps the legacy `snapshots` and `undo` tables beside the lineage family. That is a migration seam, not a second live authority. Upstream has already retired them and pairs `cut_intent` with `served_session_meta`; downstream now carries `cut_intent` too as an adapted port (per-member endings, no `raw_pre`, correlation on session-scoped `file_undo` per ADR-0061 and ADR-0060).
 
 ## 6. Capabilities only upstream has (no carrier here)
 
@@ -211,7 +209,6 @@ These are not automatically defects. Each needs a decision before a port.
 | pi-lens integration            | IO bridge feeds pi-lens read-before-edit state; `/lens` command                                                         | `src/integrations/pi-lens/*`, archive `0038`                          | Absent                              |
 | TUI preview                    | Debounced edit preview and TUI presenter                                                                                | `src/preview-controller.ts`, `src/tui-presenter.ts`                   | Absent                              |
 | Invisible-codepoint disclosure | Edit diff annotates removed invisible code points (NBSP, bidi)                                                          | `docs/adr/0009`, `0011`; `src/file-content/invisible.ts`              | Absent                              |
-| Cut / copy spans               | `text_ref` copy/cut, foreign-file cut, correlated transaction                                                           | `src/payload-contract.ts`, `src/cut-repair.ts`, archive `0028`        | Absent                              |
 | 4-char anchors                 | Tokenizer-stable wider anchors, digit spellings reserved                                                                | `docs/adr/0002`; `src/hashline/alphabet.ts`                           | Diverged (`DESIGN`)                 |
 | Two-root settings/state        | Settings in agent dir, state in XDG state home; retired-root adoption                                                   | `docs/adr/0050`; `src/config-dir.ts`                                  | Not applicable (dsh home owns both) |
 
@@ -266,7 +263,7 @@ are downstream-only names. An upstream commit that edits `lease-resolve`, `apply
 | Build                  | `tsc -p tsconfig.json` → `lib/`                                                                                 | esbuild `dist/` + `verify-dist` + mutation check                                                             |
 | Architecture tests     | `test/arch/*` pins install surface, error registry, warning audience, rejection region, blocked-hash vocabulary | `test/arch/*` pins ADR numbering, anchor width, payload seam, read-expansion boundary, config ladder         |
 | CI extra               | Windows smoke job (ADR-0044), changelog gate at both PR and `main`                                              | Changelog gate, dist verification + mutation guards, import-ratio gate, install-surface check, install smoke |
-| ADR numbering          | `docs/adr/0001..0052` (two `0052` files)                                                                        | `docs/adr/0001..0019` + archived `docs/.archive_adrs/0001..0050`                                             |
+| ADR numbering          | `docs/adr/0001..0061` (two `0052` files)                                                                        | `docs/adr/0001..0019` + archived `docs/.archive_adrs/0001..0050`                                             |
 | Upstream-sync ledger   | `docs/absorption-plan.md`, `AGENTS.md` checkpoints                                                              | `docs/articles/absorption-plan.md`                                                                           |
 
 Implication: a port cannot use "upstream tests pass" as proof. Downstream arch tests encode
@@ -291,8 +288,8 @@ Use this table as the port checklist. `D-*` ids are stable; add rows, do not ren
 | D-10 | Canon v4 shared; anchor generation 3 downstream vs 2 upstream                                                                                                                                                                                                                    | `ADAPTED-PORT`      | ADR-0040, ADR-0041, ADR-0058                                        |
 | D-11 | Read payload: `path`/paging/`encoding` vs `file`/`windows`/`mode`                                                                                                                                                                                                                | `PLATFORM`+`DESIGN` | `src/contract.ts`, `src/tool-read.ts`                               |
 | D-12 | Edit payload: `replace_with` vs `text`/`text_ref`/`at`                                                                                                                                                                                                                           | `DESIGN`            | `src/contract.ts`                                                   |
-| D-13 | No cut transaction and no cross-file copy (E3 remainder; the same-file copy half is adopted, see D-31)                                                                                                                                                                           | `UPSTREAM-ONLY`     | Upstream `cut-repair.ts`; no `cut_intent` here                      |
 | D-13 | Foreign `text_ref` copy/cut as one ordered-commit transaction (E3): target insert renamed before source retirement under a shared `transaction_id`, durable `cut_intent` + repair on live apply, correlated undo                                                                 | `ADAPTED-PORT`      | `src/cut-repair.ts`, `src/hash-store.ts`, ADR-0061                  |
+| D-14 | Encoding admission + migration consent + codec-aware undo                                                                                                                                                                                                                        | `DESIGN`            | ADR-0012, ADR-0052                                                  |
 | D-15 | YAML + `DSH_BETTER_EDIT_*` vs JSON + `PI_BETTER_EDIT_*`                                                                                                                                                                                                                          | `PLATFORM`          | `src/store-config.ts`, upstream `src/config-dir.ts`                 |
 | D-16 | Store tenancy: central/workspace/custom + `.wsPath`                                                                                                                                                                                                                              | `DESIGN`            | `src/store-tenancy.ts`                                              |
 | D-17 | Store schema: v11, `cut_intent` carries the cut transaction and `file_undo` carries the correlation; legacy tables retained                                                                                                                                                      | `DESIGN`            | `src/constants.ts`, `src/hash-store.ts`, ADR-0061                   |

@@ -219,7 +219,7 @@ function commitFileFor(result: FileEditResult): UndoWriteFile {
 }
 
 /**
- * Test hooks for the ordered cut commit (E3, #263): worker 3's crash-window test fails a
+ * Test hooks for the ordered cut commit (E3, #263): the crash-window test fails a
  * write between two renames through these, so the seam — not the production path — owns
  * the interleave. Production callers never pass hooks.
  */
@@ -235,7 +235,7 @@ export interface CutTransactionHooks {
  * the window duplicates the span (recoverable), never loses it. The member undo rows
  * (one shared `transaction_id`) plus ONE `cut_intent` row land before the first rename;
  * the intent drops after the last. A failed write reports failure — written members and
- * the open intent stay for the next live apply to converge (repair, worker 3).
+ * the open intent stay for the next live apply to converge (repair on the next live apply).
  */
 export async function commitCutTransaction(opts: {
   io: FileIO;
@@ -254,6 +254,11 @@ export async function commitCutTransaction(opts: {
   transactionId?: string;
 }): Promise<{ transactionId: string; appliedMigrations: AppliedMigration[] }> {
   const { io, files } = opts;
+  if (files[0]?.absolutePath !== opts.intentTargetPath) {
+    throw new Error(
+      "commitCutTransaction: the target insert must sort first for the ordered-commit rename guarantee",
+    );
+  }
   const txnId = opts.transactionId ?? randomUUID();
   const consent = resolveEncodingMigrationConsent(opts.allowEncodingMigration, loadConfig());
   const prepared: Array<{

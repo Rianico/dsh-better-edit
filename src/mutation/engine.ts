@@ -106,7 +106,7 @@ import type { EditMode, EditPlacement } from "../contract.js";
 import type { ServedPersistence } from "../hash-store.js";
 import { clearNoopLoop, noopPayloadKey, trackNoopPayload } from "../noop-guard.js";
 import { NOOP_LOOP_THRESHOLD } from "../constants.js";
-import { abortIf, splitLines } from "../utils.js";
+import { abortIf, errCode, splitLines } from "../utils.js";
 
 export interface PreparedItem {
   index: number;
@@ -326,9 +326,19 @@ async function resolveForeignCopy(args: {
   spanMode: SpanMode;
 }): Promise<string> {
   const perSessionRetired = await loadRetiredAnchors(args.sessionKey, args.sourceAbsolutePath);
-  const currentVersion = await args.io.statVersion(args.sourceAbsolutePath, args.signal);
-  const encodingHint = encodingHintAtVersion(args.sourceAbsolutePath, currentVersion);
-  const rawText = await args.io.readText(args.sourceAbsolutePath, args.signal, encodingHint);
+  let currentVersion: string | undefined;
+  let rawText: string;
+  try {
+    currentVersion = await args.io.statVersion(args.sourceAbsolutePath, args.signal);
+    const encodingHint = encodingHintAtVersion(args.sourceAbsolutePath, currentVersion);
+    rawText = await args.io.readText(args.sourceAbsolutePath, args.signal, encodingHint);
+  } catch (error) {
+    const code = errCode(error);
+    if (code === "FS_NOT_FOUND" || code === "ENOENT") {
+      throw new DomainError("E_NOT_FOUND", { path: args.sourceDisplayPath });
+    }
+    throw error;
+  }
   const { normalized, fileHashes } = await normFromText({
     absolutePath: args.sourceAbsolutePath,
     rawText,

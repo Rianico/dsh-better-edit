@@ -8,7 +8,7 @@
 import { defineTool, type ToolExecution } from "@deepseek-ai/dsh-tools";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 import { toLF, stripBOM, genDiff, restoreEndings } from "./edit-diff.js";
-import { visLines, splitLines, codeOf } from "./utils.js";
+import { visLines, splitLines, codeOf, errCode } from "./utils.js";
 import { DomainError, formatError } from "./domain-errors.js";
 import { assertUndoRequest } from "./contract.js";
 import { normalizeRequest as normReq } from "./contract.js";
@@ -265,7 +265,14 @@ async function restoreCorrelatedUndoTransaction(args: {
     txnId,
   } = args;
   const store = await loadHashStore();
-  if (store.listCutIntents().some((intent) => intent.txnId === txnId)) {
+  let intentOpen = false;
+  try {
+    intentOpen = store.listCutIntents().some((intent) => intent.txnId === txnId);
+  } catch (error) {
+    console.error("Failed to read the cut intent for undo:", error);
+    return formatError("E_UNDO_UNAVAILABLE", { path: requestedPath });
+  }
+  if (intentOpen) {
     return formatError("E_UNDO_TRANSACTION_OPEN", { path: requestedPath });
   }
   let rows: CutTransactionMember[];
@@ -274,6 +281,9 @@ async function restoreCorrelatedUndoTransaction(args: {
   } catch (error) {
     console.error("Failed to load the cut transaction for undo:", error);
     return `No undo history for ${requestedPath}. There is no previous edit to revert.`;
+  }
+  if (rows.length < 2) {
+    return formatError("E_UNDO_STALE", { path: requestedPath, reason: "modified" });
   }
   const foreign = rows.filter((row) => row.sessionId !== sessionKey);
   if (foreign.length > 0) {
@@ -323,7 +333,11 @@ async function restoreCorrelatedUndoTransaction(args: {
       const encodingHint = encodingHintAtVersion(member.absolutePath, currentVersion);
       currentRaw = await io.readText(member.absolutePath, signal, encodingHint);
     } catch (error) {
-      if (codeOf(error) === "E_NOT_FOUND") {
+      if (
+        codeOf(error) === "E_NOT_FOUND" ||
+        errCode(error) === "ENOENT" ||
+        errCode(error) === "FS_NOT_FOUND"
+      ) {
         return formatError("E_UNDO_STALE", { path: member.displayPath, reason: "deleted" });
       }
       throw error;
@@ -362,16 +376,19 @@ async function restoreCorrelatedUndoTransaction(args: {
     }
   }
   if (defeated !== undefined) {
-    return formatError("E_UNDO_REVERT_FAILED", { path: defeated.displayPath });
+    return formatError("E_UNDO_REVERT_FAILED", {
+      path: defeated.displayPath,
+      landed: landed.size > 0,
+    });
   }
+  const names = members.map((member) => member.displayPath).join(", ");
   try {
     store.deleteUndoTransaction(txnId, sessionKey);
     store.deleteCutIntent(txnId);
   } catch (error) {
     console.error("Failed to clear the cut transaction after undo:", error);
-    throw new DomainError("E_UNDO_NOT_RECORDED", { path: requestedPath });
+    throw new DomainError("E_UNDO_NOT_RECORDED", { path: names, transaction: true });
   }
-  const names = members.map((member) => member.displayPath).join(", ");
   const parts: string[] = [`Undone last edit on ${names}.`];
   for (const member of members) {
     const report = landed.get(member.absolutePath);
@@ -474,7 +491,11 @@ export function buildUndoTool(io: FileIO, sandbox: FsSandboxController) {
           const encodingHint = encodingHintAtVersion(absolutePath, currentVersion);
           currentRaw = await io.readText(absolutePath, signal, encodingHint);
         } catch (error) {
-          if (codeOf(error) === "E_NOT_FOUND") {
+          if (
+            codeOf(error) === "E_NOT_FOUND" ||
+            errCode(error) === "ENOENT" ||
+            errCode(error) === "FS_NOT_FOUND"
+          ) {
             return formatError("E_UNDO_STALE", { path, reason: "deleted" });
           }
           throw error;

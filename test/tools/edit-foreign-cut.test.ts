@@ -74,7 +74,9 @@ describe("text_ref foreign source — copy and cut (E3, #263)", () => {
       expect(await readFile(sourcePath, "utf-8")).toBe("x\ny\n");
       const store = await loadHashStore(cwd);
       expect(store.getFileUndo(sourcePath, "test-session")).toBeUndefined();
-      expect(store.getFileUndo(path, "test-session")?.transactionId).toBeUndefined();
+      const targetUndo = store.getFileUndo(path, "test-session");
+      expect(targetUndo).toBeDefined();
+      expect(targetUndo?.transactionId).toBeUndefined();
       expect(store.listCutIntents()).toEqual([]);
     });
   });
@@ -520,6 +522,7 @@ describe("text_ref foreign source — refusals keep error.code (E3, #263)", () =
       const harness = setupIntegrationTest(cwd);
       const target = await anchorsOf(harness, "missing-target.txt");
       let code: unknown;
+      let message = "";
       try {
         await harness.editTool.execute("copy", {
           file: "missing-target.txt",
@@ -539,8 +542,11 @@ describe("text_ref foreign source — refusals keep error.code (E3, #263)", () =
         expect.unreachable();
       } catch (error) {
         code = (error as { code?: unknown }).code;
+        message = error instanceof Error ? error.message : String(error);
       }
-      expect(code).toBe("ENOENT");
+      expect(code).toBe("E_NOT_FOUND");
+      expect(message).toContain("[TO MODEL]");
+      expect(message).toContain("nope-missing.txt");
       expect(await readFile(path, "utf-8")).toBe("a\nb\n");
     });
   });

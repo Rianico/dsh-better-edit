@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -281,9 +281,61 @@ describe("text_ref foreign cut — correlated undo (E3, #263)", () => {
       expect(await readFile(path, "utf-8")).toBe("a\nx\n");
       expect(await readFile(sourcePath, "utf-8")).toBe("y\ntampered\n");
       const store = await loadHashStore(cwd);
-      expect(store.getFileUndo(path, "test-session")?.transactionId).toBe(
-        store.getFileUndo(sourcePath, "test-session")?.transactionId,
-      );
+      const targetUndo = store.getFileUndo(path, "test-session");
+      const sourceUndo = store.getFileUndo(sourcePath, "test-session");
+      expect(targetUndo?.transactionId).toBeDefined();
+      expect(sourceUndo?.transactionId).toBeDefined();
+      expect(targetUndo?.transactionId).toBe(sourceUndo?.transactionId);
+      expect(store.listCutIntents()).toEqual([]);
+    });
+  });
+
+  it("clears the correlation when an ordinary edit supersedes one member, so undoing the other writes nothing", async () => {
+    await withTempFile("supersede-target.txt", "a\nb\n", async ({ cwd, path }) => {
+      const sourcePath = join(cwd, "supersede-source.txt");
+      await writeFile(sourcePath, "x\ny\n", "utf-8");
+      const harness = setupIntegrationTest(cwd);
+      await cutFirstLine(harness, "supersede-target.txt", "supersede-source.txt");
+      expect(await readFile(path, "utf-8")).toBe("a\nx\n");
+      expect(await readFile(sourcePath, "utf-8")).toBe("y\n");
+      const sourceAnchors = await anchorsOf(harness, "supersede-source.txt");
+      await harness.editTool.execute("ordinary", {
+        file: "supersede-source.txt",
+        edits: [[sourceAnchors[0]!, sourceAnchors[0]!, "Y"]],
+      });
+      expect(await readFile(path, "utf-8")).toBe("a\nx\n");
+      expect(await readFile(sourcePath, "utf-8")).toBe("Y\n");
+      const text = await undoText(harness, "supersede-target.txt");
+      expect(text).toContain("No undo history");
+      expect(await readFile(path, "utf-8")).toBe("a\nx\n");
+      expect(await readFile(sourcePath, "utf-8")).toBe("Y\n");
+      const store = await loadHashStore(cwd);
+      expect(store.getFileUndo(path, "test-session")).toBeUndefined();
+      const sourceUndo = store.getFileUndo(sourcePath, "test-session");
+      expect(sourceUndo).toBeDefined();
+      expect(sourceUndo?.transactionId).toBeUndefined();
+      expect(store.listCutIntents()).toEqual([]);
+    });
+  });
+
+  it("names the deleted member and writes nothing when one member is gone", async () => {
+    await withTempFile("deleted-target.txt", "a\nb\n", async ({ cwd, path }) => {
+      const sourcePath = join(cwd, "deleted-source.txt");
+      await writeFile(sourcePath, "x\ny\n", "utf-8");
+      const harness = setupIntegrationTest(cwd);
+      await cutFirstLine(harness, "deleted-target.txt", "deleted-source.txt");
+      await rm(sourcePath);
+      const text = await undoText(harness, "deleted-target.txt");
+      expect(text).toContain("[E_UNDO_STALE]");
+      expect(text).toContain("deleted-source.txt");
+      expect(await readFile(path, "utf-8")).toBe("a\nx\n");
+      await expect(readFile(sourcePath, "utf-8")).rejects.toThrow();
+      const store = await loadHashStore(cwd);
+      const targetUndo = store.getFileUndo(path, "test-session");
+      const sourceUndo = store.getFileUndo(sourcePath, "test-session");
+      expect(targetUndo?.transactionId).toBeDefined();
+      expect(sourceUndo?.transactionId).toBeDefined();
+      expect(targetUndo?.transactionId).toBe(sourceUndo?.transactionId);
       expect(store.listCutIntents()).toEqual([]);
     });
   });

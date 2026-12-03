@@ -222,12 +222,12 @@ Single stochastic run, `opencode-go/gpt-5.6-luna` high. [Artifact](https://githu
 
 ## Tools
 
-| Tool             | What it does                                                                                                                         |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `read`           | `HASH│content` with `offset`/`limit`; `[Showing N-M of T]` paging; `>200KB` lines show marker                                        |
-| `read_skill`     | Plain text, no hashes, no serves — editing after it needs a serve                                                                    |
-| `edit`           | `{file, edits:[[from,to,text]]}` (named objects too; `path`/`file_path` aliases fold), `""` deletes, atomic ≤32, verify-then-write   |
-| `undo_last_edit` | `{path}` restores last edit at its effective EOL as UTF-8 (BOM/anchors too), names a lost mixture or a migrated codec+BOM, persisted |
+| Tool             | What it does                                                                                                                                                                                                                                                    |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read`           | `HASH│content` with `offset`/`limit`; `[Showing N-M of T]` paging; `>200KB` lines show marker                                                                                                                                                                   |
+| `read_skill`     | Plain text, no hashes, no serves — editing after it needs a serve                                                                                                                                                                                               |
+| `edit`           | `{file, edits:[[from,to,text]]}` (named objects too; `path`/`file_path` aliases fold), `""` deletes, atomic ≤32, verify-then-write; `text_ref` spans copy/cut served bytes (`file?` names another file, `"cut"` retires the span under one ordered transaction) |
+| `undo_last_edit` | `{path}` restores last edit at its effective EOL as UTF-8 (BOM/anchors too), names a lost mixture or a migrated codec+BOM, persisted                                                                                                                            |
 
 `write` stays, but refuses an exact `HASH│` echo for same `session/path/line` before dispatch.
 

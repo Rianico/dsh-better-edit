@@ -13,7 +13,7 @@
 import type { ToolExecution } from "@deepseek-ai/dsh-tools";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 import type { FsSandboxController } from "./sandbox.js";
-import { restoreEndings, type LineEnding } from "./edit-diff.js";
+import { restoreEndings, stripBOM, type LineEnding } from "./edit-diff.js";
 import type { FileIO } from "./fs-bridge.js";
 import { loadHashStore, type CutTransactionMember } from "./hash-store.js";
 
@@ -59,6 +59,13 @@ async function stateOf(
   }
   const post = postImage(row);
   if (post !== undefined && current === post.text) return "post";
+  if (
+    post !== undefined &&
+    typeof row.migratedFrom === "string" &&
+    typeof row.migratedFromBOM === "number" &&
+    stripBOM(current).text === restoreEndings(row.resultContent, post.ending)
+  )
+    return "post";
   const pre = preImage(row);
   if (pre !== undefined && current === pre.text) return "pre";
   return "other";
@@ -135,6 +142,11 @@ async function repairOne(
     return;
   }
   const landed = rows.filter((row) => states.get(row.path) === "post");
+  if (landed.length === 0) {
+    store.deleteUndoTransactionRows(txnId);
+    store.deleteCutIntent(txnId);
+    return;
+  }
   for (const row of landed) {
     if ((await stateOf(opts.io, row, opts.signal)) !== "post") return;
   }

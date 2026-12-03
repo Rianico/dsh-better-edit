@@ -91,6 +91,17 @@ export async function saveUndo(
       sessionId: sessionKey,
       ...(entry.transactionId === undefined ? {} : { transactionId: entry.transactionId }),
     });
+    const supersededTxn =
+      typeof previous?.transactionId === "string" ? previous.transactionId : undefined;
+    if (supersededTxn !== undefined && supersededTxn !== entry.transactionId) {
+      try {
+        const store = await loadHashStore();
+        store.deleteUndoTransactionRows(supersededTxn);
+        store.deleteCutIntent(supersededTxn);
+      } catch (clearError) {
+        console.error("Failed to clear the superseded cut transaction:", clearError);
+      }
+    }
   } catch (error) {
     console.error("Failed to persist undo entry:", error);
     return { persisted: false, restore: async () => undefined };

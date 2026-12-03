@@ -253,6 +253,129 @@ describe("text_ref foreign cut — repair on the next live apply (E3, #263)", ()
     });
   });
 
+  it("converges a CRLF crash window at each member's own ending", async () => {
+    await withTempFile("repair-crlf-target.txt", "a\r\nx\r\n", async ({ cwd, path }) => {
+      const sourcePath = join(cwd, "repair-crlf-source.txt");
+      await writeFile(sourcePath, "x\r\ny\r\n", "utf-8");
+      const otherPath = join(cwd, "repair-crlf-other.txt");
+      await writeFile(otherPath, "p\nq\n", "utf-8");
+      const txn = "repair-crlf-txn-1";
+      await withWorkspace(cwd, async () => {
+        await saveUndo(
+          path,
+          {
+            content: "a\nb\n",
+            bom: "",
+            originalEnding: "\r\n",
+            hashes: [],
+            resultContent: "a\nx\n",
+            preImageMixed: false,
+            transactionId: txn,
+          },
+          "test-session",
+        );
+        await saveUndo(
+          sourcePath,
+          {
+            content: "x\ny\n",
+            bom: "",
+            originalEnding: "\r\n",
+            hashes: [],
+            resultContent: "y\n",
+            effectiveEnding: "\r\n",
+            preImageMixed: false,
+            transactionId: txn,
+          },
+          "test-session",
+        );
+      });
+      const store = await loadHashStore(cwd);
+      store.writeCutIntent(txn, path, null);
+      const harness = setupIntegrationTest(cwd);
+      const other = await anchorsOf(harness, "repair-crlf-other.txt");
+      await harness.editTool.execute("crlf", {
+        file: "repair-crlf-other.txt",
+        edits: [[other[0]!, other[0]!, "P"]],
+      });
+      expect(await readFile(path)).toEqual(Buffer.from("a\r\nx\r\n", "utf-8"));
+      expect(await readFile(sourcePath)).toEqual(Buffer.from("y\r\n", "utf-8"));
+      expect(store.listCutIntents()).toEqual([]);
+    });
+  });
+
+  it("drops an intent whose target row is absent and writes nothing", async () => {
+    await withTempFile("absent-target.txt", "a\nx\n", async ({ cwd, path }) => {
+      const sourcePath = join(cwd, "absent-source.txt");
+      await writeFile(sourcePath, "y\n", "utf-8");
+      const otherPath = join(cwd, "absent-other.txt");
+      await writeFile(otherPath, "p\nq\n", "utf-8");
+      const txn = "absent-txn-1";
+      await saveCutRows({
+        cwd,
+        targetPath: path,
+        sourcePath,
+        txn,
+        targetPre: "a\nb\n",
+        targetPost: "a\nx\n",
+        sourcePre: "x\ny\n",
+        sourcePost: "y\n",
+      });
+      const store = await loadHashStore(cwd);
+      store.writeCutIntent(txn, otherPath, null);
+      const calls: string[] = [];
+      const harness = setupIntegrationTest(cwd, recordingIO(calls));
+      const other = await anchorsOf(harness, "absent-other.txt");
+      await harness.editTool.execute("absent", {
+        file: "absent-other.txt",
+        edits: [[other[0]!, other[0]!, "P"]],
+      });
+      expect(await readFile(otherPath, "utf-8")).toBe("P\nq\n");
+      expect(await readFile(path, "utf-8")).toBe("a\nx\n");
+      expect(await readFile(sourcePath, "utf-8")).toBe("y\n");
+      expect(store.listCutIntents()).toEqual([]);
+      expect(calls).toEqual([otherPath]);
+      expect(store.getUndoTransaction(txn)).toHaveLength(2);
+    });
+  });
+
+  it("drops an aborted cut's rows with its intent, so the next undo reports no history", async () => {
+    await withTempFile("aborted-target.txt", "a\nb\n", async ({ cwd, path }) => {
+      const sourcePath = join(cwd, "aborted-source.txt");
+      await writeFile(sourcePath, "x\ny\n", "utf-8");
+      const otherPath = join(cwd, "aborted-other.txt");
+      await writeFile(otherPath, "p\nq\n", "utf-8");
+      const txn = "aborted-txn-1";
+      await saveCutRows({
+        cwd,
+        targetPath: path,
+        sourcePath,
+        txn,
+        targetPre: "a\nb\n",
+        targetPost: "a\nx\n",
+        sourcePre: "x\ny\n",
+        sourcePost: "y\n",
+      });
+      const store = await loadHashStore(cwd);
+      store.writeCutIntent(txn, path, null);
+      const harness = setupIntegrationTest(cwd);
+      const other = await anchorsOf(harness, "aborted-other.txt");
+      await harness.editTool.execute("abort", {
+        file: "aborted-other.txt",
+        edits: [[other[0]!, other[0]!, "P"]],
+      });
+      expect(await readFile(otherPath, "utf-8")).toBe("P\nq\n");
+      expect(await readFile(path, "utf-8")).toBe("a\nb\n");
+      expect(await readFile(sourcePath, "utf-8")).toBe("x\ny\n");
+      expect(store.listCutIntents()).toEqual([]);
+      expect(store.getUndoTransaction(txn)).toEqual([]);
+      const text = getText(await harness.undoTool.execute("undo", { path: "aborted-target.txt" }));
+      expect(text).toContain("No undo history");
+      expect(text).not.toContain("[E_UNDO_STALE]");
+      expect(await readFile(path, "utf-8")).toBe("a\nb\n");
+      expect(await readFile(sourcePath, "utf-8")).toBe("x\ny\n");
+    });
+  });
+
   it("leaves an empty transaction's intent dropped and writes nothing", async () => {
     await withTempFile("empty-target.txt", "a\nx\n", async ({ cwd, path }) => {
       const otherPath = join(cwd, "empty-other.txt");

@@ -277,16 +277,16 @@ export interface HashStore {
   /**
    * The durable half-applied-cut marker (E3, #263): one row per open cut transaction. Written
    * before the first rename, deleted after the last; a surviving row means the next live apply
-   * must converge the transaction (repair, worker 3). `direction` is null on a forward cut.
+   * must converge the transaction (repair on the next live apply). `direction` is null on a forward cut.
    */
   writeCutIntent(txnId: string, targetPath: string, direction?: string | null): void;
   /** Drop the durable marker once the transaction's last rename landed. */
   deleteCutIntent(txnId: string): void;
-  /** Every open cut marker, oldest first — the repair seam (worker 3). */
+  /** Every open cut marker, oldest first — the repair seam. */
   listCutIntents(): CutIntent[];
   /** The v7 undo row owned by one session (same healing contract as `getUndo`, plus the pin/stamp). */
   getFileUndo(path: string, sessionKey: string): FileUndoRecord | undefined;
-  /** Every member row of one cut transaction, oldest path first — the repair read (worker 3). */
+  /** Every member row of one cut transaction, oldest path first — the repair read. */
   getUndoTransaction(txnId: string): CutTransactionMember[];
   /** Drop one session's member rows of a cut transaction — the correlated-undo clear seam. */
   deleteUndoTransaction(txnId: string, sessionKey: string): void;
@@ -558,13 +558,13 @@ const FILE_UNDO_REBUILD_DDL = "CREATE TABLE file_undo_new (" + FILE_UNDO_BODY + 
 
 /**
  * The durable half-applied-cut marker (v11, #263): one row per open cut transaction, naming the
- * transaction and its target. `direction` is NULL on a forward cut; later workers own the intent
- * writes, the repair pass, and the correlated undo that read this table — this build only carries
- * the schema so a v10 file opens and migrates once.
+ * transaction and its target. `direction` is NULL on a forward cut; the intent writes, the repair
+ * pass, and the correlated undo all read this table (ADR-0061). v10 stores gain it by
+ * additive migration.
  */
 const CUT_INTENT_DDL =
   "CREATE TABLE IF NOT EXISTS cut_intent (" +
-  "txn_id TEXT PRIMARY KEY, " +
+  "txn_id TEXT NOT NULL PRIMARY KEY, " +
   "target_path TEXT NOT NULL, " +
   "direction TEXT, " +
   "created_at INTEGER NOT NULL" +
@@ -794,14 +794,14 @@ function anchorStamp(): string {
 /**
  * The open-time reclaim of anchor-bearing state minted under a foreign identity generation (#138).
  *
- * Runs AFTER `migrateForward`, and never inside the migration transaction: this is key-prefix
- * housekeeping, not a schema step, and it must stay idempotent on every open. There is NO schema
- * change and NO per-row generation column — every v7 row family that carries anchors is keyed by a
- * snapshot key, so "not under the current prefix" IS the marker.
+ * Runs AFTER `migrateForward`, never inside its transaction: key-prefix housekeeping, idempotent
+ * on every open. No schema change, no per-row generation column — anchor-bearing rows are keyed
+ * by snapshot key, so "not under the current prefix" IS the marker. Retention only, never validity
+ * (see `src/snapshot-store/epoch.ts`, ADR-0054).
  *
- * Retention only, never validity: the sweep keeps the FULL-epoch prefix (`${CANON_VERSION}:${ANCHOR_GENERATION}:`),
- * and a row that outlives it — one a concurrent mixed-version writer mints after this open — is still
- * refused as evidence by every reuse seam (`src/snapshot-store/epoch.ts`, ADR-0054).
+ * `cut_intent` carries no epoch, but its `file_undo` members do and are reclaimed wholesale; a
+ * memberless intent is epoch-free correlation state with no repair evidence, so the sweep clears
+ * it here and repair owns only live-epoch orphans.
  */
 function sweepForeignAnchorGeneration(db: DatabaseSync): void {
   const stamp = anchorStamp();
@@ -823,6 +823,7 @@ function sweepForeignAnchorGeneration(db: DatabaseSync): void {
     db.prepare("DELETE FROM file_undo WHERE snapshot_hash IS NULL OR snapshot_hash NOT LIKE ?").run(
       prefix,
     );
+    db.prepare("DELETE FROM cut_intent").run();
     db.prepare(
       "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).run(ANCHOR_STAMP_KEY, stamp);
