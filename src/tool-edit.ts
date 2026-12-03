@@ -9,9 +9,14 @@
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import {
   normalizeRequest as normReq,
+  anchorFromSchema,
+  anchorToSchema,
   assertEditRequest,
   dryRunSchema,
   textSchema,
+  textRefDescription,
+  textRefFileDescription,
+  textRefModeSchema,
   editAtSchema,
 } from "./contract.js";
 import type { EditPlacement } from "./contract.js";
@@ -66,17 +71,12 @@ export function buildEditTool(io: FileIO, sandbox: FsSandboxController) {
                 text_ref: {
                   type: "object",
                   additionalProperties: false,
-                  description:
-                    "{ anchor_from, anchor_to, file?, mode } — the bytes of a served span (same-file copy only; other files and cut refuse until E3)",
+                  description: textRefDescription,
                   properties: {
-                    anchor_from: { type: "string", required: true },
-                    anchor_to: { type: "string", required: true },
-                    file: {
-                      type: "string",
-                      description:
-                        "Served file to read the span from (omit to reference this file)",
-                    },
-                    mode: { type: "string", required: true },
+                    anchor_from: { ...anchorFromSchema, required: true },
+                    anchor_to: { ...anchorToSchema, required: true },
+                    file: { type: "string", description: textRefFileDescription },
+                    mode: { ...textRefModeSchema, required: true },
                   },
                 },
                 at: editAtSchema,

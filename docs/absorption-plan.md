@@ -405,6 +405,8 @@ Cursor UNCHANGED (`0b1934c`).
 
 Cursor UNCHANGED (`0b1934c`).
 
+**Fixture tags (provisional).** `v2.0.0/edit.md` pins the E1 body and `v1.5.0/edit.md` pins the E2 body; both tags are provisional while `## [Unreleased]` is unpromoted (semantic-release assigns the real version at promotion). Do not rename: fixtures are immutable and hash-pinned by `test/guidance-seed-history.test.ts`.
+
 ## Checkpoint history & targeted-port ledger (archived from `AGENTS.md`)
 
 Moved out of `AGENTS.md` on 2026-12-03 so turn-0 context stays lean; `AGENTS.md` keeps the live cursor SHA (`0b1934ccd39dbabcb97ea9957e84b08d730391e7`) and sync procedure, while this section preserves every prior checkpoint and targeted port verbatim.

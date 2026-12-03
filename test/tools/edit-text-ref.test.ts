@@ -6,6 +6,7 @@ import { initHasher } from "../../src/hashline/index.js";
 import { PRESENTATION_META_VERSION, narrowEditPresentation } from "../../src/presentation-meta.js";
 import { buildEditTool } from "../../src/tool-edit.js";
 import { localIO } from "../../src/fs-bridge.js";
+import { DomainError } from "../../src/domain-errors.js";
 import {
   getText,
   makeExec,
@@ -282,6 +283,8 @@ describe("text_ref engine — same-file copy", () => {
         });
         expect.unreachable();
       } catch (error) {
+        expect(error).toBeInstanceOf(DomainError);
+        expect((error as DomainError).code).toBe("E_BAD_PAYLOAD");
         message = String((error as Error).message);
       }
       expect(message).toContain("[E_BAD_PAYLOAD]");
@@ -309,6 +312,8 @@ describe("text_ref engine — same-file copy", () => {
         });
         expect.unreachable();
       } catch (error) {
+        expect(error).toBeInstanceOf(DomainError);
+        expect((error as DomainError).code).toBe("E_BAD_PAYLOAD");
         message = String((error as Error).message);
       }
       expect(message).toContain("[E_BAD_PAYLOAD]");
@@ -346,6 +351,107 @@ describe("text_ref engine — same-file copy", () => {
       expect(PRESENTATION_META_VERSION).toBe(1);
       const replayed = JSON.parse(JSON.stringify(projected));
       expect(narrowEditPresentation(replayed)).toEqual(narrowEditPresentation(projected));
+    });
+  });
+
+  it("copies a whole-file span without inserting a blank line", async () => {
+    await withTempFile("copy-whole-ref.txt", "a\nb\nc\n", async ({ cwd, path }) => {
+      const harness = setupIntegrationTest(cwd);
+      const anchors = await anchorsOf(harness, "copy-whole-ref.txt");
+      await harness.editTool.execute("copy", {
+        file: "copy-whole-ref.txt",
+        edits: [
+          {
+            anchor_from: anchors[0]!,
+            anchor_to: anchors[0]!,
+            text_ref: { anchor_from: anchors[0]!, anchor_to: anchors[2]!, mode: "copy" },
+          },
+        ],
+      });
+      expect(await readFile(path, "utf-8")).toBe("a\nb\nc\nb\nc\n");
+    });
+  });
+
+  it("copies onto a whole-file target instead of refusing E_EMPTY_RANGE", async () => {
+    await withTempFile("copy-whole-target.txt", "a\nb\nc\n", async ({ cwd, path }) => {
+      const harness = setupIntegrationTest(cwd);
+      const anchors = await anchorsOf(harness, "copy-whole-target.txt");
+      await harness.editTool.execute("whole", {
+        file: "copy-whole-target.txt",
+        edits: [
+          {
+            anchor_from: anchors[0]!,
+            anchor_to: anchors[2]!,
+            text_ref: { anchor_from: anchors[0]!, anchor_to: anchors[0]!, mode: "copy" },
+          },
+        ],
+      });
+      expect(await readFile(path, "utf-8")).toBe("a\n");
+    });
+    await withTempFile("copy-whole-target-text.txt", "a\nb\nc\n", async ({ cwd, path }) => {
+      const harness = setupIntegrationTest(cwd);
+      const anchors = await anchorsOf(harness, "copy-whole-target-text.txt");
+      await harness.editTool.execute("whole", {
+        file: "copy-whole-target-text.txt",
+        edits: [{ anchor_from: anchors[0]!, anchor_to: anchors[2]!, text: "z" }],
+      });
+      expect(await readFile(path, "utf-8")).toBe("z\n");
+    });
+  });
+
+  it("copies a multi-line span byte-exact over CRLF", async () => {
+    const before = Buffer.from("a\r\nb\r\nc\r\n", "utf-8");
+    await withTempBytes("copy-crlf-multi.txt", before, async ({ cwd, path }) => {
+      const harness = setupIntegrationTest(cwd);
+      const anchors = await anchorsOf(harness, "copy-crlf-multi.txt");
+      await harness.editTool.execute("copy", {
+        file: "copy-crlf-multi.txt",
+        edits: [
+          {
+            anchor_from: anchors[2]!,
+            anchor_to: anchors[2]!,
+            text_ref: { anchor_from: anchors[0]!, anchor_to: anchors[1]!, mode: "copy" },
+          },
+        ],
+      });
+      expect(await readFile(path)).toEqual(Buffer.from("a\r\nb\r\na\r\nb\r\n", "utf-8"));
+    });
+  });
+
+  it("renders one diff hunk for a two-item same-file call", async () => {
+    await withTempFile("copy-two.txt", "a\nb\nc\nd\n", async ({ cwd }) => {
+      const harness = setupIntegrationTest(cwd);
+      const anchors = await anchorsOf(harness, "copy-two.txt");
+      const io = localIO();
+      const edit = buildEditTool(io, makeTestSandbox()) as unknown as {
+        execute(args: unknown, exec: unknown): Promise<{ text: string; presentation: unknown }>;
+        output: { presentationMeta(args: unknown, value: unknown): unknown };
+      };
+      const execFor = makeExec(cwd, "test-session");
+      const args = {
+        file: "copy-two.txt",
+        edits: [
+          {
+            anchor_from: anchors[3]!,
+            anchor_to: anchors[3]!,
+            text_ref: { anchor_from: anchors[0]!, anchor_to: anchors[0]!, mode: "copy" },
+          },
+          {
+            anchor_from: anchors[2]!,
+            anchor_to: anchors[2]!,
+            text_ref: { anchor_from: anchors[1]!, anchor_to: anchors[1]!, mode: "copy" },
+          },
+        ],
+      };
+      const value = await edit.execute(args, execFor(args));
+      const projected = edit.output.presentationMeta(args, value);
+      const narrowed = narrowEditPresentation(projected);
+      expect(narrowed?.diffs).toHaveLength(1);
+      expect(narrowed?.diffs[0]).toEqual({
+        path: "copy-two.txt",
+        oldText: "a\nb\nc\nd\n",
+        newText: "a\nb\nb\na\n",
+      });
     });
   });
 });

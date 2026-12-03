@@ -298,9 +298,16 @@ export function sanitizePath(value: unknown): string | null {
 }
 
 /**
+/**
  * The one shape line an admission refusal appends (spec #214): the root keys the payload
  * contract accepts, then the item shape. Deliberately NOT the old canonical-payload paragraph
  * and NOT the submitted input — the model already knows what it sent.
+ *
+ * Length budget: the tool-boundary refusal renders as the 27-char `[TO MODEL]` envelope
+ * header plus a 30-char fault clause plus this line against the 180-char budget
+ * (`test/arch/edit-refusal-budget.test.ts`), so this line must stay within 123 chars —
+ * it sits exactly at cap today. Keep `text|text_ref` spaceless: the prose form
+ * `text | text_ref` reads better but costs 2 chars the budget does not have.
  */
 const EDIT_PAYLOAD_SHAPE =
   "Edit payload: { file, edits: [{ anchor_from, anchor_to, text|text_ref, at? }], mode?, dry_run?, allow_encoding_migration? }";
@@ -593,6 +600,24 @@ export const editTupleSchema = {
   description: "[anchor_from, anchor_to, text] (legacy tuple form)",
 } as const;
 
+/**
+ * Single owner for the `text_ref` mode vocabulary: the validator literal below and the
+ * live `edit` parameters both spread this, so `mode: "move"` is refused at the gate
+ * instead of falling through to the generic malformed arm.
+ */
+export const textRefModeSchema = {
+  type: "string",
+  enum: ["copy", "cut"],
+  description:
+    '"copy" re-inserts the referenced span bytes; "cut" additionally retires them (refuses until E3)',
+} as const;
+
+export const textRefFileDescription =
+  "Served file to read the span from (omit to reference this file; other files refuse until E3)";
+
+export const textRefDescription =
+  "{ anchor_from, anchor_to, file?, mode } — the bytes of a served span (same-file copy only; other files and cut refuse until E3)";
+
 export const textRefSchema = {
   type: "object",
   additionalProperties: false,
@@ -603,17 +628,11 @@ export const textRefSchema = {
     file: {
       type: "string",
       minLength: 1,
-      description:
-        "Served file to read the span from (omit to reference this file; other files refuse until E3)",
+      description: textRefFileDescription,
     },
-    mode: {
-      type: "string",
-      enum: ["copy", "cut"],
-      description:
-        '"copy" re-inserts the referenced span bytes; "cut" additionally retires them (refuses until E3)',
-    },
+    mode: textRefModeSchema,
   },
-  description: "{ anchor_from, anchor_to, file?, mode } — the bytes of a served span",
+  description: textRefDescription,
 } as const;
 
 export const editObjectSchema = {
@@ -644,7 +663,7 @@ export const editToolSchema = {
     edits: {
       type: "array",
       description:
-        "Ordered list of edit entries — each entry is a named object {anchor_from, anchor_to, text, at?} (legacy tuples still fold pre-validation)",
+        "Ordered list of edit entries — each entry is a named object {anchor_from, anchor_to, text | text_ref, at?} (legacy tuples still fold pre-validation)",
       minItems: 1,
       maxItems: EDITS_MAX_ITEMS,
       items: editItemSchema,

@@ -30,7 +30,7 @@ const EDIT_HISTORY: readonly string[] = [
   "7b56ffe92a5852438ab40e59c8ddcd9047d0e6b92a0f69568fdcf4acfa0135d1",
   "79df738b3424e7ebd5b9bbe596a7bbffbf3b4827cdb611abd33b9b22a842eefa",
   "10ea02e3c6f65dab6a187e7041605e62a25556e76238309909e69c4093147ecc",
-  "1bd5bba327722efeeae06c1f699fc80cd9c347ae7540dd2f8d66f74d2bf19cad",
+  "8937f9d4a06f7a59e1e87cd8570dd4a75324df49cfacfd5c179218f2f97b8c69",
 ];
 
 const UNDO_HISTORY: readonly string[] = [

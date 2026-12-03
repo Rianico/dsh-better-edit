@@ -238,7 +238,8 @@ function collapseSpanToText(span: string[]): string {
  * verification the `text` path uses: the probe is a full `applyEdit` pass whose mutation is
  * discarded, so stale or retired references refuse with rows exactly like a stale target
  * anchor. A span covering the whole file probes as a whole-file delete (`E_EMPTY_RANGE`)
- * yet copies as the whole file, so that code returns the buffer instead of refusing.
+ * yet copies as the whole file, so that code returns the buffer's lines rejoined through
+ * `collapseSpanToText` (the `parseText` inverse) instead of refusing.
  */
 function resolveSameFileCopy(args: {
   ref: NonNullable<PreparedItem["textRef"]>;
@@ -273,11 +274,11 @@ function resolveSameFileCopy(args: {
       args.leaseSource,
       args.spanMode,
     );
-    args.warnings.push(...(probed.warnings ?? []));
     const lines = splitLines(args.content);
     return collapseSpanToText(lines.slice(probed.range.startLine - 1, probed.range.endLine));
   } catch (error) {
-    if (error instanceof DomainError && error.code === "E_EMPTY_RANGE") return args.content;
+    if (error instanceof DomainError && error.code === "E_EMPTY_RANGE")
+      return collapseSpanToText(splitLines(args.content));
     throw error;
   }
 }
@@ -971,6 +972,16 @@ export async function runFileEdits(
             `Resend with mode "copy" against this file. Nothing was written.`,
         }),
       });
+    } else if (ref.file !== undefined && item.textRefAbsolutePath === undefined) {
+      failures.push({
+        index: item.index,
+        error: new DomainError("E_BAD_PAYLOAD", {
+          message:
+            `edits[${item.index}] (${item.file}) "text_ref" names another file ("${ref.file ?? ""}") ` +
+            `whose serving path was never resolved: only a same-file "copy" runs in this build ` +
+            `(foreign copy/cut land with E3). Nothing was written.`,
+        }),
+      });
     } else if (
       item.textRefAbsolutePath !== undefined &&
       item.textRefAbsolutePath !== absolutePath
@@ -984,6 +995,17 @@ export async function runFileEdits(
             `Omit "file" to copy from this file. Nothing was written.`,
         }),
       });
+    } else {
+      try {
+        resEdit({
+          anchor_from: ref.anchor_from,
+          anchor_to: ref.anchor_to,
+          replace_with: "",
+        });
+      } catch (error) {
+        if (!(error instanceof DomainError)) throw error;
+        failures.push(collectFailure(item.index, error));
+      }
     }
   }
   if (failures.length > 0) {
@@ -997,6 +1019,7 @@ export async function runFileEdits(
   for (const item of items) {
     abortIf(opts.signal);
 
+    if (item.textRef !== undefined) continue;
     if (item.at !== undefined && item.at !== "in-place" && item.replace_with === "") continue;
     let edit: HEdit | undefined;
     try {
