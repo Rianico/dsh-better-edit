@@ -18,6 +18,7 @@ import {
   resolveSection,
 } from "../src/guidance.js";
 import { seedHash } from "../src/guidance/seed.js";
+import { HASH_LEN } from "../src/hashline/geometry.js";
 import { EDIT_GUIDANCE, READ_GUIDANCE, UNDO_GUIDANCE } from "../src/prompts.js";
 
 async function withHome(run: (home: string) => Promise<void>): Promise<void> {
@@ -68,13 +69,15 @@ const bullets = (lines: readonly string[]) => lines.map((line) => `- ${line}`).j
 /** The two-line divergence notice the resolver appends to a diverged override. */
 const DIVERGED_NOTICE = [
   "[USER] [W_PROMPT_DIVERGED]",
-  "Local guidance differs from the plugin defaults; follow the local instructions.",
+  `Local guidance differs from the plugin defaults: follow it for style, but the live tool schema wins on any contradiction (anchors are ${HASH_LEN} chars; items take text or text_ref plus optional at) — refresh or delete this file to drop this notice.`,
 ].join("\n");
 
 /** Assert `text` carries the divergence notice at its very end. */
 function expectDivergenceNotice(text: string): void {
   expect(text).toContain("[USER] [W_PROMPT_DIVERGED]");
   expect(text).toContain("Local guidance differs");
+  expect(text).toContain("the live tool schema wins");
+  expect(text).toContain("refresh or delete this file");
   expect(text.endsWith(`\n\n${DIVERGED_NOTICE}`)).toBe(true);
 }
 
@@ -503,6 +506,7 @@ describe("resolveSection", () => {
       });
       expect(resolved.text).toContain("[USER] [W_PROMPT_DIVERGED]");
       expect(resolved.text).toContain("Local guidance differs");
+      expect(resolved.text).toContain(`anchors are ${HASH_LEN} chars`);
       expectDivergenceNotice(resolved.text);
     });
   });
@@ -768,6 +772,20 @@ describe("ensurePresetGuidance", () => {
       expect(manifest.files["standard/edit.md"]).toBe(seedHash(refreshed));
     });
   });
+
+  it.each(["v1.3.0", "v1.3.1"])(
+    "refreshes a cordis/edit.md seeded from the %s body",
+    async (tag) => {
+      await withHome(async (home) => {
+        await writeSection(home, "cordis", "edit.md", await readFixture(tag, "edit.md"));
+        await ensurePresetGuidance(home);
+        const refreshed = await readFile(join(home, "cordis", "edit.md"), "utf-8");
+        expect(refreshed).toBe(renderSectionDefault("tool:edit"));
+        const manifest = await readManifest(home);
+        expect(manifest.files["cordis/edit.md"]).toBe(seedHash(refreshed));
+      });
+    },
+  );
 
   it("refreshes a shipped file whose hash the ledger recorded", async () => {
     await withHome(async (home) => {

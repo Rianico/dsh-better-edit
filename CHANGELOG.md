@@ -20,6 +20,7 @@ All notable changes to this project will be documented in this file.
 ### Bug Fixes
 
 * **edit:** state the served-echo refusal in the `text` rule — a replacement line that begins with the `HASH│` anchor served for its line is refused (`E_SUSPICIOUS_TEXT`) — completing the ported upstream text rule (anchor hashes and `HASH│` prefixes stay out of `text`, replaced lines are not repeated, insertion uses `at`; producers are `read`, `write`, or a diff). The bare-anchor sibling (`W_SERVED_BARE_TOKEN`) applies verbatim with one counted hint per call, never blocking. The compiled `edit.md` default moves to v1.7.0, so an override carrying the v1.6.0 default refreshes instead of counting as customization (closes #182). (#274)
+* **guidance:** refresh the v1.3.0/v1.3.1 `edit.md` seeds instead of preserving them — both bodies enter `EDIT_HISTORY` with fixtures rendered from their own tags, so an unedited 1.3.x override upgrades rather than reading as customization. The divergence footer now names the schema-wins rule (live anchor width; `text` or `text_ref` plus optional `at`) and tells the user to refresh or delete the file, while the model-facing `edit` description, guidance, and v1.7.0 body drop `replace_with`/`remove_from`/`remove_to`/`replacement_text`. The reported `f3d4890…` hash stays out of the ledger — no tag or git object renders it — pending reporter confirmation (closes #275).
 
 ### Documentation
 

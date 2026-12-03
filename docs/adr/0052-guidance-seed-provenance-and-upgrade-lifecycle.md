@@ -79,12 +79,13 @@ gates an immediate body write (the pre-#206 named helper is now inline in the ma
 the healed file is recorded.
 
 **6. The historical ledger makes an old seed recognizable.** `KNOWN_HISTORICAL_SEEDS` holds 12
-`<preset>/<file>` keys backed by 19 distinct seed identities rendered from first-tag fixtures
-`v0.3.1 … v2.0.0`: `edit.md` has 11 versions (first tags `v0.3.1`, `v0.5.0`, `v0.7.0`, `v0.8.0`,
-`v1.0.0`, `v1.1.0`, `v1.2.4`, `v1.2.7`, `v1.4.0`, `v1.5.0`, `v2.0.0`), `read.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.7`), and
+`<preset>/<file>` keys backed by 23 distinct seed identities rendered from first-tag fixtures
+`v0.3.1 … v2.0.0`: `edit.md` has 15 versions (first tags `v0.3.1`, `v0.5.0`, `v0.7.0`, `v0.8.0`,
+`v1.0.0`, `v1.1.0`, `v1.2.4`, `v1.2.7`, `v1.3.0`, `v1.3.1`, `v1.4.0`, `v1.5.0`, `v1.6.0`, `v1.7.0`,
+`v2.0.0`), `read.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.7`), and
 `undo_last_edit.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.4`). Bodies were preset-independent at
 every tag, so all four presets share each file's array. Fixtures live at
-`test/fixtures/guidance-seeds/<first-tag>/<file>` (19 files);
+`test/fixtures/guidance-seeds/<first-tag>/<file>` (23 files);
 `test/guidance-seed-history.test.ts` re-hashes them and fails on drift in both directions (an
 orphan ledger hash, or a fixture no preset lists). Provenance method: render each tag's own
 `src/prompts.ts` + `src/guidance/resolve.ts` values into the seeded content, project, hash.
@@ -182,3 +183,36 @@ stale custom seed classifies as `preserve` and is warned, never refreshed.
   `src/guidance/resolve.ts`, `src/guidance/parse.ts`, `src/domain-errors.ts`, `src/fs-write.ts`.
 - `test/guidance-seed.test.ts`, `test/guidance-seed-history.test.ts`, `test/guidance.test.ts`.
 - `CONTRIBUTING.md` §Release (the guidance seed ledger step).
+
+## Amendment (#275, 2026-12-03 — the divergence footer names the schema-wins rule)
+
+The v1.3.x bodies told the model that anchors are three characters wide while the live schema had
+already widened them, and `EDIT_HISTORY` had no 1.3.x entry, so an unedited 1.3.x seed was preserved (with §8's "follow the
+local instructions" footer) instead of refreshed. Both halves are fixed under #275; §6's counts and
+tag lists above are corrected in place, and this section supersedes §8's footer sentence and §9's
+"the local file is authoritative" for the _current_ constant — read them through this amendment, the
+historical record stays as decided.
+
+**(a) The footer.** `PROMPT_DIVERGED_NOTICE` keeps `[USER] [W_PROMPT_DIVERGED]` and stays exactly two
+lines. Line 2 still makes local prose authoritative for style, and now adds that the live tool schema
+wins on any contradiction — anchors are the live width, and an item takes `text` or `text_ref` plus
+optional `at` — then tells the user to refresh or delete the file to drop the notice. The width is
+interpolated from `ANCHOR_WIDTH = HASH_LEN`, never typed: `test/arch/anchor-width-owner.test.ts`
+rejects a digit-plus-`-char` literal in `src/`, so a future width change cannot strand the sentence.
+The constant stays in `src/domain-errors.ts` (arch gate) and stays outside `WARNING_REGISTRY` (§8's
+reason is unchanged: no formatter envelope).
+
+**(b) ADR-0014's audience rule is unchanged.** The advisory half ("refresh or delete this file")
+addresses the human, so `[USER]` still names the actor #116's amendment requires; "the live tool
+schema wins" is a precedence fact the model needs, and it rides the same `[USER]` line that §9 already
+declares as this record's named exception. No prompt-tier `[MODEL]` routing is introduced, and
+ADR-0014 needs no edit because nothing in it claims the footer makes local text win over the schema.
+
+**(c) The reported `f3d4890…` hash is NOT allowlisted.** It is absent from the ledger and from the
+repository: every git object was scanned (11,512 blobs, 1,815 commits across all refs) for both the
+`seedHash` projection and the literal prefix, and no seed renders it — nor does any ref contain it.
+The two shipped 1.3.x bodies are ledgered from their own tags (`v1.3.0` = `6598fb6…`, `v1.3.1` =
+`ff0c39c…`), so an unedited 1.3.x install refreshes from either. Allowlisting an unverified hash is
+not free: `decideSeededFile` would treat that file as plugin output and overwrite it, so a hash that
+is actually a user edit would be destroyed. It enters the ledger only with the reporter's
+confirmation that it was a shipped seed (issue #275 AC6).

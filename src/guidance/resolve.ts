@@ -116,9 +116,9 @@ export interface GuidanceResolution {
  *
  * A local override whose text differs from the compiled default body gets the
  * `PROMPT_DIVERGED_NOTICE` footer. Its `[USER]` prefix is deliberate (issue
- * #177): the notice is human-visible AND tells the model the local file is
- * authoritative — an intentional exception to ADR-0014's `[USER]`-is-human-only
- * convention, for the ADR follow-up to cite.
+ * #177): the notice is human-visible AND settles precedence for the model — local
+ * prose wins on style, the live tool schema wins on a contradiction — an intentional
+ * exception to ADR-0014's `[USER]`-is-human-only convention, for its ADR follow-up.
  */
 export async function resolveSection(
   name: string,
