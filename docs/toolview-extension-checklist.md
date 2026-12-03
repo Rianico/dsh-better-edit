@@ -9,8 +9,10 @@ One scaffold serves every variant; adding one is four steps.
 - One browser entry: `src/client/index.ts` exports `inject = ["slots"]` and one `apply`.
 - One DOM-free seam: `src/client/toolview.ts` owns the keys, shadowing ranks, row caps, render-site
   labels, and the pure `meta -> props` models (`editCardModel`/`readCardModel`).
-- One registration row per wire tool name. Reuse the host `DiffBlock`/`ReadBlock` atoms; never bundle
-  a diff renderer, a theme, or a second build.
+- One registration row per wire tool name. Reuse the host atoms: `DisclosureRow` + `PathLabel`
+  compose the `edit` row and `ReadBlock` renders `read`. The `edit` body renders the server's v2
+  `rows` verbatim (`marker` + anchor + `│` + content); never bundle a diff algorithm, a highlighter,
+  a theme, or a second build.
 
 ## Key ownership
 
@@ -36,8 +38,8 @@ One scaffold serves every variant; adding one is four steps.
    against it (ADR-0059).
 3. **Add the result-kind branch.** Add a pure `<x>CardModel(meta)` in `toolview.ts` that narrows
    through the variant's narrower and returns props or `undefined`, and a component in
-   `src/client/index.ts` that renders the host atom for a settled non-error result and falls back
-   to the generic/pending row otherwise. Every branch that renders also sets its variant's marker
+   `src/client/index.ts` that renders the variant's host atom (or, for `edit`, the server's rows)
+   for a settled non-error result and falls back to the generic/pending row otherwise. Every branch that renders also sets its variant's marker
    (`data-dsh-better-edit-view="<variant>"`) on the root.
 4. **Pin the tests.** Key + rank, chat/details caps, labels, mapping, the decline matrix (future
    version, foreign kind, non-record, throwing getter, empty payload, error result), and the
