@@ -680,6 +680,8 @@ export function applyEdit(
   neverServedCount?: number;
   bareServedCount?: number;
 } {
+  abortIf(signal);
+
   const lineIndex = buildIdx(content);
   const fileHashes = precomputedHashes ?? lineHashesPure(content);
   const warnings: string[] = [];

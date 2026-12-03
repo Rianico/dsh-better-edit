@@ -440,7 +440,6 @@ export interface ApplyOneResult {
   totalRemovedLines: number;
   anchorWarnings: string[] | undefined;
   /** Offending never-served anchor-shaped lines, as data (FU-R, upstream pipeline.ts:261,269); the batch renders one counted hint per call. */
-  /** Offending never-served anchor-shaped lines, as data (FU-R, upstream pipeline.ts:261,269); the batch renders one counted hint per call. */
   neverServedCount: number;
   /** Bare lines replaying served anchors, as data (#182/#264); the batch renders one counted hint per call. */
   bareServedCount: number;

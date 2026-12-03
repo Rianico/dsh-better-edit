@@ -8,6 +8,7 @@ import { applyEdit, canon, lineHashesPure, resEdit } from "../../src/hashline/in
 import { initHasher } from "../../src/hashline/hash-assign.js";
 import {
   ANCHOR_PREFIX_REMEDY,
+  BARE_SERVED_TOKEN_REMEDY,
   buildBareServedAnchorHint,
   findBareServedAnchorTokens,
 } from "../../src/hashline/served-guard.js";
@@ -148,7 +149,7 @@ describe("buildBareServedAnchorHint — pinned model-visible wording", () => {
     expect(buildBareServedAnchorHint({ count: 1 })).toBe(
       "[MODEL] [W_SERVED_BARE_TOKEN] 1 replacement line replays the bare anchor " +
         "served for this session and file. Applied verbatim. " +
-        ANCHOR_PREFIX_REMEDY,
+        BARE_SERVED_TOKEN_REMEDY,
     );
   });
 
@@ -156,13 +157,17 @@ describe("buildBareServedAnchorHint — pinned model-visible wording", () => {
     expect(buildBareServedAnchorHint({ count: 3 })).toBe(
       "[MODEL] [W_SERVED_BARE_TOKEN] 3 replacement lines replay bare anchors " +
         "served for this session and file. Applied verbatim. " +
-        ANCHOR_PREFIX_REMEDY,
+        BARE_SERVED_TOKEN_REMEDY,
     );
   });
 
-  it("shares the canonical remedy byte-identically with the prefix builders", () => {
-    expect(buildBareServedAnchorHint({ count: 1 }).endsWith(ANCHOR_PREFIX_REMEDY)).toBe(true);
-    expect(ANCHOR_PREFIX_REMEDY).toContain("`undo_last_edit`");
+  it("carries its own bare-token remedy — a bare line has no prefix to drop", () => {
+    expect(buildBareServedAnchorHint({ count: 1 }).endsWith(BARE_SERVED_TOKEN_REMEDY)).toBe(true);
+    expect(BARE_SERVED_TOKEN_REMEDY).toContain("`undo_last_edit`");
+    expect(BARE_SERVED_TOKEN_REMEDY).toContain("from `text`");
+    expect(BARE_SERVED_TOKEN_REMEDY).not.toContain("replace_with");
+    expect(BARE_SERVED_TOKEN_REMEDY).not.toContain("drop the anchor prefix");
+    expect(buildBareServedAnchorHint({ count: 1 }).endsWith(ANCHOR_PREFIX_REMEDY)).toBe(false);
   });
 });
 
@@ -182,7 +187,7 @@ describe("tool level — one counted hint per call on the model-visible channel"
       expect(hints).toHaveLength(1);
       expect(hints[0]).toContain("[MODEL] [W_SERVED_BARE_TOKEN]");
       expect(hints[0]).toContain("1 replacement line replays the bare anchor");
-      expect(hints[0]).toContain(ANCHOR_PREFIX_REMEDY);
+      expect(hints[0]).toContain(BARE_SERVED_TOKEN_REMEDY);
       expect(await readFile(path, "utf-8")).toBe(`one\n${hashes[1]}\nthree\n`);
     });
   });

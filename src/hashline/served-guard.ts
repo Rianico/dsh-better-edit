@@ -4,7 +4,7 @@
  * sibling (`W_SERVED_BARE_TOKEN`, #182/#264):
  *  - exact reproduction of a served line → the gate refuses (E_SUSPICIOUS_TEXT);
  *  - served anchor, differing content (`W_SERVED_PREFIX_MISMATCH`) → applied-only
- *    note, never blocks, never rewrites;
+ *    note, fires per occurrence, never blocks, never rewrites;
  *  - anchor-shaped prefix never served (`W_NEVER_SERVED_SHAPE`) → shape-only soft
  *    hint, fires regardless of the literal declaration;
  *  - bare line replaying a served anchor → evidence-gated soft hint, one counted
@@ -144,7 +144,16 @@ export function findServedPrefixMismatches(
  */
 export const ANCHOR_PREFIX_REMEDY =
   "If the hash anchor prefix was unintended, `undo_last_edit`, then retry " +
-  "with the same `anchor_from`/`anchor_to` and drop the anchor prefix from `replace_with`.";
+  "with the same `anchor_from`/`anchor_to` and drop the anchor prefix from `text`.";
+
+/**
+ * SAFETY: the canonical remedy for the bare-token tier. A bare anchor line has
+ * no prefix to drop, so the retry removes the anchor line instead of dropping a
+ * prefix. Pinned byte-identical by test so builders cannot drift.
+ */
+export const BARE_SERVED_TOKEN_REMEDY =
+  "If the bare anchor line was unintended, `undo_last_edit`, then retry " +
+  "with the same `anchor_from`/`anchor_to` and remove the anchor line from `text`.";
 
 /**
  * SAFETY: Model note for an applied edit carrying a served prefix mismatch.
@@ -234,7 +243,8 @@ interface BareServedAnchorToken {
  *
  * A candidate reports here when the line, after one optional leading diff
  * marker and trimming, is exactly an anchor served for this session and
- * file. Served-ness is the whole signal: a bare short token is ordinary
+ * file. The single leading `+`/`-`/space is a diff-marker tolerance, not
+ * content: a marker-prefixed anchor still reports. Served-ness is the whole
  * content otherwise, so shape alone never reports and the repeated-content
  * case stays guidance-only. Never blocks, never rewrites, pure.
  */
@@ -274,5 +284,5 @@ export function findBareServedAnchorTokens(
  * per CALL. Surfaced through the warnings seam on the model-visible channel.
  */
 export function buildBareServedAnchorHint(args: { count: number }): string {
-  return `${formatWarning("W_SERVED_BARE_TOKEN", { count: args.count })} ${ANCHOR_PREFIX_REMEDY}`;
+  return `${formatWarning("W_SERVED_BARE_TOKEN", { count: args.count })} ${BARE_SERVED_TOKEN_REMEDY}`;
 }

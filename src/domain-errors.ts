@@ -303,7 +303,7 @@ function suspiciousSubmission(count: number | undefined): string {
   return (
     ` Nothing was written. ${submitted}` +
     ` Identical refusal submitted ${count}× — the bytes still reproduce a served row.` +
-    ` Omit the copied anchors from \`replace_with\` and retry with the same anchors, or declare intent with mode: "literal".`
+    ` Omit the copied anchors from \`text\` and retry with the same anchors, or declare intent with mode: "literal".`
   );
 }
 
@@ -322,7 +322,7 @@ function suspiciousFormat(payload: ErrorPayloadMap["E_SUSPICIOUS_TEXT"]): string
     `Refused edit to ${payload.path}: replacement line ${payload.line} begins with ` +
     `the exact ${payload.hash}│ anchor served for this session, path, and line ${payload.servedLine}. ` +
     `HASH│ anchors are tool output, not file content. ` +
-    `Omit the copied anchors from \`replace_with\` and retry with the same anchors, or declare intent with mode: "literal". ` +
+    `Omit the copied anchors from \`text\` and retry with the same anchors, or declare intent with mode: "literal". ` +
     `Re-read the file for fresh anchors if needed.` +
     suspiciousSubmission(payload.count)
   );
