@@ -62,3 +62,4 @@ PR body is auto-populated from `.github/pull_request_template.md` (canonical gh-
 - **Checklist** — start from the template checklist and add items as needed (e.g., benchmarks for perf, absorption notes for upstream sync).
 - Include a `Landing: squash` line (or `merge`) — read by the PR run of `scripts/changelog-gate.py`; the squash gate strips it from the commit message.
   CI (`changelog-check.yml`, `verify`) must be green before requesting review.
+- The squash subject must carry `(#N)`. The `main` run of the ledger floor resolves an entry's `(#N)` against ancestor commit subjects only (`landing_commits`), so a squash title that drops it leaves the entry permanently unresolvable and turns `main`'s `Changelog Check` red. GitHub's default squash title (`<PR title> (#N)`) satisfies this; a hand-passed `--subject` does not unless it appends `(#N)`.
