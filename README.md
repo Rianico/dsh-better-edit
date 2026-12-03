@@ -231,6 +231,8 @@ Single stochastic run, `opencode-go/gpt-5.6-luna` high. [Artifact](https://githu
 
 `write` stays, but refuses an exact `HASH│` echo for same `session/path/line` before dispatch.
 
+**`str_replace_editor` shadow (opt-in).** When the agent's preset composes the host's [`@deepseek-ai/dsh-tool-str-replace-editor`](https://www.npmjs.com/package/@deepseek-ai/dsh-tool-str-replace-editor), the plugin registers its own `str_replace_editor` on the agent layer: same `view` / `str_replace` / `insert` / `create` commands under encoding governance, with `undo_edit` refused by `[E_UNSUPPORTED]`. The shipped presets (`standard`, `ptc`, `minimal`, `cordis`) compose `tool-fs` (`read`/`write`/`edit`) instead, so a stock session has no `str_replace_editor` at all — mount the package in a custom composition to opt in. Two contract deltas: the shadow reports `[E_FILE_EXISTS]` where the built-in reports `FS_ALREADY_EXISTS` for a `create` on an existing path, and its `view`/`str_replace`/`insert` serve no anchors — run `read` before the next hashline `edit`.
+
 ### Error codes
 
 | Code                      | Meaning                                                                                                                                                                   | What to do                                                                                                                                                                                                                   |
@@ -303,7 +305,7 @@ The ANCHOR derives from the line's RAW bytes → `xxHash32`, seeded by the file'
 
 ## How It Replaces Built-ins
 
-dsh resolves `agent → preset → global`; built-ins live on preset. Plugin via `cordis.patch.yml`: at `agent/created` registers `read/edit` on agent layer (shadows, auto-unwinds); `write` stays with `pre-execute` guard + `post-execute` auto-read.
+dsh resolves `agent → preset → global`; built-ins live on preset. Plugin via `cordis.patch.yml`: at `agent/created` registers `read/edit` on agent layer (shadows, auto-unwinds); `write` stays with `pre-execute` guard + `post-execute` auto-read. The `str_replace_editor` shadow is opt-in under the same rule: it registers only for a preset that composed that built-in, so a stock preset has no such tool (see [Tools](#tools)).
 
 In the dsh Web client, `edit`/`read` results also render as inline diff and file cards through the keyed `tool.call.toolview` slot. The card is derived from persisted result metadata, so a cold history replay re-renders it identically; the browser bundle (`lib/client.js`) is built by `pnpm run build`, with React and the host UI primitives supplied by the host. A live-DOM screenshot against a restored `0.2.1-rc.2` web profile is an operator-run follow-up (#245, #25).
 

@@ -287,6 +287,8 @@ token 基准测试衡量的是模型发出的负载——它假设模型每次�
 
 内置 `write` 仍用于整文件替换。执行前，插件只会在候选行以同一会话、规范路径及行位置所提供的精确 `HASH│` 锚点开头时拒绝；文件保持不变，并提示仅用文件正文重试。插件不会泛化地剥离类似哈希的文本。
 
+**`str_replace_editor` 遮蔽（可选）。** 仅当 agent 的 preset 组合了宿主的 [`@deepseek-ai/dsh-tool-str-replace-editor`](https://www.npmjs.com/package/@deepseek-ai/dsh-tool-str-replace-editor) 时，插件才会在 agent 层注册自己的 `str_replace_editor`：命令同为 `view` / `str_replace` / `insert` / `create`，但受编码治理约束，`undo_edit` 以 `[E_UNSUPPORTED]` 拒绝。随附的 preset（`standard`、`ptc`、`minimal`、`cordis`）组合的是 `tool-fs`（`read`/`write`/`edit`），因此默认会话中根本没有 `str_replace_editor`——需要自定义组合并挂载该包才能启用。两处契约差异：对已存在路径执行 `create` 时，遮蔽版报告 `[E_FILE_EXISTS]`，内置版报告 `FS_ALREADY_EXISTS`；并且它的 `view`/`str_replace`/`insert` 不提供锚点——下一次 hashline `edit` 之前请先 `read`。
+
 ### 错误码
 
 | 代码                      | 含义                                                                                                                                   | 处理方式                                                                                                                                                                   |
@@ -339,6 +341,8 @@ dsh 的工具注册表按作用域解析：agent 看到的是 `agent → preset 
 1. 通过其 `cordis.patch.yml` bundle 补丁作为宿主层 Cordis 插件挂载。
 2. 在 `agent/created` 时，将 hashline 工具**以及** `tool:read` / `tool:edit` 提示词片段注册到 agent 自身的作用域层——从而为该 agent 遮蔽 preset 的内置工具，并在 agent 销毁时自动解除。
 3. 保留内置的 `write`，通过作用域内的 `tools/pre-execute` 监听器在执行前拒绝精确的同会话/同路径/同行锚点回显，并由 `tools/post-execute` 在成功结果后附加 hashline 自动读取。
+
+`str_replace_editor` 遮蔽遵循同一条规则：仅当 preset 自身组合了该内置工具时才会注册，因此随附 preset 中没有这个工具（见[工具](#工具)）。
 
 ## 存储
 
