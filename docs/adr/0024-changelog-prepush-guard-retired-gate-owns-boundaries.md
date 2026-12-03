@@ -167,3 +167,17 @@ provable by `cmp` against the file's non-comment lines. Comment form is safe: th
   release loudly at install. Declared limit: registry reachability from a hosted runner is not
   provable offline — predicate trigger: the first dispatched release; deciding command:
   `gh run view <release-run-id> --log | rg 'ERR_PNPM|Lockfile is up to date'`.
+
+## Amendment (2026-12-03) — `scripts/changelog-unreleased.py` deleted
+
+Leaving `scripts/changelog-unreleased.py` in the tree as a "read-only probe" (`check`) alongside
+its `update` writer proved actively harmful during lane `cgate` (PR #236): `check` stayed red on
+curated ledgers, prompting an implementer to run `changelog-unreleased.py update`, which projected
+raw commit subjects (`### Documentation`, `### Build System`, duplicate release bullets) back into
+`## [Unreleased]` and forced manual reconciliation against a concurrent release (`v1.3.1`).
+
+`scripts/changelog-unreleased.py` is deleted. The sole changelog CLI is `scripts/changelog-gate.py`:
+`python3 scripts/changelog-gate.py ticket` for the PR-free shape floor and
+`python3 scripts/changelog-gate.py ledger` for the baseline-aware ledger floor. New entries under
+`## [Unreleased]` stay unattributed on feature/lane branches until `pr-land` stamps the real PR
+number `(#PR)`.
