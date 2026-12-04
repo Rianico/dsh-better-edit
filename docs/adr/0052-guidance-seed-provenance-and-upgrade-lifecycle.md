@@ -79,12 +79,12 @@ gates an immediate body write (the pre-#206 named helper is now inline in the ma
 the healed file is recorded.
 
 **6. The historical ledger makes an old seed recognizable.** `KNOWN_HISTORICAL_SEEDS` holds 12
-`<preset>/<file>` keys backed by 19 distinct seed identities rendered from first-tag fixtures
-`v0.3.1 … v2.0.0`: `edit.md` has 11 versions (first tags `v0.3.1`, `v0.5.0`, `v0.7.0`, `v0.8.0`,
-`v1.0.0`, `v1.1.0`, `v1.2.4`, `v1.2.7`, `v1.4.0`, `v1.5.0`, `v2.0.0`), `read.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.7`), and
+`<preset>/<file>` keys backed by 22 distinct seed identities rendered from first-tag fixtures
+`v0.3.1 … v2.0.0`: `edit.md` has 14 versions (first tags `v0.3.1`, `v0.5.0`, `v0.7.0`, `v0.8.0`,
+`v1.0.0`, `v1.1.0`, `v1.2.4`, `v1.2.7`, `v1.4.0`, `v1.5.0`, `v1.6.0`, `v1.7.0`, `v1.8.0`, `v2.0.0`), `read.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.7`), and
 `undo_last_edit.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.4`). Bodies were preset-independent at
 every tag, so all four presets share each file's array. Fixtures live at
-`test/fixtures/guidance-seeds/<first-tag>/<file>` (19 files);
+`test/fixtures/guidance-seeds/<first-tag>/<file>` (22 files);
 `test/guidance-seed-history.test.ts` re-hashes them and fails on drift in both directions (an
 orphan ledger hash, or a fixture no preset lists). Provenance method: render each tag's own
 `src/prompts.ts` + `src/guidance/resolve.ts` values into the seeded content, project, hash.
