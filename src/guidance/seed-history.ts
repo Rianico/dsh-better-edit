@@ -1,7 +1,7 @@
 /**
  * Historical seed ledger: the identity of every guidance body this plugin has
- * ever shipped, so a user override carrying an old compiled default is still
- * recognised as "refresh" rather than mistaken for deliberate customization.
+ * shipped from v0.3.1 onward (0.2.1–0.3.0 predate the ledger; issue #288), so an
+ * old compiled default is still recognised as "refresh", not customization.
  *
  * Provenance: each body was rendered from that tag's own `src/prompts.ts` plus
  * `src/guidance/resolve.ts` (its `order` default), read via `git show`, then

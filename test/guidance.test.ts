@@ -18,6 +18,7 @@ import {
   resolveSection,
 } from "../src/guidance.js";
 import { seedHash } from "../src/guidance/seed.js";
+import { PROMPT_DIVERGED_NOTICE, promptDivergedNotice } from "../src/domain-errors.js";
 import { HASH_LEN } from "../src/hashline/geometry.js";
 import { EDIT_GUIDANCE, READ_GUIDANCE, UNDO_GUIDANCE } from "../src/prompts.js";
 
@@ -78,13 +79,23 @@ const WIDTH_CONTRADICTION_NOTICE = [
   `Local guidance differs from the plugin defaults: follow it for style, but the live tool schema wins on the anchor width — the file claims 3-char HASH anchors while the live schema serves ${HASH_LEN}-char; refresh or delete this file to drop this notice.`,
 ].join("\n");
 
-/** Assert `text` carries the divergence notice at its very end. */
+/** The two-line footer at the end of a resolved section text. */
+function footerOf(text: string): string {
+  const marker = "\n\n[USER] [W_PROMPT_DIVERGED]";
+  const index = text.lastIndexOf(marker);
+  expect(index).toBeGreaterThanOrEqual(0);
+  return text.slice(index + 2);
+}
+
+/** Assert `text` carries the generic divergence notice at its very end. */
 function expectDivergenceNotice(text: string): void {
   expect(text).toContain("[USER] [W_PROMPT_DIVERGED]");
   expect(text).toContain("Local guidance differs");
   expect(text).toContain("the live tool schema wins");
   expect(text).toContain("refresh or delete this file");
-  expect(text.endsWith(`\n\n${DIVERGED_NOTICE}`)).toBe(true);
+  const footer = footerOf(text);
+  expect(footer).toBe(DIVERGED_NOTICE);
+  expect(footer.split("\n")).toHaveLength(2);
 }
 
 /** Assert `text` carries the width-contradiction footer at its very end, on two lines. */
@@ -93,8 +104,9 @@ function expectWidthContradictionNotice(text: string): void {
   expect(text).toContain(`serves ${HASH_LEN}-char`);
   expect(text).toContain("the file claims 3-char HASH anchors");
   expect(text).toContain("refresh or delete this file");
-  expect(text.endsWith(`\n\n${WIDTH_CONTRADICTION_NOTICE}`)).toBe(true);
-  expect(WIDTH_CONTRADICTION_NOTICE.split("\n")).toHaveLength(2);
+  const footer = footerOf(text);
+  expect(footer).toBe(WIDTH_CONTRADICTION_NOTICE);
+  expect(footer.split("\n")).toHaveLength(2);
 }
 
 function requireSection(
@@ -572,6 +584,53 @@ describe("resolveSection", () => {
       });
       expectWidthContradictionNotice(resolved.text);
     });
+  });
+
+  it("names the bare 3-char claim in the one-line repro", async () => {
+    await withHome(async (home) => {
+      await writeSection(
+        home,
+        "standard",
+        "edit.md",
+        "Compare the 8-char hash prefix and use the bare 3-char anchor for edits.",
+      );
+      const resolved = await resolveSection("tool:edit", {
+        presetId: "standard",
+        homeDir: home,
+      });
+      expectWidthContradictionNotice(resolved.text);
+    });
+  });
+
+  it("keeps the generic footer when a diverged body repeats the live width", async () => {
+    await withHome(async (home) => {
+      const body = `${renderSectionDefault("tool:edit")}\n- an extra note`;
+      await writeSection(home, "standard", "edit.md", body);
+      const resolved = await resolveSection("tool:edit", {
+        presetId: "standard",
+        homeDir: home,
+      });
+      expectDivergenceNotice(resolved.text);
+    });
+  });
+});
+
+describe("promptDivergedNotice", () => {
+  const line2 = (text: string): string => promptDivergedNotice(text).split("\n")[1] ?? "";
+
+  it("requires anchor vocabulary in the width-before-anchor pattern", () => {
+    expect(line2("Use a 3-char HASH anchor.")).toContain("3-char HASH anchors");
+    expect(line2("Compare the 8-char hash prefix against the diff.")).not.toContain("8-char");
+  });
+
+  it("matches the bare, before, and are-forms", () => {
+    expect(line2("Edit with the bare 3-char form of the anchor.")).toContain("3-char");
+    expect(line2("Copy only the 3 chars before the anchor pipe.")).toContain("3-char");
+    expect(line2("HASH anchors are 3-char here.")).toContain("3-char");
+  });
+
+  it("keeps the generic footer when every claim equals the live width", () => {
+    expect(promptDivergedNotice("HASH anchors are 4-char here.")).toBe(PROMPT_DIVERGED_NOTICE);
   });
 });
 

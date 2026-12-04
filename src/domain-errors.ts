@@ -988,7 +988,6 @@ export function formatReadWarning<K extends ReadWarningCode>(
 export const PROMPT_DIVERGED_NOTICE = `[USER] [W_PROMPT_DIVERGED]\nLocal guidance differs from the plugin defaults: follow it for style, but the live tool schema wins on any contradiction (HASH anchors are ${ANCHOR_WIDTH}-char; items take text or text_ref plus optional at) — refresh or delete this file to drop this notice.`;
 
 /**
-/**
  * The width a guidance line claims for HASH anchors, normalized to `N-char`,
  * or `undefined` when no line that names a hash or anchor contradicts the live
  * width. Only a width phrase attached to the anchor vocabulary counts, so a
@@ -996,7 +995,7 @@ export const PROMPT_DIVERGED_NOTICE = `[USER] [W_PROMPT_DIVERGED]\nLocal guidanc
  * claim the footer is meant to name (#275).
  */
 const ANCHOR_WIDTH_CLAIM_PATTERNS: readonly RegExp[] = [
-  /\b(\d+)[-\s]chars?\s+(?:HASH|anchor)/i,
+  /\b(\d+)[-\s]chars?\s+(?:HASH|anchor)/,
   /\bbare\s+(\d+)[-\s]chars?\b/i,
   /\b(\d+)[-\s]chars?\s+before\b/i,
   /(?:HASH|anchor)s?\s+are\s+(\d+)[-\s]chars?\b/i,

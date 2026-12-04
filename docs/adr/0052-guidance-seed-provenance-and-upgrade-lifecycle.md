@@ -222,11 +222,13 @@ ADR-0014 needs no rule change: nothing in it claims the footer makes local text 
 and its #116 amendment only gains a pointer to this record.
 
 **(c) The reported `f3d4890…` hash is NOT allowlisted.** It is absent from the ledger, and no published
-tarball renders it. The evidence is scoped to published packages, not every tag or object: every version
-npm published from `0.3.1` through `1.4.0` (27 tarballs, `0.4.0-rc.1` included) was fetched with
-`npm pack` and re-seeded from its own compiled defaults — the packaged materializer for `< 1.3.0`, which
-still wrote the order fence, and the packaged `seedHash` over the bare `tool:edit` default for `>= 1.3.0`
-(§4). The per-version `edit.md` hashes, and the exact commands, are in
+tarball in `0.3.1 … 1.4.0` renders it. The earlier `0.2.1`, `0.2.2`, and `0.3.0` packages seed a
+different pre-ledger `edit.md` (`e580f4a6…`), absent from the 23-hash ledger and tracked by issue #288.
+The evidence is scoped to published packages in this range, not every tag or object: every version npm
+published from `0.3.1` through `1.4.0` (27 tarballs, `0.4.0-rc.1` included) was fetched with `npm pack`
+and its `edit.md` identity recomputed from its own compiled defaults — the packaged materializer for
+`< 1.3.0`, which still wrote the order fence, and the packaged `seedHash` over the bare `tool:edit`
+default for `>= 1.3.0` (§4). The per-version `edit.md` hashes, and the exact commands, are in
 [docs/evidence/2026-12-04-275-seed-sweep.md](../evidence/2026-12-04-275-seed-sweep.md); none starts with
 `f3d4890`, and the eleven distinct identities they produce are all existing `edit.md` fixture identities
 first shipped by `1.4.0`. The two shipped 1.3.x bodies are ledgered from their own tags (`v1.3.0` =
