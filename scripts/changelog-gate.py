@@ -485,7 +485,7 @@ def check_ledger(
                 Finding(
                     "provenance",
                     f"entry carries no (#N): {identity!r}",
-                    hint="Stamp (#N) into the entry, or run pr-land (pr.py auto-attributes after PR creation).",
+                    hint="Stamp it: python3 scripts/changelog-gate.py ledger --pr <N> --stamp (then commit and push).",
                 )
             )
         elif pr is not None and ref == pr:
@@ -546,6 +546,80 @@ def check_ticket(changelog: Path) -> list[Finding]:
     return check_entries(block) + check_entry_shape(block)
 
 
+def _entry_last_line(lines: list[str], start: int) -> int:
+    """Last physical line of the entry that begins at `start` (continuations are indented)."""
+    end = start
+    while end + 1 < len(lines) and lines[end + 1].strip() and lines[end + 1].startswith("  "):
+        end += 1
+    return end
+
+
+def _base_entry_identities(base: str, changelog: Path) -> set[str] | None:
+    """Identities present in the changelog at `base`, or None when that blob is unreadable.
+
+    Same diff authority `pr-land` uses: a bullet the base already carried belongs to another PR,
+    so stamping it would attribute work this PR never landed.
+    """
+    toplevel = run_git(["git", "rev-parse", "--show-toplevel"])
+    if not toplevel:
+        return None
+    try:
+        rel = changelog.resolve().relative_to(Path(toplevel).resolve()).as_posix()
+    except ValueError:
+        return None
+    shown = run_git(["git", "show", f"{base}:{rel}"])
+    if not shown:
+        return None
+    block = unreleased_block(shown)
+    if block is None:
+        return set()
+    return {entry_identity(line) for line in block.splitlines() if line.startswith(("*", "-"))}
+
+
+def stamp_entries(
+    content: str, pr: str, base_identities: set[str] | None
+) -> tuple[str, list[str]]:
+    """Append `(#PR)` to this PR's unattributed entries; return the new content and what moved.
+
+    A stamped entry is left alone; an entry the base already carried is left alone; a
+    `(BREAKING CHANGE)` annotation keeps the terminal position the attribution regex requires.
+    """
+    lines = content.splitlines(keepends=True)
+    start: int | None = None
+    for index, line in enumerate(lines):
+        if line.strip() == UNRELEASED_HEADING:
+            start = index + 1
+            break
+    if start is None:
+        return content, []
+    end = len(lines)
+    for index in range(start, len(lines)):
+        if lines[index].startswith("## "):
+            end = index
+            break
+    stamped: list[str] = []
+    for index in range(start, end):
+        if not lines[index].startswith(("*", "-")):
+            continue
+        last = _entry_last_line(lines, index)
+        entry = "".join(lines[index : last + 1]).rstrip("\n")
+        if attributed_pr(entry) is not None:
+            continue
+        identity = entry_identity(entry)
+        if base_identities is not None and identity in base_identities:
+            continue
+        target = lines[last].rstrip("\n")
+        suffix = "\n" if lines[last].endswith("\n") else ""
+        annotation = " (BREAKING CHANGE)"
+        if target.endswith(annotation):
+            head = target[: -len(annotation)].rstrip()
+            lines[last] = f"{head} (#{pr}){annotation}{suffix}"
+        else:
+            lines[last] = f"{target} (#{pr}){suffix}"
+        stamped.append(identity)
+    return "".join(lines), stamped
+
+
 def exit_code(findings: list[Finding]) -> int:
     if not findings:
         return 0
@@ -556,7 +630,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Deterministic changelog-ledger floor")
     _ = parser.add_argument("check", choices=["ticket", "ledger"], default="ledger", nargs="?")
     _ = parser.add_argument("--changelog", default="CHANGELOG.md", help="path to CHANGELOG.md")
-    _ = parser.add_argument("--base", default=None, help="ignored for compatibility")
+    _ = parser.add_argument("--base", default=None, help="base SHA for --stamp diff scoping")
     _ = parser.add_argument("--pr", default=None, help="this PR's number, for PR-boundary check")
     _ = parser.add_argument(
         "--landing",
@@ -568,6 +642,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     _ = parser.add_argument(
         "--update-baseline", action="store_true", help="seed or shrink baseline"
+    )
+    _ = parser.add_argument(
+        "--stamp",
+        action="store_true",
+        help="write this PR's attribution into the plain entries it added (needs --pr; honors --base)",
     )
     _ = parser.add_argument(
         "--waiver",
@@ -592,6 +671,30 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--landing must be squash or merge")
     if squash_title_arg is not None and pr_arg is None:
         parser.error("--squash-title needs --pr: alignment is audited at the PR boundary")
+
+    if cast("bool", getattr(ns, "stamp", False)):
+        if pr_arg is None:
+            parser.error("--stamp needs --pr: the attribution it writes is a PR number")
+        path = Path(changelog_arg)
+        if not path.is_file():
+            print(f"stamp: no {changelog_arg} to stamp", file=sys.stderr)
+            return 2
+        base_arg = cast("str | None", getattr(ns, "base", None))
+        base_identities = _base_entry_identities(base_arg, path) if base_arg else None
+        if base_arg and base_identities is None:
+            print(
+                f"warning: could not read {changelog_arg} at {base_arg}; "
+                "stamping every unattributed entry",
+                file=sys.stderr,
+            )
+        updated, stamped = stamp_entries(path.read_text(encoding="utf-8"), pr_arg, base_identities)
+        if stamped:
+            _ = path.write_text(updated, encoding="utf-8")
+        for identity in stamped:
+            print(f"stamped (#{pr_arg}): {identity}")
+        if not stamped:
+            print(f"stamp: nothing to attribute to #{pr_arg}")
+        return 0
 
     if check_name == "ticket":
         findings = check_ticket(Path(changelog_arg))
