@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
   "ignorePatterns": [
+    "docs/divergence-from-upstream.md",
     "CHANGELOG.md",
     ".github/pull_request_template.md",
     "test/fixtures/guidance-seeds/**"
