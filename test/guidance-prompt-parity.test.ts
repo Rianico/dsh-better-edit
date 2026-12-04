@@ -7,10 +7,10 @@ import { KNOWN_HISTORICAL_SEEDS } from "../src/guidance/seed-history.js";
 import { EDIT_DESCRIPTION, EDIT_GUIDANCE } from "../src/prompts.js";
 
 /**
- * E4 (#264, closes #182; spec #260): the seeded `edit.md` body states the ported
- * upstream text rule (be8d8cf/#372, adapted) — the served-echo refusal sentence
- * on top of the E1/E2/E3 bullets — and the E3 body that shipped before it is a
- * `refresh` seed (not a user customization).
+ * The seeded `edit.md` body is the flat-contract guidance: the live v1.8.0 body
+ * states the ported upstream text rule (be8d8cf/#372, adapted) with the served-echo
+ * refusal sentence, and the retired v1.7.0 body (`6c78bfa…`, #264/E4) is a `refresh`
+ * seed, not a user customization.
  */
 
 const bullets = (lines: readonly string[]): string => lines.map((line) => `- ${line}`).join("\n");
