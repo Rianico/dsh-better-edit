@@ -165,7 +165,7 @@ describe("structured error codes (#55 S1)", () => {
       diff: "",
       errCode: "E_BAD_PAYLOAD",
       unservedKind: "boundary",
-      presentation: buildEditPresentation([]),
+      presentation: buildEditPresentation([], { dryRun: false, warnings: [] }),
     };
     expect(details.errCode).toBe("E_BAD_PAYLOAD");
   });

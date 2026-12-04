@@ -120,11 +120,27 @@ export function buildEditTool(io: FileIO, sandbox: FsSandboxController) {
                   additionalProperties: false,
                   properties: {
                     path: { type: "string", required: true },
+                    absolutePath: { type: "string", required: true },
                     oldText: {
                       oneOf: [{ type: "string" }, { type: "null" }],
                       required: true,
                     },
                     newText: { type: "string", required: true },
+                    rows: {
+                      type: "array",
+                      required: true,
+                      items: {
+                        type: "object",
+                        additionalProperties: false,
+                        properties: {
+                          marker: { type: "string", required: true },
+                          anchor: { type: "string" },
+                          text: { type: "string", required: true },
+                        },
+                      },
+                    },
+                    added: { type: "integer", required: true },
+                    removed: { type: "integer", required: true },
                   },
                 },
               },
@@ -135,6 +151,20 @@ export function buildEditTool(io: FileIO, sandbox: FsSandboxController) {
                 properties: {
                   version: { type: "integer", required: true },
                   kind: { type: "string", required: true },
+                  dryRun: { type: "boolean", required: true },
+                  warnings: {
+                    type: "object",
+                    required: true,
+                    additionalProperties: false,
+                    properties: {
+                      count: { type: "integer", required: true },
+                      codes: {
+                        type: "array",
+                        required: true,
+                        items: { type: "string" },
+                      },
+                    },
+                  },
                 },
               },
             },

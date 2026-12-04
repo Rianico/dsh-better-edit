@@ -15,12 +15,12 @@ import {
   declinesReadCard,
   readCardModel,
 } from "../../src/client/toolview.js";
-import { langForPath } from "../../src/presentation-meta.js";
+import { PRESENTATION_META_VERSION, langForPath } from "../../src/presentation-meta.js";
 
 function readMeta(
   content: Record<string, unknown>,
   kind: unknown = "read",
-  version: unknown = 1,
+  version: unknown = PRESENTATION_META_VERSION,
 ): unknown {
   return { ...content, presentationMeta: { version, kind } };
 }
@@ -82,15 +82,16 @@ describe("read toolview card model (#248)", () => {
 
   it("declines unknown/future versions and malformed metadata without throwing", () => {
     const inputs: unknown[] = [
-      readMeta(ONE_ROW, "read", 2),
-      readMeta(ONE_ROW, "diff", 1),
+      readMeta(ONE_ROW, "read", 1),
+      readMeta(ONE_ROW, "read", 3),
+      readMeta(ONE_ROW, "diff"),
       {},
       null,
       undefined,
       42,
       "read",
       { label: "a", lines: [{ number: 1, text: "x" }] },
-      { presentationMeta: { version: 1, kind: "read" } },
+      { presentationMeta: { version: PRESENTATION_META_VERSION, kind: "read" } },
       readMeta({ lines: [{ number: 1, text: "x" }], totalLines: 1 }),
       readMeta({ label: "a", totalLines: 1 }),
       readMeta({ label: "a", lines: [{ number: 1, text: "x" }] }),

@@ -12,8 +12,9 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, afterAll, vi } from "vitest";
 import type { ToolExecution, ToolRunContext } from "@deepseek-ai/dsh-tools";
-import { initHasher } from "../../src/hashline/index.js";
+import { ANCHOR_LEN, HASH_SEP, initHasher } from "../../src/hashline/index.js";
 import { shutdownHashStore } from "../../src/hash-store.js";
+import type { EditRow } from "../../src/presentation-meta.js";
 import { localIO, type FileIO } from "../../src/fs-bridge.js";
 import { buildEditTool } from "../../src/tool-edit.js";
 import { buildReadTool } from "../../src/tool-read.js";
@@ -327,6 +328,48 @@ export function getText(result: { content: Array<{ text?: string }> }): string {
 
 export function extractHash(line: string): string {
   return line.split("│")[0]!;
+}
+
+/** One served diff block of a result text: its `--- path ---` header and the rows the model read. */
+export interface ServedDiffBlock {
+  path: string;
+  rows: EditRow[];
+}
+
+const DIFF_BLOCK_HEADER_RE = /^--- (.+) ---$/;
+
+/**
+ * Read every rendered diff block of a result text back into the rows the card carries: a `HASH│`
+ * line splits into marker + anchor + text, a blank gutter (a row the tool never served) carries no
+ * anchor, and a notice line is a `fold` row taken verbatim. Fences and prose are ignored.
+ */
+export function servedDiffBlocks(text: string): ServedDiffBlock[] {
+  const blocks: ServedDiffBlock[] = [];
+  for (const line of text.split("\n")) {
+    const header = DIFF_BLOCK_HEADER_RE.exec(line);
+    if (header !== null) {
+      blocks.push({ path: header[1]!, rows: [] });
+      continue;
+    }
+    const block = blocks.at(-1);
+    if (block === undefined || line === "" || line.startsWith("```")) continue;
+    const sep = line.indexOf(HASH_SEP);
+    if (sep !== ANCHOR_LEN + 1) {
+      block.rows.push({ marker: "fold", text: line });
+      continue;
+    }
+    const marker = line.slice(0, 1);
+    if (marker !== " " && marker !== "+" && marker !== "-") {
+      throw new Error(`not a diff row: ${JSON.stringify(line)}`);
+    }
+    const gutter = line.slice(1, sep);
+    block.rows.push({
+      marker,
+      ...(gutter.trim() === "" ? {} : { anchor: gutter }),
+      text: line.slice(sep + 1),
+    });
+  }
+  return blocks;
 }
 
 export function expectedEditContent(

@@ -344,9 +344,14 @@ ADR-0035, ADR-0037, ADR-0045.
 
 **Design.** T1 persists semantic metadata on the canonical result value (`diffs` for `edit`;
 `label`/`lines`/`totalLines`/`lang` for `read`, both behind a versioned `presentationMeta`). The
-browser half — `src/client/index.ts` plus the DOM-free `src/client/toolview.ts` — composes the host
-`DiffBlock`/`ReadBlock` atoms from that persisted metadata alone. There is no live-call dependency,
-so cold replay re-derives the identical card.
+browser half — `src/client/index.ts` plus the DOM-free `src/client/toolview.ts` — composes the
+`edit` row from the host `DisclosureRow`/`PathLabel` atoms over the server's v2 anchored rows
+(`marker` + 4 anchor chars + `│` + content, never re-diffed or re-hashed in the browser) and uses the
+host `ReadBlock` for `read`, all from that persisted metadata alone. A single-file edit row is
+collapsed by default with a summary line; a multi-file call renders one section per file; a dry run
+adds a `dry run` chip and `would be +N −M`; warnings add a count chip whose title lists the codes;
+an `[E_*]` refusal draws a typed row over the tool's own text. There is no live-call dependency, so
+cold replay re-derives the identical card.
 
 **Invariants.**
 
@@ -357,6 +362,10 @@ so cold replay re-derives the identical card.
   row, not a new component or build.
 - Narrowing is defensive: an unknown/future version, a foreign kind, a malformed shape, or a
   throwing getter declines and never throws.
+- The `edit` body is a thin renderer over server rows: no client diff computation, no anchor
+  derivation, no syntax highlighter, no bundled theme.
+- State is read from the payload, not guessed: `dryRun` and the warning codes come from
+  `presentationMeta`; a refusal's code and `nothing written` phrase come from the tool's own text.
 - preparing/start, error results, and an empty payload fall back to the persisted content text, so
   no row is ever blanked.
 - The write-time output schema requires `presentation`, but persisted history is never revalidated
