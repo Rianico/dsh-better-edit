@@ -327,6 +327,18 @@ Cursor UNCHANGED (`0b1934c`); `a14fbc7` is a targeted port outside the absorbed 
 
 Cursor UNCHANGED (`0b1934c`).
 
+## Targeted fix 2026-12-04 — `edit` prompt redundancy trim
+
+**Basis:** operator review of the shipped `edit` prompt after E4. Two statements were redundant: the `[USER]` audience was described as "human-only" (the audience split already reads as informational for a model that has the `[TO MODEL]` line, and the #55 hardening pin only needs the token named), and the echoed-rows bullet repeated what the refusal text itself says — the `E_STALE_RANGE`/`E_UNSERVED_RANGE` row echo is described in the refusal the model is reading at that moment, and the "rows are recorded as served, so retry" instruction travels with it.
+
+**What changed.** `EDIT_DESCRIPTION` drops "`[USER]` is human-only" and keeps the token as informational; the `[TO MODEL]` bullet is unchanged apart from that clause; the `E_STALE_ANCHOR` / echoed-rows bullet is deleted (13 bullets, was 14). A `replace_with` refusal no longer restates the item shape the description already shows, which keeps the description under its 800-character pin (786).
+
+**Seed ledger.** v1.8.0 tag: hash `86132db649ba8d9d340b0a9f1b67d4dac401a83c0a1009a04695e3de363d903d` added to `EDIT_HISTORY` with fixture `test/fixtures/guidance-seeds/v1.8.0/edit.md`; `test/guidance-prompt-parity.test.ts` checks the live body against v1.8.0 and the retired v1.7.0 body `6c78bfa1…` as `refresh`. ADR-0052 §6 counts move to 22 identities / 22 fixtures / 14 `edit.md` versions.
+
+**Divergence.** D-34 (the E4 text-rule row) carries the trim: the rule is unchanged, only the framing above it.
+
+Cursor UNCHANGED (`0b1934c`).
+
 ## Targeted port 2026-11-28 — lane `anchor4` (4-char file-scoped anchors, #240–#243)
 
 **Basis:** `pi-better-edit@e23af4a0` (`feat(hashline): adopt 4-char anchors for tokenizer-stable references`, 2026-10-04) and `pi-better-edit@f58a7483` (`feat(hashline): adopt 4-char anchors and path-scoped derivation (#49)`, 2026-10-05). This is a **targeted port outside the absorbed cursor**: the cursor stays `0b1934ccd39dbabcb97ea9957e84b08d730391e7`, and no range beyond the four tickets below is claimed.

@@ -16,12 +16,12 @@ import { EDIT_GUIDANCE } from "../src/prompts.js";
 const bullets = (lines: readonly string[]): string => lines.map((line) => `- ${line}`).join("\n");
 const BODY = [EDIT_GUIDANCE.intro, "", bullets(EDIT_GUIDANCE.lines)].join("\n");
 
-const V170 = readFileSync(
-  fileURLToPath(new URL("./fixtures/guidance-seeds/v1.7.0/edit.md", import.meta.url)),
+const V180 = readFileSync(
+  fileURLToPath(new URL("./fixtures/guidance-seeds/v1.8.0/edit.md", import.meta.url)),
   "utf-8",
 );
 const RETIRED = readFileSync(
-  fileURLToPath(new URL("./fixtures/guidance-seeds/v1.6.0/edit.md", import.meta.url)),
+  fileURLToPath(new URL("./fixtures/guidance-seeds/v1.7.0/edit.md", import.meta.url)),
   "utf-8",
 );
 
@@ -45,15 +45,15 @@ describe("edit prompt parity — the flat contract", () => {
     expect(BODY).not.toContain("text is the only payload");
     expect(BODY).not.toContain("bash view");
   });
-  it("the live body matches the v1.7.0 fixture (drift fails CI)", () => {
-    expect(seedHash(V170)).toBe(seedHash(BODY));
+  it("the live body matches the v1.8.0 fixture (drift fails CI)", () => {
+    expect(seedHash(V180)).toBe(seedHash(BODY));
   });
 });
 
 describe("edit prompt parity — the seed ledger", () => {
   it("retires the previous default as a refresh seed", () => {
     const retiredHash = seedHash(RETIRED);
-    expect(retiredHash).toBe("e5f802e7f1dcb6863237a848814d2940ab167f0e6906a57a50684e93ceb5dc75");
+    expect(retiredHash).toBe("6c78bfa11fb383cf9b9a07dba36d2c1f8f32cdcc18d7f0a7ba4d22a17b76f44a");
     expect(KNOWN_HISTORICAL_SEEDS["standard/edit.md"]).toContain(retiredHash);
     expect(
       decideSeededFile({
