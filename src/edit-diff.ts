@@ -2,7 +2,7 @@ import * as Diff from "diff";
 import { DIFF_REMOVED_CAP, DIFF_REMOVED_EDGE } from "./constants.js";
 import { lineHashesPure, ANCHOR_LEN, HASH_SEP } from "./hashline/index.js";
 import type { ServedRow } from "./hashline/anchor-pipeline.js";
-
+import type { EditRow } from "./presentation-meta.js";
 export type LineEnding = "\r\n" | "\n" | "\r";
 
 /** Terminator counts by kind: a CRLF pair counts once, never as CR plus LF. */
@@ -53,20 +53,27 @@ function formatRemovedLines(
   oldContentHashes: string[] | undefined,
   oldLineNum: number,
   served: readonly (string | null)[] | undefined,
-): { rows: string[]; nextOldLineNum: number; unservedRemovedLines: number[] } {
-  const rows: string[] = [];
+  dryRun: boolean,
+): { rows: EditRow[]; lines: string[]; nextOldLineNum: number; unservedRemovedLines: number[] } {
+  const rows: EditRow[] = [];
+  const lines: string[] = [];
   const unservedRemovedLines: number[] = [];
   let cursor = oldLineNum;
   const emit = (line: string): void => {
     const unserved = served?.[cursor - 1] === null;
     if (unserved) unservedRemovedLines.push(cursor);
     const hash = unserved ? undefined : oldContentHashes?.[cursor - 1];
-    rows.push(fmtDiffLine("-", line, hash));
+    lines.push(fmtDiffLine("-", line, hash));
+    rows.push({
+      marker: "-",
+      ...(hash === undefined || dryRun ? {} : { anchor: hash }),
+      text: line,
+    });
     cursor++;
   };
   if (displayLines.length <= DIFF_REMOVED_CAP) {
     for (const line of displayLines) emit(line);
-    return { rows, nextOldLineNum: cursor, unservedRemovedLines };
+    return { rows, lines, nextOldLineNum: cursor, unservedRemovedLines };
   }
   const omitted = displayLines.length - DIFF_REMOVED_EDGE * 2;
   for (const line of displayLines.slice(0, DIFF_REMOVED_EDGE)) emit(line);
@@ -78,10 +85,12 @@ function formatRemovedLines(
     }
   }
   const unservedSuffix = hiddenUnserved > 0 ? ` (${hiddenUnserved} unserved)` : "";
-  rows.push(` - ... [${omitted} lines deleted]${unservedSuffix} ...`);
+  const fold = ` - ... [${omitted} lines deleted]${unservedSuffix} ...`;
+  lines.push(fold);
+  rows.push({ marker: "fold", text: fold });
   cursor += omitted;
   for (const line of displayLines.slice(-DIFF_REMOVED_EDGE)) emit(line);
-  return { rows, nextOldLineNum: cursor, unservedRemovedLines };
+  return { rows, lines, nextOldLineNum: cursor, unservedRemovedLines };
 }
 
 /** The renderer's own line split: `split("\n")` with the trailing empty element dropped. */
@@ -268,6 +277,8 @@ export function genDiff(
   diff: string;
   firstChangedLine: number | undefined;
   servedRows: ServedRow[];
+  /** The same rows the model reads, structured: the card's source of truth for markers and anchors. */
+  rows: EditRow[];
   unservedRemovedLines: number[];
   /** Every removed OLD line in the whole diff, whatever the fold cap and the mirror say. */
   removedLineCount: number;
@@ -276,6 +287,7 @@ export function genDiff(
 
   const parts = diffParts(oldContent, newContent, oldContentHashes, newContentHashes);
   const output: string[] = [];
+  const rows: EditRow[] = [];
   const servedRows: ServedRow[] = [];
   const unservedRemovedLines: number[] = [];
   let removedLineCount = 0;
@@ -296,14 +308,26 @@ export function genDiff(
         for (let k = 0; k < displayLines.length; k++) {
           const hash = dryRun ? undefined : effectiveNewHashes[newLineNum - 1];
           output.push(fmtDiffLine("+", displayLines[k]!, hash));
+          rows.push({
+            marker: "+",
+            ...(hash === undefined ? {} : { anchor: hash }),
+            text: displayLines[k]!,
+          });
           if (hash !== undefined) {
             servedRows.push({ position: newLineNum - 1, hash });
           }
           newLineNum++;
         }
       } else {
-        const removed = formatRemovedLines(displayLines, oldContentHashes, oldLineNum, served);
-        for (const row of removed.rows) output.push(row);
+        const removed = formatRemovedLines(
+          displayLines,
+          oldContentHashes,
+          oldLineNum,
+          served,
+          dryRun,
+        );
+        for (const line of removed.lines) output.push(line);
+        rows.push(...removed.rows);
         unservedRemovedLines.push(...removed.unservedRemovedLines);
         oldLineNum = removed.nextOldLineNum;
         removedLineCount += displayLines.length;
@@ -331,18 +355,26 @@ export function genDiff(
 
       if (skipStart > 0) {
         output.push(" ...");
+        rows.push({ marker: "fold", text: " ..." });
         newLineNum += skipStart;
         oldLineNum += skipStart;
       }
       for (const line of linesToShow) {
         if (isUntouchedMarker(line)) {
-          output.push(` ... [${skipMiddle} lines untouched] ...`);
+          const untouched = ` ... [${skipMiddle} lines untouched] ...`;
+          output.push(untouched);
+          rows.push({ marker: "fold", text: untouched });
           newLineNum += skipMiddle;
           oldLineNum += skipMiddle;
           continue;
         }
         const hash = effectiveNewHashes[newLineNum - 1];
         output.push(fmtDiffLine(" ", line, hash));
+        rows.push({
+          marker: " ",
+          ...(hash === undefined || dryRun ? {} : { anchor: hash }),
+          text: line,
+        });
         if (hash !== undefined && !dryRun) {
           servedRows.push({ position: newLineNum - 1, hash });
         }
@@ -360,6 +392,7 @@ export function genDiff(
     diff: output.join("\n"),
     firstChangedLine,
     servedRows,
+    rows,
     unservedRemovedLines,
     removedLineCount,
   };

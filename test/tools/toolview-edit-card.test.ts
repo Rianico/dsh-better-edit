@@ -1,31 +1,90 @@
 /**
- * #247: the host-testable half of the browser slot view. `T1` persists the card source on the
+ * #247/#280: the host-testable half of the browser slot view. `T1` persists the card source on the
  * canonical value; this module owns every decision that can be pinned without a DOM — the
- * registration key and its shadowing rank, the two row caps, the render-site labels, and the
- * block-to-`DiffBlock` mapping with its decline-to-generic rule. The React half is excluded from the
- * host configs on purpose, so nothing here imports `react` or the UI primitives.
+ * registration key and its shadowing rank, the two row caps, the render-site labels, the
+ * metadata-to-card mapping (single-file summary vs multi-file sections, never re-aggregated) and
+ * the client line clamp with its fold notice. The React half is excluded from the host configs on
+ * purpose, so nothing here imports `react` or the UI primitives.
  */
 import { describe, expect, it } from "vitest";
 import {
   CHAT_DIFF_MAX_LINES,
   DETAILS_DIFF_MAX_LINES,
-  EDIT_DIFF_LABELS,
+  EDIT_CARD_DEFAULT_OPEN,
   EDIT_TOOLVIEW_KEY,
   EDIT_TOOLVIEW_PRIORITY,
   EDIT_TOOLVIEW_REGISTRATION,
   declinesEditCard,
   editCardModel,
+  editCardSlice,
 } from "../../src/client/toolview.js";
+import { PRESENTATION_META_VERSION } from "../../src/presentation-meta.js";
+import type { EditRow, DiffHunk } from "../../src/presentation-meta.js";
 
-const META_MARKER = { version: 1, kind: "diff" };
+const META_MARKER = {
+  version: PRESENTATION_META_VERSION,
+  kind: "diff",
+  dryRun: false,
+  warnings: { count: 0, codes: [] },
+};
 
-function editMeta(diffs: unknown[], kind: unknown = "diff", version: unknown = 1): unknown {
-  return { diffs, presentationMeta: { version, kind } };
+function editMeta(
+  diffs: unknown[],
+  kind: unknown = "diff",
+  version: unknown = PRESENTATION_META_VERSION,
+): unknown {
+  return { diffs, presentationMeta: { ...META_MARKER, version, kind } };
 }
 
-const ONE_HUNK = [{ path: "src/a.ts", oldText: "old\n", newText: "new\n" }];
+function rowsOf(marker: EditRow["marker"], count: number): EditRow[] {
+  return Array.from({ length: count }, (_, index) => ({
+    marker,
+    anchor: "Kd4m",
+    text: `line ${index + 1}`,
+  }));
+}
 
-describe("edit toolview card model (#247)", () => {
+const ONE_HUNK: DiffHunk[] = [
+  {
+    path: "src/a.ts",
+    absolutePath: "/repo/src/a.ts",
+    oldText: "old\n",
+    newText: "new\n",
+    rows: [
+      { marker: "-", anchor: "Kd4m", text: "old" },
+      { marker: "+", anchor: "Rq7x", text: "new" },
+    ],
+    added: 1,
+    removed: 1,
+  },
+];
+
+const TWO_HUNKS: DiffHunk[] = [
+  {
+    path: "src/a.ts",
+    absolutePath: "/repo/src/a.ts",
+    oldText: "a\nb\n",
+    newText: "a\nc\n",
+    rows: [
+      { marker: " ", anchor: "Kd4m", text: "a" },
+      { marker: "-", anchor: "Qz9t", text: "b" },
+      { marker: "+", anchor: "Rq7x", text: "c" },
+    ],
+    added: 1,
+    removed: 1,
+  },
+  {
+    path: "src/b.ts",
+    absolutePath: "/repo/src/b.ts",
+    oldText: null,
+    newText: "created\n",
+    rows: [{ marker: "+", anchor: "Vt2n", text: "created" }],
+    added: 1,
+    removed: 0,
+  },
+];
+
+describe("edit toolview card model (#247, #280)", () => {
   it("registers the wire tool name with a lower shadowing priority", () => {
     expect(EDIT_TOOLVIEW_KEY).toBe("edit");
     expect(EDIT_TOOLVIEW_PRIORITY).toBe(-1);
@@ -45,27 +104,103 @@ describe("edit toolview card model (#247)", () => {
     expect(editCardModel(meta, "details")?.maxLines).toBe(16);
   });
 
-  it("maps the persisted diffs through unchanged", () => {
-    const diffs = [
-      { path: "src/a.ts", oldText: "a\nb\n", newText: "a\nc\n" },
-      { path: "src/b.ts", oldText: null, newText: "created\n" },
-    ];
-    expect(editCardModel(editMeta(diffs))?.diffs).toEqual(diffs);
+  it("starts the composed row collapsed", () => {
+    expect(EDIT_CARD_DEFAULT_OPEN).toBe(false);
   });
 
-  it("passes an over-budget hunk through untouched so the host's Myers-256 fallback owns it", () => {
+  it("draws one unhidden section and a path summary for a single-file edit", () => {
+    const model = editCardModel(editMeta(ONE_HUNK));
+    expect(model?.summary).toEqual({
+      path: "src/a.ts",
+      fileCount: 1,
+      added: 1,
+      removed: 1,
+    });
+    expect(model?.sections).toHaveLength(1);
+    expect(model?.sections[0]?.showHeader, "one file: the row title already names it").toBe(false);
+    expect(model?.sections[0]?.path).toBe("src/a.ts");
+    expect(model?.sections[0]?.absolutePath).toBe("/repo/src/a.ts");
+    expect(model?.sections[0]?.rows).toEqual(ONE_HUNK[0]?.rows);
+  });
+
+  it("draws a file-count summary and a headed section per file for a multi-file edit", () => {
+    const model = editCardModel(editMeta(TWO_HUNKS));
+    expect(model?.summary).toEqual({ fileCount: 2 });
+    expect(model?.summary).not.toHaveProperty("added");
+    expect(model?.summary).not.toHaveProperty("removed");
+    expect(model?.summary).not.toHaveProperty("path");
+    expect(model?.sections).toHaveLength(2);
+    for (const section of model?.sections ?? []) {
+      expect(section.showHeader).toBe(true);
+    }
+    expect(model?.sections.map((section) => section.path)).toEqual(["src/a.ts", "src/b.ts"]);
+    expect(model?.sections.map((section) => [section.added, section.removed])).toEqual([
+      [1, 1],
+      [1, 0],
+    ]);
+    expect(model?.sections[1]?.rows).toEqual(TWO_HUNKS[1]?.rows);
+  });
+
+  it("passes a server fold row through the model unchanged", () => {
+    const hunks: DiffHunk[] = [
+      {
+        path: "src/big.ts",
+        absolutePath: "/repo/src/big.ts",
+        oldText: "a\nb\nc\n",
+        newText: "a\nc\n",
+        rows: [
+          { marker: " ", anchor: "Kd4m", text: "a" },
+          { marker: "fold", text: " - ... [12 lines deleted] ..." },
+          { marker: " ", anchor: "Vt2n", text: "c" },
+        ],
+        added: 0,
+        removed: 1,
+      },
+    ];
+    expect(editCardModel(editMeta(hunks))?.sections[0]?.rows).toEqual(hunks[0]?.rows);
+  });
+
+  it("passes an over-budget hunk through untouched so the server's fold rows own it", () => {
     const oldText = Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\n");
     const newText = Array.from({ length: 300 }, (_, i) => `LINE ${i}`).join("\n");
-    const diffs = [{ path: "src/big.ts", oldText, newText }];
+    const diffs: DiffHunk[] = [
+      {
+        path: "src/big.ts",
+        absolutePath: "/repo/src/big.ts",
+        oldText,
+        newText,
+        rows: [{ marker: "fold", text: " ..." }],
+        added: 300,
+        removed: 300,
+      },
+    ];
     const model = editCardModel(editMeta(diffs));
-    expect(model?.diffs, "the card never re-diffs or re-tunes maxEditLength").toEqual(diffs);
-    expect(model?.diffs[0]?.oldText).toBe(oldText);
-    expect(model?.diffs[0]?.newText).toBe(newText);
+    expect(model?.sections[0]?.rows, "the card never re-diffs or re-tunes maxEditLength").toEqual(
+      diffs[0]?.rows,
+    );
+    expect(model?.summary.added).toBe(300);
   });
 
   it("accepts the null-oldText create arm", () => {
-    const diffs = [{ path: "src/new.ts", oldText: null, newText: "hello\n" }];
-    expect(editCardModel(editMeta(diffs))?.diffs).toEqual(diffs);
+    const diffs: DiffHunk[] = [
+      {
+        path: "src/new.ts",
+        absolutePath: "/repo/src/new.ts",
+        oldText: null,
+        newText: "hello\n",
+        rows: [{ marker: "+", anchor: "Vt2n", text: "hello" }],
+        added: 1,
+        removed: 0,
+      },
+    ];
+    const model = editCardModel(editMeta(diffs));
+    expect(model?.sections[0]?.rows).toEqual(diffs[0]?.rows);
+    expect(model?.summary).toEqual({
+      path: "src/new.ts",
+      fileCount: 1,
+      added: 1,
+      removed: 0,
+    });
     expect(declinesEditCard(editMeta(diffs))).toBe(false);
   });
 
@@ -77,8 +212,9 @@ describe("edit toolview card model (#247)", () => {
 
   it("declines unknown/future versions and malformed metadata without throwing", () => {
     const inputs: unknown[] = [
-      editMeta(ONE_HUNK, "diff", 2),
-      editMeta(ONE_HUNK, "read", 1),
+      editMeta(ONE_HUNK, "diff", 1),
+      editMeta(ONE_HUNK, "diff", 3),
+      editMeta(ONE_HUNK, "read"),
       {},
       null,
       undefined,
@@ -86,8 +222,10 @@ describe("edit toolview card model (#247)", () => {
       "diff",
       { diffs: ONE_HUNK },
       { presentationMeta: META_MARKER },
-      { diffs: [{ path: 1, oldText: null, newText: "x" }], presentationMeta: META_MARKER },
-      { diffs: [{ path: "a", oldText: 5, newText: "x" }], presentationMeta: META_MARKER },
+      { diffs: [{ ...ONE_HUNK[0], path: 1 }], presentationMeta: META_MARKER },
+      { diffs: [{ ...ONE_HUNK[0], oldText: 5 }], presentationMeta: META_MARKER },
+      { diffs: [{ ...ONE_HUNK[0], rows: "no" }], presentationMeta: META_MARKER },
+      { diffs: [ONE_HUNK[0]], presentationMeta: { ...META_MARKER, dryRun: "no" } },
     ];
     for (const input of inputs) {
       expect(() => editCardModel(input)).not.toThrow();
@@ -97,21 +235,34 @@ describe("edit toolview card model (#247)", () => {
     }
     expect(declinesEditCard(42)).toBe(true);
   });
+});
 
-  it("ships complete render-site labels", () => {
-    const required = [
-      EDIT_DIFF_LABELS.codeLabel,
-      EDIT_DIFF_LABELS.wrapLabel,
-      EDIT_DIFF_LABELS.unwrapLabel,
-      EDIT_DIFF_LABELS.copy,
-      EDIT_DIFF_LABELS.copied,
-      EDIT_DIFF_LABELS.collapseAria,
-      EDIT_DIFF_LABELS.expandAria(3),
-      EDIT_DIFF_LABELS.collapse,
-      EDIT_DIFF_LABELS.expand(3),
-    ];
-    for (const label of required) expect(label.length).toBeGreaterThan(0);
-    expect(EDIT_DIFF_LABELS.expand(3)).toContain("3");
-    expect(EDIT_DIFF_LABELS.expandAria(3)).toContain("3");
+describe("edit toolview line clamp (#280)", () => {
+  it("folds the middle of an over-cap file and keeps both ends", () => {
+    const rows = rowsOf(" ", 21);
+    const slice = editCardSlice(rows, 9);
+    expect(slice.head).toEqual(rows.slice(0, 5));
+    expect(slice.tail).toEqual(rows.slice(17));
+    expect(slice.head).toHaveLength(5);
+    expect(slice.tail).toHaveLength(4);
+    expect(slice.fold).toBe("Show 12 more diff lines (lines 6–17)");
+  });
+
+  it("returns every row and no fold at or under the cap", () => {
+    for (const count of [1, 8, 9]) {
+      const rows = rowsOf("+", count);
+      const slice = editCardSlice(rows, 9);
+      expect(slice.head).toEqual(rows);
+      expect(slice.tail).toEqual([]);
+      expect(slice.fold).toBeUndefined();
+    }
+  });
+
+  it("returns every row when the cap cannot hold both ends", () => {
+    const rows = rowsOf("-", 21);
+    const slice = editCardSlice(rows, 1);
+    expect(slice.head).toEqual(rows);
+    expect(slice.tail).toEqual([]);
+    expect(slice.fold).toBeUndefined();
   });
 });

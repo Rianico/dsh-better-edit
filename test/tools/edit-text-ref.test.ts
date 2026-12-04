@@ -11,6 +11,7 @@ import {
   getText,
   makeExec,
   makeTestSandbox,
+  servedDiffBlocks,
   setupIntegrationTest,
   withTempBytes,
   withTempFile,
@@ -314,11 +315,28 @@ describe("text_ref engine — same-file copy", () => {
       };
       const value = await edit.execute(args, execFor(args));
       const projected = edit.output.presentationMeta(args, value);
+      const [block, ...rest] = servedDiffBlocks(value.text);
+      expect(rest, "one file, one served block").toEqual([]);
+      expect(block!.path).toBe("copy-card.txt");
       expect(narrowEditPresentation(projected)).toEqual({
-        diffs: [{ path: "copy-card.txt", oldText: "a\nb\nc\n", newText: "a\nb\na\nb\n" }],
-        presentationMeta: { version: PRESENTATION_META_VERSION, kind: "diff" },
+        diffs: [
+          {
+            path: "copy-card.txt",
+            absolutePath: expect.stringMatching(/\/copy-card\.txt$/),
+            oldText: "a\nb\nc\n",
+            newText: "a\nb\na\nb\n",
+            rows: block!.rows,
+            added: 2,
+            removed: 1,
+          },
+        ],
+        presentationMeta: {
+          version: PRESENTATION_META_VERSION,
+          kind: "diff",
+          dryRun: false,
+          warnings: { count: 0, codes: [] },
+        },
       });
-      expect(PRESENTATION_META_VERSION).toBe(1);
       const replayed = JSON.parse(JSON.stringify(projected));
       expect(narrowEditPresentation(replayed)).toEqual(narrowEditPresentation(projected));
     });
@@ -415,12 +433,18 @@ describe("text_ref engine — same-file copy", () => {
       };
       const value = await edit.execute(args, execFor(args));
       const projected = edit.output.presentationMeta(args, value);
+      const [block, ...rest] = servedDiffBlocks(value.text);
+      expect(rest, "two edits in one file still carry one served block").toEqual([]);
       const narrowed = narrowEditPresentation(projected);
       expect(narrowed?.diffs).toHaveLength(1);
       expect(narrowed?.diffs[0]).toEqual({
         path: "copy-two.txt",
+        absolutePath: expect.stringMatching(/\/copy-two\.txt$/),
         oldText: "a\nb\nc\nd\n",
         newText: "a\nb\nb\na\n",
+        rows: block!.rows,
+        added: 2,
+        removed: 2,
       });
     });
   });

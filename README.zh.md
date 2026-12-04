@@ -346,6 +346,8 @@ dsh 的工具注册表按作用域解析：agent 看到的是 `agent → preset 
 
 `str_replace_editor` 遮蔽遵循同一条规则：仅当 preset 自身组合了该内置工具时才会注册，因此随附 preset 中没有这个工具（见[工具](#工具)）。
 
+在 dsh Web 客户端中，`edit`/`read` 的结果会通过键控的 `tool.call.toolview` 槽位替换宿主行，渲染为内联卡片。`edit` 行默认折叠，摘要行显示 `Edit` · 路径 chip · `+N −M`；展开后显示模型实际收到的带锚点行，多文件调用按文件分成独立小节并各自显示 `+N −M`。dry run 会显示 `dry run` chip、虚线边框和 `would be +N −M`；带警告的结果显示数量 chip，其标题列出 `[W_*]` 代码；被拒绝的编辑显示 `refused` 行，包含工具给出的精确 `[E_*]` 代码、`nothing written`（仅当工具如此声明）以及工具的原始文本。`read` 继续使用宿主的 `ReadBlock`。卡片仅由持久化的结果元数据推导，因此冷回放会渲染出相同的卡片；浏览器 bundle（`lib/client.js`）由 `pnpm run build` 构建，React 与宿主 UI primitives 由宿主提供。语法高亮属于宿主 primitive 的职责，卡片不提供。
+
 ## 存储
 
 哈希快照、已提供状态行与撤销历史存放在一个 SQLite 库中——**默认 central**（`$DSH_HOME/plugins/dsh-better-edit/runtime/<name>-<hash8>/hash-store.sqlite`，可通过 `ls` 查看，带 `.wsPath` 旁路文件）。旧的同址 `<workspace>/.dsh_better_edit/` 仍可通过 `config.yaml` 中 `storeDir: workspace` 启用，并在首次以 central 打开时一次性拷贝。不同工作区的并行会话各自持有独立的库（会话 cwd 会随每次工具调用传递），因此一个项目的锚点与撤销历史不会泄漏到另一个项目。在工具调用之外（测试、预览）会回退到共享的 DeepSeek Harness 主目录（`$DSH_HOME/plugins/dsh-better-edit/hash-store.sqlite`）。

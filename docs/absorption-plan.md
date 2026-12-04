@@ -327,6 +327,18 @@ Cursor UNCHANGED (`0b1934c`); `a14fbc7` is a targeted port outside the absorbed 
 
 Cursor UNCHANGED (`0b1934c`).
 
+## Targeted fix 2026-12-04 — `edit` prompt redundancy trim
+
+**Basis:** operator review of the shipped `edit` prompt after E4. Two statements were redundant: the `[USER]` audience was described as "human-only" (the audience split already reads as informational for a model that has the `[TO MODEL]` line, and the #55 hardening pin only needs the token named), and the echoed-rows bullet repeated what the refusal text itself says — the `E_STALE_RANGE`/`E_UNSERVED_RANGE` row echo is described in the refusal the model is reading at that moment, and the "rows are recorded as served, so retry" instruction travels with it.
+
+**What changed.** `EDIT_DESCRIPTION` drops "`[USER]` is human-only" and keeps the token as informational; the `[TO MODEL]` bullet is unchanged apart from that clause; the `E_STALE_ANCHOR` / echoed-rows bullet is deleted (13 bullets, was 14). A `replace_with` refusal no longer restates the item shape the description already shows, which keeps the description under its 800-character pin (786).
+
+**Seed ledger.** v1.8.0 body: hash `44cea6e334bb32454b0cc0d0559c21dc48a5555329f3978dad2acf66bd336526` (regenerated in place by #275 from `86132db6…` after the retired payload spellings left the live body) with fixture `test/fixtures/guidance-seeds/v1.8.0/edit.md`; `test/guidance-prompt-parity.test.ts` checks the live body against v1.8.0 and the retired v1.7.0 body `6c78bfa1…` as `refresh`. ADR-0052 §6 counts are 24 identities / 24 fixtures / 16 `edit.md` versions after the #275 merge.
+
+**Divergence.** D-34 (the E4 text-rule row) carries the trim: the rule is unchanged, only the framing above it.
+
+Cursor UNCHANGED (`0b1934c`).
+
 ## Targeted port 2026-11-28 — lane `anchor4` (4-char file-scoped anchors, #240–#243)
 
 **Basis:** `pi-better-edit@e23af4a0` (`feat(hashline): adopt 4-char anchors for tokenizer-stable references`, 2026-10-04) and `pi-better-edit@f58a7483` (`feat(hashline): adopt 4-char anchors and path-scoped derivation (#49)`, 2026-10-05). This is a **targeted port outside the absorbed cursor**: the cursor stays `0b1934ccd39dbabcb97ea9957e84b08d730391e7`, and no range beyond the four tickets below is claimed.
@@ -443,7 +455,7 @@ Cursor UNCHANGED (`0b1934c`).
 
 **ADR.** No amendment: the new tier adds a disjoint sibling predicate and changes no documented shape predicate (ADR-0022 §FU-5 documents the two existing tiers; ADR-0014's audience rule already covers a `MODEL` warning carrying a remedy).
 
-**Seed ledger.** v1.7.0 body: the E4 guidance update added the hash to `EDIT_HISTORY` with fixture `test/fixtures/guidance-seeds/v1.7.0/edit.md`; that hash was regenerated in place under #275 to `8702f0f3b08b8a5ddb5a91aef1d1f3a602e53837a45f701b8831f4e00cb8718c` (the old unreleased body was dropped, not double-labelled); parity re-pinned (`test/guidance-prompt-parity.test.ts` checks the live body against v1.7.0, the new refusal sentence, and the retired v1.6.0 body `e5f802e7…` as `refresh`).
+**Seed ledger.** v1.7.0 body: the E4 guidance update added the hash to `EDIT_HISTORY` with fixture `test/fixtures/guidance-seeds/v1.7.0/edit.md`; main also added the unreleased v1.8.0 body. The branch briefly regenerated the v1.7.0 hash in place under #275, but the main sync reverted that fixture, so v1.7.0 keeps `6c78bfa1…` as main recorded it and the regenerated-in-place identity is v1.8.0 instead (ADR-0052 §(d)). Parity re-pinned (`test/guidance-prompt-parity.test.ts` checks the live body against v1.8.0, the new refusal sentence, and the retired v1.6.0 body `e5f802e7…` as `refresh`).
 
 **Gate.** `npx vitest run test/guidance-prompt-parity.test.ts test/guidance-seed-history.test.ts` exit 0; `pnpm run typecheck && pnpm test && pnpm run build` exit 0; `python3 scripts/changelog-gate.py ticket` exit 0, `ledger` exit 1 (deferred stamp — the new entry is deliberately unstamped in-lane, `pr-land` stamps `(#PR)`; never force green).
 

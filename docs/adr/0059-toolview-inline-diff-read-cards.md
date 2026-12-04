@@ -119,6 +119,35 @@ making old records safe.
   ran on 2026-11-30 (see the checklist's "Live verification (pinned `0.2.1-rc.2`)"), so no
   screenshot claim is outstanding for this lane.
 
+## Amendment 2026-12-03 — composed row, anchored rows, state chips (#279–#282)
+
+B1's atom choice still holds for the row chrome; its "render only `DiffBlock`" reading does not.
+
+- **What still holds.** Metadata is persisted on the canonical value and narrowed defensively on
+  replay; the keyed slot and the `-1` shadow ranks are unchanged; `presentationMeta` stays the one
+  version owner; `read` still renders the host `ReadBlock`; there is no `presentResult`/`presentCall`,
+  no bundled theme, and no second build; the cold-replay decline rule is intact.
+- **What changed.** The `edit` row is composed from the host `DisclosureRow` atom (the same atom the
+  host's own `ToolRow` wraps) plus `PathLabel` for the path chip. The expanded body renders the
+  server's v2 `rows` verbatim (`marker` + 4 anchor chars + `│` + content); it does not diff, hash or
+  re-derive anchors in the browser. A single-file row is collapsed by default with a summary line;
+  a multi-file call renders one section per file with its own `+N −M`; a dry run adds a `dry run`
+  chip, a dashed frame and `would be +N −M`; warnings add a count chip whose title lists the `[W_*]`
+  codes; an `[E_*]` refusal draws a typed row (`refused`, the exact code, `nothing written` when the
+  tool said so) over the tool's own text.
+- **Why `DiffBlock` no longer renders the edit body.** Anchored rows are the point of the card, and
+  `DiffBlockProps` accepts only `oldText`/`newText` — it cannot draw the anchor gutter, and it always
+  draws its own path header inside the body. Moving the path out into a chip therefore forced the
+  move off `DiffBlock`. This is a thin renderer over server-produced rows, not a second diff engine:
+  no client-side diffing or hashing, no syntax highlighting, no theme.
+- **Accepted limit: no `lang`.** `DiffBlockProps` has no `lang` (only `ReadBlockProps` does), and the
+  row renderer deliberately carries no highlighter. Syntax colouring stays host-owned and out of
+  scope; a plugin highlighter would reopen B1's "host atoms only" for no model-facing gain.
+- **Extern evidence.** `DisclosureRow`, `PathLabel` and `IconEditOutlineRegular` were verified against
+  `@deepseek-ai/dsh-client-ui-primitives@0.2.1-rc.2` (tarball sha256
+  `576dc4a46ed55db70ae45b4b956e0d886a5700da32aeaed5bafb478f043f59ff`); the type shim carries the
+  citation.
+
 ## References
 
 - #245 — the B1 spec; #246 (metadata), #247 (edit row + scaffold), #248 (read row), #249 (this

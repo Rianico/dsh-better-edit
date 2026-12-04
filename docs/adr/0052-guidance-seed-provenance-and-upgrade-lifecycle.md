@@ -79,13 +79,13 @@ gates an immediate body write (the pre-#206 named helper is now inline in the ma
 the healed file is recorded.
 
 **6. The historical ledger makes an old seed recognizable.** `KNOWN_HISTORICAL_SEEDS` holds 12
-`<preset>/<file>` keys backed by 23 distinct seed identities rendered from first-tag fixtures
-`v0.3.1 … v2.0.0`: `edit.md` has 15 versions (first tags `v0.3.1`, `v0.5.0`, `v0.7.0`, `v0.8.0`,
+`<preset>/<file>` keys backed by 24 distinct seed identities rendered from first-tag fixtures
+`v0.3.1 … v2.0.0`: `edit.md` has 16 versions (first tags `v0.3.1`, `v0.5.0`, `v0.7.0`, `v0.8.0`,
 `v1.0.0`, `v1.1.0`, `v1.2.4`, `v1.2.7`, `v1.3.0`, `v1.3.1`, `v1.4.0`, `v1.5.0`, `v1.6.0`, `v1.7.0`,
-`v2.0.0`), `read.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.7`), and
+`v1.8.0`, `v2.0.0`), `read.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.7`), and
 `undo_last_edit.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.4`). Bodies were preset-independent at
 every tag, so all four presets share each file's array. Fixtures live at
-`test/fixtures/guidance-seeds/<first-tag>/<file>` (23 files);
+`test/fixtures/guidance-seeds/<first-tag>/<file>` (24 files);
 `test/guidance-seed-history.test.ts` re-hashes them and fails on drift in both directions (an
 orphan ledger hash, or a fixture no preset lists). Provenance method: render each tag's own
 `src/prompts.ts` + `src/guidance/resolve.ts` values into the seeded content, project, hash. Those
@@ -223,7 +223,7 @@ and its #116 amendment only gains a pointer to this record.
 
 **(c) The reported `f3d4890…` hash is NOT allowlisted.** It is absent from the ledger, and no published
 tarball in `0.3.1 … 1.4.0` renders it. The earlier `0.2.1`, `0.2.2`, and `0.3.0` packages seed a
-different pre-ledger `edit.md` (`e580f4a6…`), absent from the 23-hash ledger and tracked by issue #288.
+different pre-ledger `edit.md` (`e580f4a6…`), absent from the 24-hash ledger and tracked by issue #288.
 The evidence is scoped to published packages in this range, not every tag or object: every version npm
 published from `0.3.1` through `1.4.0` (27 tarballs, `0.4.0-rc.1` included) was fetched with `npm pack`
 and its `edit.md` identity recomputed from its own compiled defaults — the packaged materializer for
@@ -239,8 +239,9 @@ reporter's confirmation that it was a shipped seed (issue #275 AC6). The ask is 
 <https://github.com/Rianico/dsh-better-edit/issues/275#issuecomment-7418776666>; AC6 stays open until the
 reporter answers, and no further in-lane comment is posted.
 
-**(d) The pre-#275 v1.7.0 body was replaced in place, not kept as a second label.** That body's earlier
-hash `6c78bfa…` was regenerated to `8702f0f3…` under #275 instead of being added beside it: the body
-first shipped on `main` after `v1.4.0` and never reached a published package (npm latest is 1.4.0), so
-no install can hold it and the ledger keeps no orphan entry by design; §6's label list is unchanged
-and `src/guidance/seed-history.ts` carries the surviving hash.
+**(d) The unreleased v1.8.0 identity was regenerated in place, not kept as a second label.** The
+v1.8.0 body first shipped on `main` after `v1.4.0` and never reached a published package (npm latest is
+1.4.0), so no install can hold its pre-#275 identity; after #275 removed the retired payload spellings
+from the live body, that identity moved from `86132db6…` to `44cea6e3…` in place and §6's label list
+gained `v1.8.0`. The `v1.7.0` body keeps `6c78bfa…` exactly as main recorded it, and the branch's
+earlier in-place v1.7.0 regeneration (`8702f0f3…`) is reverted together with that fixture.
