@@ -988,6 +988,44 @@ export function formatReadWarning<K extends ReadWarningCode>(
 export const PROMPT_DIVERGED_NOTICE = `[USER] [W_PROMPT_DIVERGED]\nLocal guidance differs from the plugin defaults: follow it for style, but the live tool schema wins on any contradiction (HASH anchors are ${ANCHOR_WIDTH}-char; items take text or text_ref plus optional at) — refresh or delete this file to drop this notice.`;
 
 /**
+/**
+ * The width a guidance line claims for HASH anchors, normalized to `N-char`,
+ * or `undefined` when no line that names a hash or anchor contradicts the live
+ * width. Only a width phrase attached to the anchor vocabulary counts, so a
+ * character count on the same line ("hash prefix (8 chars)") cannot mask the
+ * claim the footer is meant to name (#275).
+ */
+const ANCHOR_WIDTH_CLAIM_PATTERNS: readonly RegExp[] = [
+  /\b(\d+)[-\s]chars?\s+(?:HASH|anchor)/i,
+  /\bbare\s+(\d+)[-\s]chars?\b/i,
+  /\b(\d+)[-\s]chars?\s+before\b/i,
+  /(?:HASH|anchor)s?\s+are\s+(\d+)[-\s]chars?\b/i,
+];
+
+function retiredAnchorWidthClaim(text: string): string | undefined {
+  for (const line of text.split("\n")) {
+    if (!/hash|anchor/i.test(line)) continue;
+    for (const pattern of ANCHOR_WIDTH_CLAIM_PATTERNS) {
+      const match = pattern.exec(line);
+      const claimed = match?.[1];
+      if (claimed !== undefined && claimed !== String(ANCHOR_WIDTH)) return `${claimed}-char`;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The two-line footer for a diverged override. A retired width claim gets a
+ * line-2 clause naming that claim and the live width; everything else gets the
+ * generic schema-wins clause.
+ */
+export function promptDivergedNotice(overrideText: string): string {
+  const claim = retiredAnchorWidthClaim(overrideText);
+  if (claim === undefined) return PROMPT_DIVERGED_NOTICE;
+  return `[USER] [W_PROMPT_DIVERGED]\nLocal guidance differs from the plugin defaults: follow it for style, but the live tool schema wins on the anchor width — the file claims ${claim} HASH anchors while the live schema serves ${ANCHOR_WIDTH}-char; refresh or delete this file to drop this notice.`;
+}
+
+/**
  * SAFETY: the sole composer of `[TO <AUDIENCE>] [<E_CODE>]` prefixes for errors.
  * `DomainError` delegates here, so header construction has exactly one site.
  */

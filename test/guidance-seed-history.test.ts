@@ -124,4 +124,12 @@ describe("guidance seed history — ledger", () => {
       }
     }
   });
+  // TODO(#275): AC6 — f3d4890… stays out until ADR-0052 §(c) records the reporter's confirmation.
+  it("keeps the unverified f3d4890… report out of every preset array", () => {
+    for (const [key, hashes] of Object.entries(KNOWN_HISTORICAL_SEEDS)) {
+      for (const hash of hashes) {
+        expect(hash.startsWith("f3d4890"), `${key}: ${hash}`).toBe(false);
+      }
+    }
+  });
 });

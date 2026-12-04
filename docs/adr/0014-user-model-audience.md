@@ -84,3 +84,4 @@ headerless notice strings appended outside the registry are a separate follow-up
   `tsc` without one) and refuses a `USER`-routed warning whose text matches the
   model-directed vocabulary; a planted retired `W_NOOP` line proves the predicate
   fires.
+- **Pointer:** the prompt-tier `[USER] [W_PROMPT_DIVERGED]` guidance footer rides this rule; [ADR-0052](0052-guidance-seed-provenance-and-upgrade-lifecycle.md) §(b) records why "the live tool schema wins" requests no model act.

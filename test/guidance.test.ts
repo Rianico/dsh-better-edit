@@ -72,6 +72,12 @@ const DIVERGED_NOTICE = [
   `Local guidance differs from the plugin defaults: follow it for style, but the live tool schema wins on any contradiction (HASH anchors are ${HASH_LEN}-char; items take text or text_ref plus optional at) — refresh or delete this file to drop this notice.`,
 ].join("\n");
 
+/** The divergence notice for an override that claims a retired anchor width. */
+const WIDTH_CONTRADICTION_NOTICE = [
+  "[USER] [W_PROMPT_DIVERGED]",
+  `Local guidance differs from the plugin defaults: follow it for style, but the live tool schema wins on the anchor width — the file claims 3-char HASH anchors while the live schema serves ${HASH_LEN}-char; refresh or delete this file to drop this notice.`,
+].join("\n");
+
 /** Assert `text` carries the divergence notice at its very end. */
 function expectDivergenceNotice(text: string): void {
   expect(text).toContain("[USER] [W_PROMPT_DIVERGED]");
@@ -79,6 +85,16 @@ function expectDivergenceNotice(text: string): void {
   expect(text).toContain("the live tool schema wins");
   expect(text).toContain("refresh or delete this file");
   expect(text.endsWith(`\n\n${DIVERGED_NOTICE}`)).toBe(true);
+}
+
+/** Assert `text` carries the width-contradiction footer at its very end, on two lines. */
+function expectWidthContradictionNotice(text: string): void {
+  expect(text).toContain("the live tool schema wins");
+  expect(text).toContain(`serves ${HASH_LEN}-char`);
+  expect(text).toContain("the file claims 3-char HASH anchors");
+  expect(text).toContain("refresh or delete this file");
+  expect(text.endsWith(`\n\n${WIDTH_CONTRADICTION_NOTICE}`)).toBe(true);
+  expect(WIDTH_CONTRADICTION_NOTICE.split("\n")).toHaveLength(2);
 }
 
 function requireSection(
@@ -506,8 +522,55 @@ describe("resolveSection", () => {
       });
       expect(resolved.text).toContain("[USER] [W_PROMPT_DIVERGED]");
       expect(resolved.text).toContain("Local guidance differs");
-      expect(resolved.text).toContain(`HASH anchors are ${HASH_LEN}-char`);
+      expectWidthContradictionNotice(resolved.text);
+    });
+  });
+
+  it.each(["3-char", "3 chars"])(
+    "names a retired `%s` anchor-width claim and the live width",
+    async (claim) => {
+      await withHome(async (home) => {
+        await writeSection(home, "standard", "edit.md", `Copy the bare ${claim} anchor from read.`);
+        const resolved = await resolveSection("tool:edit", {
+          presetId: "standard",
+          homeDir: home,
+        });
+        expect(resolved.text).toContain(`Copy the bare ${claim} anchor`);
+        expect(resolved.text).not.toContain("items take text or text_ref");
+        expectWidthContradictionNotice(resolved.text);
+      });
+    },
+  );
+
+  it("ignores a character count that is not an anchor-width claim", async () => {
+    await withHome(async (home) => {
+      await writeSection(
+        home,
+        "standard",
+        "edit.md",
+        "Compare the hash prefix (8 chars) against the diff.",
+      );
+      const resolved = await resolveSection("tool:edit", {
+        presetId: "standard",
+        homeDir: home,
+      });
       expectDivergenceNotice(resolved.text);
+    });
+  });
+
+  it("names the anchor-width claim when an unrelated count precedes it", async () => {
+    await withHome(async (home) => {
+      await writeSection(
+        home,
+        "standard",
+        "edit.md",
+        "Compare the hash prefix (8 chars) against the diff.\nUse the bare 3-char anchor for edits.",
+      );
+      const resolved = await resolveSection("tool:edit", {
+        presetId: "standard",
+        homeDir: home,
+      });
+      expectWidthContradictionNotice(resolved.text);
     });
   });
 });

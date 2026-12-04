@@ -8,7 +8,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { PROMPT_DIVERGED_NOTICE } from "../domain-errors.js";
+import { promptDivergedNotice } from "../domain-errors.js";
 import { EDIT_GUIDANCE, READ_GUIDANCE, UNDO_GUIDANCE, type ToolGuidance } from "../prompts.js";
 import { errCode } from "../utils.js";
 import { isBlankOverride, parseSectionFile } from "./parse.js";
@@ -115,7 +115,7 @@ export interface GuidanceResolution {
  * to the compiled default and reports itself; any other read error propagates.
  *
  * A local override whose text differs from the compiled default body gets the
- * `PROMPT_DIVERGED_NOTICE` footer. Its `[USER]` prefix is deliberate (issue
+ * `promptDivergedNotice` footer. Its `[USER]` prefix is deliberate (issue
  * #177): the notice is human-visible AND settles precedence for the model — local
  * prose wins on style, the live tool schema wins on a contradiction — an intentional
  * exception to ADR-0014's `[USER]`-is-human-only convention, for its ADR follow-up.
@@ -152,7 +152,7 @@ export async function resolveSection(
     }
     return {
       order,
-      text: `${parsed.text.replace(/[\r\n]+$/, "")}\n\n${PROMPT_DIVERGED_NOTICE}`,
+      text: `${parsed.text.replace(/[\r\n]+$/, "")}\n\n${promptDivergedNotice(parsed.text)}`,
     };
   }
   return { order: defaultOrder, text: section.renderDefault() };
