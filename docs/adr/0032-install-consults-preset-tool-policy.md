@@ -1,9 +1,11 @@
 # ADR-0032 — The install consults the composed preset's own tool policy
 
-Status: Accepted (fix for #110, lane `i110`). Renumbered from 0031 to 0032 after #117 landed a different ADR-0031 while this branch was in flight.
+Status: Accepted (fix for #110, lane `i110`). Renumbered from 0031 to 0032 after #117 landed a different ADR-0031 while this branch was in flight. Amended 2026-12-05 for #276 (decisions 10-12).
 Downstream records: `src/preset-toolset.ts` (`HashlineToolset`, `toolsetFor`,
 `sectionsForToolset`, `resolveToolset`), `src/index.ts` (`installAgentTools`), `src/self-heal.ts`
-(the heal set is the installed set), `test/core/preset-tools-gate.test.ts` (the pins).
+(the heal set is the installed set), `src/preset-guard.ts` (the claim gate), `src/reclaim.ts`
+(the host replace seam), `test/core/preset-tools-gate.test.ts` (the install pins),
+`test/core/preset-guard.test.ts` (the gate and the real-host dispatch pin).
 Upstream: none — `pi-better-edit` has no preset layer, so this decision is downstream-only and
 moves no sync cursor.
 
@@ -58,12 +60,61 @@ install time would be defeated on the next registry change.
    `edit` or `str_replace_editor`, and the two sets cannot drift apart.
 9. **Fail-open on the lease.** A failed `acquireScope` release warns and does not change the
    probe's answer — the scope read has already happened.
+10. **Mutating tools are claimed synchronously, then reconciled.** `installAgentTools` builds and
+    registers `read`, `edit`, `str_replace_editor` and `undo_last_edit` before it awaits the probe,
+    because the first composed schema must describe the dispatch target. The `agent/created` turn
+    owns that registration; the probe then settles each claim.
+11. **Each claimed mutating definition carries a fail-closed execution guard.** The guard's `execute` throws
+    the policy refusal the host materializes as a tool error. A `pending` claim refuses until the
+    probe settles, and only then is a retry meaningful — the guard arms no timer, so a scope read
+    that never settles keeps refusing. A **declined claim refuses for the session**: the message is
+    terminal, not retryable, and reconcile removes the definition. The guard wraps only the owned
+    definition the install registered, so a declined name resolves the preset's built-in untouched.
+12. **Self-heal replaces in the noticing turn, retries on a timer, and backs off instead of
+    disabling.** A watched definition is restored with the host's in-place replace when the
+    registry exposes one and the installed identity verifies, else with one synchronous
+    `reclaimToolEntry` + `register` in the same `tools/change` turn; nested events coalesce. A
+    refused registration restores the previous definition only when the name is otherwise empty.
+    An admitted heal doubles a capped backoff and, while any watched name is still missing,
+    schedules the next attempt with one timer; a suppressed attempt arms that same timer, and it
+    is cleared on any admitted heal and on dispose. The backoff resets once a stable window has
+    passed since the last heal attempt, and every transition or suppressed attempt emits one
+    final-state line naming the active tool. The watched set is the installed set,
+    `undo_last_edit` included.
 
 ## Consequences
 
-- A read-only preset now sees exactly the hashline `read`. A `read`+`write` preset sees only
-  `read` plus the write hook. A `read`+`edit` preset sees `read`, `edit` and `undo_last_edit`.
-  Preset-free compositions and hosts without the preset service keep all four tools.
+- After the probe settles, a read-only preset sees exactly the hashline `read`. A `read`+`write`
+  preset sees only `read` plus the write hook. A `read`+`edit` preset sees `read`, `edit` and
+  `undo_last_edit`. Preset-free compositions and hosts without the preset service keep all four
+  tools.
+- A read-only preset may transiently see the hashline `edit` in a schema composed inside the probe
+  window. The guard refuses that call (`pending`) and reconcile removes the registration when the
+  probe answers, so the built-in is what executes. This is accepted over asynchronous registration,
+  which described the common composed case wrong and could dispatch a tool the schema omitted. A
+  synchronous `tools.schemas(agent)` snapshot inside the window is expected to name the claimed
+  tool; the refusal, not the absence, is the containment.
+- A legitimate `edit` that races the probe is denied with the pending text, never bypassed, and
+  works once the probe settles. The pending refusal promises no bounded retry: the probe keeps no
+  timeout of its own, so a scope read that never settles keeps the mutating tools refused for that
+  agent with no timer to rescue them. A settled probe that falls back to
+  `UNCONDITIONAL_TOOLSET` claims them at once. Removing the timeout is deliberate — a fail-open
+  timer would grant a read-only preset a working `edit`, which decision 11 forbids.
+- Self-heal no longer stops after two restores. A takeover is healed inside the same
+  `tools/change` turn when the backoff interval has elapsed; an earlier attempt is skipped with an
+  explicit `gap: true` line whose `backoffMs` is the armed delay and whose `retryInMs` is what is
+  left of it, and one timer for that deadline guarantees the retry even if no further
+  `tools/change` arrives. The timer is cleared by an admitted heal and by dispose. Repeated
+  takeovers restore every time; the backoff resets only after a stable window.
+- The pinned host exposes no in-place replacement (`ToolRuntime` has no `replace`), so the
+  non-destructive path is feature-detected, verifies the installed identity after a claimed
+  success, and falls through to reclaim + register when it did not install. Until then a heal is
+  one synchronous reclaim + register; a register failure restores the previous definition only
+  when nothing else answers the name, and `active` is classified against the agent layer and then
+  the inherited view (`plugin` / `builtin` / `unregistered`).
+- A stale peer disposer can still delete a healed replacement afterwards, because `NamedEntries`
+  deletes by name rather than by identity. The watcher absorbs that as one more takeover and backs
+  off; the host replace seam is the follow-up that removes the residual window.
 - The gate honours **composition**, not agent-scope `ToolRestriction`. A preset that composes
   `edit` while a child scope restricts `edit` away still receives the hashline `edit` on the
   agent's own layer, for the same registry reason the defect existed: own-layer registrations are
@@ -72,7 +123,6 @@ install time would be defeated on the next registry change.
 - A pre-0.2.1 host (no scope-read API) keeps the unconditional install, and with it the original
   over-install. That is the recorded compatibility floor, matching the plugin's existing
   `getSectionOrder` fallback pattern.
-- Cost per install: one optional `ctx.get`, one scope read, three `tools.get` calls, and one
 - Cost per install: one optional `ctx.get`, one awaited scope read, three `tools.get` calls, and
   one lease release. No new injected service and no new hard dependency.
 - **A synchronous read of either scope API is a defect, not an optimization.** `acquireScope`

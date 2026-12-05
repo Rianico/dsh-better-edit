@@ -101,7 +101,7 @@ interface Host {
   releaseScope(): void;
 }
 
-/** Two microtask ticks — the self-heal restore runs in a queued microtask. */
+/** Two microtask ticks — settle the promise the async install tail may resolve. */
 function flushMicrotasks(): Promise<void> {
   return new Promise((resolve) => queueMicrotask(() => queueMicrotask(resolve)));
 }

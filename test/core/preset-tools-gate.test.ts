@@ -11,7 +11,7 @@ import {
 import { createSelfHealWatcher } from "../../src/self-heal.js";
 import { setupTestHome } from "../support/fixtures.js";
 
-/** Two microtask ticks — the self-heal restore runs in a queued microtask. */
+/** Two microtask ticks — settle the promise the async install tail may resolve. */
 function flushMicrotasks(): Promise<void> {
   return new Promise((resolve) => queueMicrotask(() => queueMicrotask(resolve)));
 }
@@ -24,6 +24,7 @@ type HostMode =
   | "no-scope-api"
   | "keyless-lease"
   | "rejects"
+  | "gated"
   | "sync";
 
 interface PresetFixture {
@@ -42,6 +43,12 @@ interface Host {
   standingIds: string[];
   leaseDisposals: number;
   warnCalls: string[];
+  builtins: Map<string, unknown>;
+  release(): void;
+  schemas(): string[];
+  def(
+    name: string,
+  ): { name: string; execute(args: unknown, exec: unknown): Promise<unknown> } | undefined;
   settled(): Promise<void>;
 }
 
@@ -54,8 +61,14 @@ function createHost(options: {
   mode: HostMode;
   preset?: PresetFixture;
   toolsGetThrows?: boolean;
+  builtinEdit?: boolean;
 }): Host {
   const registrations = new Map<string, unknown>();
+  const builtins = new Map<string, unknown>(
+    options.builtinEdit
+      ? [["edit", { name: "builtin-edit", execute: async () => ({ ok: "builtin-edit" }) }]]
+      : [],
+  );
   const agentLayer = {
     get: (name: string) => registrations.get(name),
     data: registrations,
@@ -73,13 +86,23 @@ function createHost(options: {
     get(name: string, scope?: unknown) {
       if (options.toolsGetThrows) throw new Error("registry exploded");
       if (scope === presetKey) return presetTools.get(name);
-      return agentLayer.get(name);
+      return agentLayer.get(name) ?? builtins.get(name);
+    },
+    schemas(scope?: unknown) {
+      const merged = new Map(builtins);
+      for (const name of agentLayer.data.keys()) merged.set(name, agentLayer.get(name));
+      if (scope === presetKey) for (const name of presetTools.keys()) merged.set(name, name);
+      return [...merged.keys()];
     },
     layers: { scoped: scopedLayers },
   };
 
   const acquiredIds: string[] = [];
   const standingIds: string[] = [];
+  let releaseGate: (() => void) | undefined;
+  const gateReached = new Promise<void>((resolve) => {
+    releaseGate = resolve;
+  });
   let leaseDisposals = 0;
   const lease = {
     key: presetKey,
@@ -93,6 +116,7 @@ function createHost(options: {
       : {
           composedPreset: () => (options.mode === "preset-free" ? undefined : options.preset!.id),
           ...(options.mode === "preset" ||
+          options.mode === "gated" ||
           options.mode === "no-scope-api" ||
           options.mode === "keyless-lease" ||
           options.mode === "rejects"
@@ -102,6 +126,7 @@ function createHost(options: {
                   if (options.mode === "rejects") throw new Error("preset registry unavailable");
                   if (options.mode === "no-scope-api") return undefined;
                   if (options.mode === "keyless-lease") return {};
+                  if (options.mode === "gated") await gateReached;
                   return lease;
                 },
               }
@@ -148,7 +173,7 @@ function createHost(options: {
       return () => agentListeners.delete(event);
     },
     effect(fn: () => unknown) {
-      effects.push(Promise.resolve().then(fn));
+      effects.push(Promise.resolve(fn()));
       return () => {};
     },
   };
@@ -190,6 +215,18 @@ function createHost(options: {
       return leaseDisposals;
     },
     warnCalls,
+    builtins,
+    release() {
+      releaseGate?.();
+    },
+    schemas() {
+      return toolsSvc.schemas(agent) as string[];
+    },
+    def(name: string) {
+      return toolsSvc.get(name, agent) as
+        | { name: string; execute(args: unknown, exec: unknown): Promise<unknown> }
+        | undefined;
+    },
     async settled() {
       await Promise.all(effects);
       const deadline = Date.now() + 2000;
@@ -207,6 +244,13 @@ async function mount(options: Parameters<typeof createHost>[0]): Promise<Host> {
   apply(host.rootCtx as never);
   host.rootListeners.get("agent/created")!({ agent: host.agent });
   await host.settled();
+  return host;
+}
+/** Mount the plugin and stop before the preset probe settles. */
+function mountStarted(options: Parameters<typeof createHost>[0]): Host {
+  const host = createHost(options);
+  apply(host.rootCtx as never);
+  host.rootListeners.get("agent/created")!({ agent: host.agent });
   return host;
 }
 
@@ -490,6 +534,107 @@ describe("self-heal gift set follows the installed set", () => {
     trigger();
     await flushMicrotasks();
     expect(toolMap.get("read")).toBe(readDef);
-    expect(warnCalls.some((m) => m.includes("restored hash-anchored read"))).toBe(true);
+    expect(warnCalls.some((m) => m.includes("read"))).toBe(true);
+  });
+});
+
+describe("preset toolset policy (synchronous claim)", () => {
+  it("names the plugin edit in the first composed schema and dispatches it after settle", async () => {
+    const host = mountStarted({
+      mode: "gated",
+      preset: { id: "standard", tools: ["read", "edit"] },
+    });
+    const claimed = host.registrations.get("edit");
+    expect(claimed).toBeDefined();
+    expect(host.schemas()).toContain("edit");
+    expect(host.def("edit")).toBe(claimed);
+
+    const pending = await host
+      .def("edit")!
+      .execute({}, {} as never)
+      .catch((error: Error) => error);
+    expect(String((pending as Error).message)).toMatch(/preset policy check/);
+
+    host.release();
+    await host.settled();
+    expect(registeredNames(host)).toEqual(["edit", "read", "undo_last_edit"]);
+
+    const dispatched = await host
+      .def("edit")!
+      .execute({}, {} as never)
+      .catch((error: Error) => error);
+    expect(String((dispatched as Error).message)).toMatch(/\[E_[A-Z_]+\]/);
+    expect(String((dispatched as Error).message)).not.toMatch(
+      /preset policy check|does not include edit/,
+    );
+  });
+
+  it("refuses the transient edit on a read-only preset and leaves the built-in", async () => {
+    const host = mountStarted({
+      mode: "gated",
+      preset: { id: "readonly", tools: ["read"] },
+      builtinEdit: true,
+    });
+    expect(host.registrations.get("edit")).toBeDefined();
+    expect(host.schemas()).toContain("edit");
+
+    const guarded = await host
+      .def("edit")!
+      .execute({}, {} as never)
+      .catch((error: Error) => error);
+    expect(String((guarded as Error).message)).toMatch(/preset policy check/);
+
+    host.release();
+    await host.settled();
+    expect(registeredNames(host)).toEqual(["read"]);
+
+    const builtin = host.def("edit")!;
+    expect(builtin.name).toBe("builtin-edit");
+    await expect(builtin.execute({}, {} as never)).resolves.toEqual({ ok: "builtin-edit" });
+  });
+
+  it("resolves every name the reconciled schema lists", async () => {
+    const host = mountStarted({
+      mode: "gated",
+      preset: { id: "standard", tools: ["read", "edit"] },
+    });
+    host.release();
+    await host.settled();
+
+    for (const name of host.schemas()) {
+      const definition = host.def(name);
+      expect(definition, name).toBeDefined();
+      if (name !== "edit" && name !== "undo_last_edit") continue;
+      const outcome = await definition!.execute({}, {} as never).catch((error: Error) => error);
+      expect(String((outcome as Error).message)).not.toMatch(/unknown tool|preset policy check/);
+    }
+  });
+
+  it("falls back to the unconditional install when the probe rejects", async () => {
+    const host = await mount({
+      mode: "rejects",
+      preset: { id: "standard", tools: ["read"] },
+    });
+    expect(registeredNames(host)).toEqual(["edit", "read", "str_replace_editor", "undo_last_edit"]);
+
+    const outcome = await host
+      .def("edit")!
+      .execute({}, {} as never)
+      .catch((error: Error) => error);
+    expect(String((outcome as Error).message)).not.toMatch(
+      /awaiting its preset policy check|does not include edit/,
+    );
+  });
+
+  it("reconcile leaves a peer definition that took the claimed name", async () => {
+    const host = mountStarted({ mode: "gated", preset: { id: "readonly", tools: ["read"] } });
+    const peer = { name: "edit", execute: async () => ({ ok: "peer" }) };
+    host.registrations.set("edit", peer);
+
+    host.release();
+    await host.settled();
+
+    expect(host.registrations.get("edit")).toBe(peer);
+    expect(registeredNames(host)).toEqual(["edit", "read"]);
   });
 });
