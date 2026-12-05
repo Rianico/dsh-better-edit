@@ -25,11 +25,17 @@ export const NEW_CONTENT_NOT_STRING_MSG = formatError("E_BAD_PAYLOAD", {
   message: NEW_CONTENT_BODY,
 });
 
-export function eLargeFileMsg(displayPath: string, lineCount: number, maxLines: number): string {
+export function eLargeFileMsg(
+  displayPath: string,
+  lineCount: number,
+  maxLines: number,
+  context?: "read" | "edit",
+): string {
   return formatError("E_LARGE_FILE", {
     path: displayPath,
     lineCount,
     limit: maxLines,
     limitKind: "lines",
+    context,
   });
 }

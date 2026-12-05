@@ -20,6 +20,8 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
+* **read:** give `E_LARGE_FILE` a per-tool remedy — the lines arm carries an optional `context`, so a `read` refusal names the read limit and says to split the file or use a non-hashline tool, while `edit` (and an unthreaded context) keeps "edit limit" and "use write". Shares the upstream wording discussion ([pi-better-edit#373](https://github.com/Rianico/pi-better-edit/issues/373)) but resolves it locally; no cap change and the hash-space arm is untouched.
+
 * **read:** map `FS_NOT_REGULAR_FILE` by the real path kind — a directory now reports `E_UNSUPPORTED_FILE` "Path is a directory" and a FIFO/socket/device reports "not a regular file (e.g. FIFO, socket or device)" with no encoding advice; `FS_NOT_TEXT` keeps the `read({encoding})` hint, and the host-filesystem fallback maps raw `EISDIR` to the same directory refusal.
 
 * **edit:** claim `edit`, `str_replace_editor` and `undo_last_edit` synchronously on `agent/created` and fail closed behind a preset-policy guard, so the first composed schema names the definition dispatch will resolve while a read-only preset's transient `edit` is refused as a tool error and a declined name refuses terminally for the session; the probe then reconciles and unregisters every name it declines, and the write hook, the self-heal set and the guidance follow the policy's answer. `installAgentTools` owns the whole registration turn (ADR-0032 decisions 10-11). (#290)

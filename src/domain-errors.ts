@@ -247,6 +247,7 @@ export interface ErrorPayloadMap {
   E_LARGE_FILE: {
     path?: string;
     limitKind: "lines" | "hash-space";
+    context?: "read" | "edit";
     lineCount?: number;
     limit: number;
   };
@@ -374,6 +375,12 @@ function largeFileFormat(payload: ErrorPayloadMap["E_LARGE_FILE"]): string {
   const observed =
     payload.lineCount === undefined ? `more than ${payload.limit}` : `${payload.lineCount}`;
   const where = payload.path ?? "the file";
+  if (payload.context === "read") {
+    return (
+      `${where} has ${observed} lines, exceeding the ${payload.limit}-line read limit. ` +
+      `Read serves source-sized files; split the file or use a non-hashline tool for very large files.`
+    );
+  }
   return (
     `${where} has ${observed} lines, exceeding the ${payload.limit}-line edit limit. ` +
     `Hashline editing targets source-sized files; for very large files use write or a non-line-based approach.`

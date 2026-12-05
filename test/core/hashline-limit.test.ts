@@ -14,6 +14,7 @@ import {
   isPromotableAnchorSpaceExhaustion,
 } from "../../src/hashline/hash-assign.js";
 import { eLargeFileMsg } from "../../src/constants.js";
+import { formatError } from "../../src/domain-errors.js";
 import { readAndServe } from "../../src/read-and-serve.js";
 import { localIO } from "../../src/fs-bridge.js";
 import { loadHashStore, type InternalHashStore } from "../../src/hash-store.js";
@@ -112,7 +113,8 @@ describe("read tool line cap", () => {
           (error: unknown) => String((error as Error).message),
         );
       expect(message).toContain("[E_LARGE_FILE]");
-      expect(message).toContain("huge.ts has 200001 lines, exceeding the 200000-line edit limit");
+      expect(message).toContain("huge.ts has 200001 lines, exceeding the 200000-line read limit");
+      expect(message).toContain("Read serves source-sized files");
       expect(message).not.toContain("Cannot allocate a unique hash anchor");
     });
   });
@@ -163,4 +165,35 @@ describe("read tool line cap", () => {
       clearCards.mockRestore();
     });
   }, 300_000);
+});
+
+describe("E_LARGE_FILE names the tool whose cap refused", () => {
+  it("keeps the edit remedy on the edit path", () => {
+    const message = formatError("E_LARGE_FILE", {
+      path: "huge.ts",
+      lineCount: SERVED_MAX_LINES + 1,
+      limit: SERVED_MAX_LINES,
+      limitKind: "lines",
+      context: "edit",
+    });
+    expect(message).toContain("200000-line edit limit");
+    expect(message).toContain("use write or a non-line-based approach");
+    expect(message).not.toContain("Read serves source-sized files");
+  });
+
+  it("defaults to the edit remedy when no context is threaded", () => {
+    const message = eLargeFileMsg("huge.ts", SERVED_MAX_LINES + 1, SERVED_MAX_LINES);
+    expect(message).toContain("200000-line edit limit");
+    expect(message).toContain("use write or a non-line-based approach");
+  });
+
+  it("keeps the hash-space remedy independent of the tool", () => {
+    const message = formatError("E_LARGE_FILE", {
+      limitKind: "hash-space",
+      limit: MAX_HASH_LINES,
+      context: "read",
+    });
+    expect(message).toContain("Cannot allocate a unique hash anchor");
+    expect(message).not.toContain("read limit");
+  });
 });
