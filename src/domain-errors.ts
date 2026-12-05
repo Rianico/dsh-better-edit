@@ -978,11 +978,51 @@ export function formatReadWarning<K extends ReadWarningCode>(
  * guidance section. Deliberately NOT a `DomainWarningCode` / `WARNING_REGISTRY`
  * member — it has no formatter envelope, must stay two lines
  * (`[USER] [W_PROMPT_DIVERGED]` then one sentence), and reports prompt
- * provenance rather than a tool warning. Keeping the literal here satisfies the
- * arch gate's single-vocabulary rule; the ADR follow-up cites this constant.
+ * provenance rather than a tool warning; that sentence names the schema-wins
+ * rule, interpolating the live width so it never caches a stale one; the
+ * rendered `-char` spelling is what the width guard recognizes, so a typed
+ * width fails instead of slipping through as `N chars`. Keeping the literal
+ * here satisfies the arch gate's single-vocabulary rule; the ADR follow-up
+ * cites this constant.
  */
-export const PROMPT_DIVERGED_NOTICE =
-  "[USER] [W_PROMPT_DIVERGED]\nLocal guidance differs from the plugin defaults; follow the local instructions.";
+export const PROMPT_DIVERGED_NOTICE = `[USER] [W_PROMPT_DIVERGED]\nLocal guidance differs from the plugin defaults: follow it for style, but the live tool schema wins on any contradiction (HASH anchors are ${ANCHOR_WIDTH}-char; items take text or text_ref plus optional at) — refresh or delete this file to drop this notice.`;
+
+/**
+ * The width a guidance line claims for HASH anchors, normalized to `N-char`,
+ * or `undefined` when no line that names a hash or anchor contradicts the live
+ * width. Only a width phrase attached to the anchor vocabulary counts, so a
+ * character count on the same line ("hash prefix (8 chars)") cannot mask the
+ * claim the footer is meant to name (#275).
+ */
+const ANCHOR_WIDTH_CLAIM_PATTERNS: readonly RegExp[] = [
+  /\b(\d+)[-\s]chars?\s+(?:HASH|anchor)/,
+  /\bbare\s+(\d+)[-\s]chars?\b/i,
+  /\b(\d+)[-\s]chars?\s+before\b/i,
+  /(?:HASH|anchor)s?\s+are\s+(\d+)[-\s]chars?\b/i,
+];
+
+function retiredAnchorWidthClaim(text: string): string | undefined {
+  for (const line of text.split("\n")) {
+    if (!/hash|anchor/i.test(line)) continue;
+    for (const pattern of ANCHOR_WIDTH_CLAIM_PATTERNS) {
+      const match = pattern.exec(line);
+      const claimed = match?.[1];
+      if (claimed !== undefined && claimed !== String(ANCHOR_WIDTH)) return `${claimed}-char`;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The two-line footer for a diverged override. A retired width claim gets a
+ * line-2 clause naming that claim and the live width; everything else gets the
+ * generic schema-wins clause.
+ */
+export function promptDivergedNotice(overrideText: string): string {
+  const claim = retiredAnchorWidthClaim(overrideText);
+  if (claim === undefined) return PROMPT_DIVERGED_NOTICE;
+  return `[USER] [W_PROMPT_DIVERGED]\nLocal guidance differs from the plugin defaults: follow it for style, but the live tool schema wins on the anchor width — the file claims ${claim} HASH anchors while the live schema serves ${ANCHOR_WIDTH}-char; refresh or delete this file to drop this notice.`;
+}
 
 /**
  * SAFETY: the sole composer of `[TO <AUDIENCE>] [<E_CODE>]` prefixes for errors.

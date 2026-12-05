@@ -4,13 +4,13 @@ import { describe, expect, it } from "vitest";
 
 import { decideSeededFile, seedHash } from "../src/guidance/seed.js";
 import { KNOWN_HISTORICAL_SEEDS } from "../src/guidance/seed-history.js";
-import { EDIT_GUIDANCE } from "../src/prompts.js";
+import { EDIT_DESCRIPTION, EDIT_GUIDANCE } from "../src/prompts.js";
 
 /**
- * E4 (#264, closes #182; spec #260): the seeded `edit.md` body states the ported
- * upstream text rule (be8d8cf/#372, adapted) — the served-echo refusal sentence
- * on top of the E1/E2/E3 bullets — and the E3 body that shipped before it is a
- * `refresh` seed (not a user customization).
+ * The seeded `edit.md` body is the flat-contract guidance: the live v1.8.0 body
+ * states the ported upstream text rule (be8d8cf/#372, adapted) with the served-echo
+ * refusal sentence, and the retired v1.7.0 body (`6c78bfa…`, #264/E4) is a `refresh`
+ * seed, not a user customization.
  */
 
 const bullets = (lines: readonly string[]): string => lines.map((line) => `- ${line}`).join("\n");
@@ -39,11 +39,14 @@ describe("edit prompt parity — the flat contract", () => {
     expect(BODY).toContain("reverts every member of the pair or none");
     expect(BODY).toMatch(/"before"`\/`"after"` splice/);
     expect(BODY).toContain("`read`, `write`, or a diff");
-    expect(BODY).toContain("`replace_with` item is refused");
     expect(BODY).toContain("do not repeat replaced lines you are not keeping");
     expect(BODY).toContain("begins with the `HASH│` anchor served for its line is refused");
     expect(BODY).not.toContain("text is the only payload");
     expect(BODY).not.toContain("bash view");
+  });
+  it("names no retired payload spelling in the body or the tool description", () => {
+    expect(BODY).not.toMatch(/replace_with|remove_from|remove_to|replacement_text/);
+    expect(EDIT_DESCRIPTION).not.toMatch(/replace_with|remove_from|remove_to|replacement_text/);
   });
   it("the live body matches the v1.8.0 fixture (drift fails CI)", () => {
     expect(seedHash(V180)).toBe(seedHash(BODY));

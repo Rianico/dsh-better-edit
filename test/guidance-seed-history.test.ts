@@ -17,7 +17,7 @@ const FILES: readonly SeededFileName[] = ["read.md", "edit.md", "undo_last_edit.
 
 const EXPECTED_DISTINCT_PER_FILE: Readonly<Record<SeededFileName, number>> = {
   "read.md": 4,
-  "edit.md": 14,
+  "edit.md": 16,
   "undo_last_edit.md": 4,
 };
 
@@ -64,14 +64,14 @@ function ledgerFor(preset: (typeof PRESETS)[number], file: SeededFileName): read
 }
 
 describe("guidance seed history — fixtures", () => {
-  it("ships exactly 22 fixtures", () => {
-    expect(FIXTURES.length).toBe(22);
+  it("ships exactly 24 fixtures", () => {
+    expect(FIXTURES.length).toBe(24);
   });
 
-  it("has no duplicate (tag, file) fixture and exactly 22 distinct hashes", () => {
+  it("has no duplicate (tag, file) fixture and exactly 24 distinct hashes", () => {
     const paths = FIXTURES.map((fixture) => fixture.path);
     expect(new Set(paths).size).toBe(paths.length);
-    expect(new Set(FIXTURES.map((fixture) => fixture.hash)).size).toBe(22);
+    expect(new Set(FIXTURES.map((fixture) => fixture.hash)).size).toBe(24);
   });
 
   it("has the expected distinct count per file", () => {
@@ -91,8 +91,8 @@ describe("guidance seed history — ledger", () => {
     );
   });
 
-  it("holds exactly 22 distinct hashes", () => {
-    expect(LEDGER_HASHES.size).toBe(22);
+  it("holds exactly 24 distinct hashes", () => {
+    expect(LEDGER_HASHES.size).toBe(24);
   });
 
   it("backs every ledger hash with a fixture (no orphan ledger entries)", () => {
@@ -121,6 +121,14 @@ describe("guidance seed history — ledger", () => {
         expect(ledgerFor(preset, file), `${preset}/${file} must match standard/${file}`).toEqual(
           ledgerFor("standard", file),
         );
+      }
+    }
+  });
+  // TODO(#275): AC6 — f3d4890… stays out until ADR-0052 §(c) records the reporter's confirmation.
+  it("keeps the unverified f3d4890… report out of every preset array", () => {
+    for (const [key, hashes] of Object.entries(KNOWN_HISTORICAL_SEEDS)) {
+      for (const hash of hashes) {
+        expect(hash.startsWith("f3d4890"), `${key}: ${hash}`).toBe(false);
       }
     }
   });

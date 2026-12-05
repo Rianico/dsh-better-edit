@@ -1,7 +1,7 @@
 /**
  * Historical seed ledger: the identity of every guidance body this plugin has
- * ever shipped, so a user override carrying an old compiled default is still
- * recognised as "refresh" rather than mistaken for deliberate customization.
+ * shipped from v0.3.1 onward (0.2.1–0.3.0 predate the ledger; issue #288), so an
+ * old compiled default is still recognised as "refresh", not customization.
  *
  * Provenance: each body was rendered from that tag's own `src/prompts.ts` plus
  * `src/guidance/resolve.ts` (its `order` default), read via `git show`, then
@@ -28,12 +28,14 @@ const EDIT_HISTORY: readonly string[] = [
   "c451f4590d63a7227a386af5afb5264ce7793a4d5684165d281c741626fc9b0d",
   "b2b4a0eb5ec31f7bb9274d6016c859e01bdaa3bb02aa3fe4938fb345bbd224c6",
   "7b56ffe92a5852438ab40e59c8ddcd9047d0e6b92a0f69568fdcf4acfa0135d1",
+  "6598fb677d96bcfaf1393a5d0fccb77376240c017eec1581a5b17c5455b55965",
+  "ff0c39c382f408eb0d0be7afb6901ecc6bf2b755e40da2337fdae5aae671d238",
   "79df738b3424e7ebd5b9bbe596a7bbffbf3b4827cdb611abd33b9b22a842eefa",
   "10ea02e3c6f65dab6a187e7041605e62a25556e76238309909e69c4093147ecc",
   "8937f9d4a06f7a59e1e87cd8570dd4a75324df49cfacfd5c179218f2f97b8c69",
   "e5f802e7f1dcb6863237a848814d2940ab167f0e6906a57a50684e93ceb5dc75",
   "6c78bfa11fb383cf9b9a07dba36d2c1f8f32cdcc18d7f0a7ba4d22a17b76f44a",
-  "86132db649ba8d9d340b0a9f1b67d4dac401a83c0a1009a04695e3de363d903d",
+  "44cea6e334bb32454b0cc0d0559c21dc48a5555329f3978dad2acf66bd336526",
 ];
 
 const UNDO_HISTORY: readonly string[] = [

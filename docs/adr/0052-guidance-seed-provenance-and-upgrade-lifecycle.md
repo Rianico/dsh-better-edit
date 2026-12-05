@@ -79,15 +79,18 @@ gates an immediate body write (the pre-#206 named helper is now inline in the ma
 the healed file is recorded.
 
 **6. The historical ledger makes an old seed recognizable.** `KNOWN_HISTORICAL_SEEDS` holds 12
-`<preset>/<file>` keys backed by 22 distinct seed identities rendered from first-tag fixtures
-`v0.3.1 … v2.0.0`: `edit.md` has 14 versions (first tags `v0.3.1`, `v0.5.0`, `v0.7.0`, `v0.8.0`,
-`v1.0.0`, `v1.1.0`, `v1.2.4`, `v1.2.7`, `v1.4.0`, `v1.5.0`, `v1.6.0`, `v1.7.0`, `v1.8.0`, `v2.0.0`), `read.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.7`), and
+`<preset>/<file>` keys backed by 24 distinct seed identities rendered from first-tag fixtures
+`v0.3.1 … v2.0.0`: `edit.md` has 16 versions (first tags `v0.3.1`, `v0.5.0`, `v0.7.0`, `v0.8.0`,
+`v1.0.0`, `v1.1.0`, `v1.2.4`, `v1.2.7`, `v1.3.0`, `v1.3.1`, `v1.4.0`, `v1.5.0`, `v1.6.0`, `v1.7.0`,
+`v1.8.0`, `v2.0.0`), `read.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.7`), and
 `undo_last_edit.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.4`). Bodies were preset-independent at
 every tag, so all four presets share each file's array. Fixtures live at
-`test/fixtures/guidance-seeds/<first-tag>/<file>` (22 files);
+`test/fixtures/guidance-seeds/<first-tag>/<file>` (24 files);
 `test/guidance-seed-history.test.ts` re-hashes them and fails on drift in both directions (an
 orphan ledger hash, or a fixture no preset lists). Provenance method: render each tag's own
-`src/prompts.ts` + `src/guidance/resolve.ts` values into the seeded content, project, hash.
+`src/prompts.ts` + `src/guidance/resolve.ts` values into the seeded content, project, hash. Those
+first-tag labels are not all tags: `v0.3.1 … v1.4.0` are real git tags, while `v1.5.0` and later
+are planned release labels for bodies first shipped on `main` after `v1.4.0`, not tags.
 
 **7. Customizations are protected and reported once.** A shipped file that is customized or
 malformed is untouched. A custom preset directory is detect-only: never refreshed, never fabricated
@@ -182,3 +185,63 @@ stale custom seed classifies as `preserve` and is warned, never refreshed.
   `src/guidance/resolve.ts`, `src/guidance/parse.ts`, `src/domain-errors.ts`, `src/fs-write.ts`.
 - `test/guidance-seed.test.ts`, `test/guidance-seed-history.test.ts`, `test/guidance.test.ts`.
 - `CONTRIBUTING.md` §Release (the guidance seed ledger step).
+
+## Amendment (#275, 2026-12-03 — the divergence footer names the schema-wins rule)
+
+The v1.3.x bodies told the model that anchors are three characters wide while the live schema had
+already widened them, and `EDIT_HISTORY` had no 1.3.x entry, so an unedited 1.3.x seed was preserved (with §8's "follow the
+local instructions" footer) instead of refreshed. Both halves are fixed under #275; §6's counts and
+tag lists above are corrected in place, and this section supersedes §8's footer sentence and §9's
+"the local file is authoritative" for the _current_ constant — read them through this amendment, the
+historical record stays as decided.
+
+**(a) The footer.** `PROMPT_DIVERGED_NOTICE` keeps `[USER] [W_PROMPT_DIVERGED]` and stays exactly two
+lines. Line 2 still makes local prose authoritative for style, and the live tool schema wins on any
+contradiction. The generic variant names the live contract — `HASH anchors are ${ANCHOR_WIDTH}-char`, and
+an item takes `text` or `text_ref` plus optional `at` — then tells the user to refresh or delete the file
+to drop the notice. A contradiction-aware variant replaces that generic clause when the override itself
+claims a retired width (a width phrase attached to the anchor vocabulary, such as `3-char HASH`,
+`bare 3 chars`, or `3 chars before │`): it names the stale claim
+and the live width ("the file claims 3-char HASH anchors while the live schema serves 4-char"), so a
+1.3.x file no longer repeats its stale width unanswered. `promptDivergedNotice` in `src/domain-errors.ts`
+chooses between the two from the resolved text. Both variants interpolate the width from
+`ANCHOR_WIDTH = HASH_LEN`, never typed, and the rendered spelling is `-char` on purpose:
+`test/arch/anchor-width-owner.test.ts` matches a digit-plus-`-char` literal in `src/`, so a future
+`4 chars` rewrite would slip past the guard while a typed `4-char` fails it. The constants stay in
+`src/domain-errors.ts` (arch gate) and stay outside `WARNING_REGISTRY` (§8's reason is unchanged: no
+formatter envelope).
+
+**(b) ADR-0014's #116 rule still decides the audience.** The
+[ADR-0014](0014-user-model-audience.md) amendment's rule — "audience names who must act, not the
+channel the text rides" — leaves `[USER]` correct here, because the only act this footer requests is
+the human's: "refresh or delete this file". "The live tool schema wins" is a precedence fact the
+model needs, and it is tolerated on that same `[USER]` line precisely because no act follows from it:
+the footer never asks the model to do anything, it only says which text wins. So it rides the line §9
+already declares as this record's named exception. No prompt-tier `[MODEL]` routing is introduced, and
+ADR-0014 needs no rule change: nothing in it claims the footer makes local text win over the schema,
+and its #116 amendment only gains a pointer to this record.
+
+**(c) The reported `f3d4890…` hash is NOT allowlisted.** It is absent from the ledger, and no published
+tarball in `0.3.1 … 1.4.0` renders it. The earlier `0.2.1`, `0.2.2`, and `0.3.0` packages seed a
+different pre-ledger `edit.md` (`e580f4a6…`), absent from the 24-hash ledger and tracked by issue #288.
+The evidence is scoped to published packages in this range, not every tag or object: every version npm
+published from `0.3.1` through `1.4.0` (27 tarballs, `0.4.0-rc.1` included) was fetched with `npm pack`
+and its `edit.md` identity recomputed from its own compiled defaults — the packaged materializer for
+`< 1.3.0`, which still wrote the order fence, and the packaged `seedHash` over the bare `tool:edit`
+default for `>= 1.3.0` (§4). The per-version `edit.md` hashes, and the exact commands, are in
+[docs/evidence/2026-12-04-275-seed-sweep.md](../evidence/2026-12-04-275-seed-sweep.md); none starts with
+`f3d4890`, and the eleven distinct identities they produce are all existing `edit.md` fixture identities
+first shipped by `1.4.0`. The two shipped 1.3.x bodies are ledgered from their own tags (`v1.3.0` =
+`6598fb6…`, `v1.3.1` = `ff0c39c…`), so an unedited 1.3.x install refreshes from either. Allowlisting an
+unverified hash is not free — `decideSeededFile` would treat that file as plugin output and overwrite it,
+so a hash that is actually a user edit would be destroyed — so it enters the ledger only with the
+reporter's confirmation that it was a shipped seed (issue #275 AC6). The ask is posted at
+<https://github.com/Rianico/dsh-better-edit/issues/275#issuecomment-7418776666>; AC6 stays open until the
+reporter answers, and no further in-lane comment is posted.
+
+**(d) The unreleased v1.8.0 identity was regenerated in place, not kept as a second label.** The
+v1.8.0 body first shipped on `main` after `v1.4.0` and never reached a published package (npm latest is
+1.4.0), so no install can hold its pre-#275 identity; after #275 removed the retired payload spellings
+from the live body, that identity moved from `86132db6…` to `44cea6e3…` in place and §6's label list
+gained `v1.8.0`. The `v1.7.0` body keeps `6c78bfa…` exactly as main recorded it, and the branch's
+earlier in-place v1.7.0 regeneration (`8702f0f3…`) is reverted together with that fixture.

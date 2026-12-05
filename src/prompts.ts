@@ -18,7 +18,7 @@ export const EDIT_DESCRIPTION =
   'Edit a range of lines in a text file with `{ "file": file, "edits": [{ "anchor_from": a, "anchor_to": b, "text": text }, ...] }` (atomic per file). ' +
   `\`file\` is the text file. Use rows served this session: \`read\`, \`write\`, or a diff. \`anchor_from\`/\`anchor_to\` are the bare ${ANCHOR_LEN}-char HASH anchors, never \`HASH│content\`. ` +
   `Each item is \`{ anchor_from, anchor_to, text | text_ref, at? }\` with one payload: \`text\` is bare content; \`text_ref\` names a served span (\`"cut"\` retires it; \`file?\` names another file); \`at\` is "in-place" (default), "before", or "after" and needs a single-line target. ` +
-  `Legacy tuples still fold; a replace_with item is refused. Reuse the diff's anchors unless it says NOT recorded as served, then re-read. ` +
+  `Reuse the diff's anchors unless it says NOT recorded as served, then re-read. ` +
   "`[TO MODEL]` errors need a retry; `[USER]` lines are informational.";
 
 export const EDIT_GUIDANCE: ToolGuidance = {
@@ -26,7 +26,7 @@ export const EDIT_GUIDANCE: ToolGuidance = {
   lines: [
     `\`edit\`: \`HASH\` vs \`HASH│content\` — \`HASH\` is the bare ${ANCHOR_LEN}-char (e.g. "wUpX"), \`HASH│content\` is a row this session served from \`read\`, \`write\`, or a diff (e.g. \`wUpX│    "site": {\`); never mix them.`,
     `\`edit\`: get \`anchor_from\`/\`anchor_to\` by copying only the ${ANCHOR_LEN} chars before \`│\` from a served row — never include \`│\` or content after it.`,
-    '`edit`: each item carries exactly one payload — `text` (bare content, "" deletes) or `text_ref` `{ anchor_from, anchor_to, mode, file? }` (the bytes of a served span). A `replace_with` item is refused and names this shape; legacy `remove_from`/`remove_to`/`replacement_text` keys still fold.',
+    '`edit`: each item carries exactly one payload — `text` (bare content, "" deletes) or `text_ref` `{ anchor_from, anchor_to, mode, file? }` (the bytes of a served span).',
     '`edit`: `text` is plain file content — never prefix a line with `HASH\u2502` or paste an anchor hash into it, do not repeat replaced lines you are not keeping, and to add lines next to a target without replacing it use `at: "before"`/`"after"` with only the new lines; every `\\n` separates lines and trailing blank lines must be mirrored explicitly; a replacement line that begins with the `HASH\u2502` anchor served for its line is refused (`E_SUSPICIOUS_TEXT`).',
     '`edit`: place the payload with `at`. `"in-place"` (default) rewrites the resolved range; `"before"`/`"after"` splice at the zero-width point at its boundary and require a single-line resolved target; `text: ""` with `before`/`after` writes nothing (a noop).',
     "`edit`: `anchor_from`/`anchor_to` bound an inclusive range and in-place rewrites both boundary lines. Out-of-band writes (scripts, formatters) bypass serve recording; when a served line changes, the refusal serves the current rows — copy fresh anchors from it.",

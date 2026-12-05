@@ -333,7 +333,7 @@ Cursor UNCHANGED (`0b1934c`).
 
 **What changed.** `EDIT_DESCRIPTION` drops "`[USER]` is human-only" and keeps the token as informational; the `[TO MODEL]` bullet is unchanged apart from that clause; the `E_STALE_ANCHOR` / echoed-rows bullet is deleted (13 bullets, was 14). A `replace_with` refusal no longer restates the item shape the description already shows, which keeps the description under its 800-character pin (786).
 
-**Seed ledger.** v1.8.0 tag: hash `86132db649ba8d9d340b0a9f1b67d4dac401a83c0a1009a04695e3de363d903d` added to `EDIT_HISTORY` with fixture `test/fixtures/guidance-seeds/v1.8.0/edit.md`; `test/guidance-prompt-parity.test.ts` checks the live body against v1.8.0 and the retired v1.7.0 body `6c78bfa1…` as `refresh`. ADR-0052 §6 counts move to 22 identities / 22 fixtures / 14 `edit.md` versions.
+**Seed ledger.** v1.8.0 body: hash `44cea6e334bb32454b0cc0d0559c21dc48a5555329f3978dad2acf66bd336526` (regenerated in place by #275 from `86132db6…` after the retired payload spellings left the live body) with fixture `test/fixtures/guidance-seeds/v1.8.0/edit.md`; `test/guidance-prompt-parity.test.ts` checks the live body against v1.8.0 and the retired v1.7.0 body `6c78bfa1…` as `refresh`. ADR-0052 §6 counts are 24 identities / 24 fixtures / 16 `edit.md` versions after the #275 merge.
 
 **Divergence.** D-34 (the E4 text-rule row) carries the trim: the rule is unchanged, only the framing above it.
 
@@ -455,7 +455,7 @@ Cursor UNCHANGED (`0b1934c`).
 
 **ADR.** No amendment: the new tier adds a disjoint sibling predicate and changes no documented shape predicate (ADR-0022 §FU-5 documents the two existing tiers; ADR-0014's audience rule already covers a `MODEL` warning carrying a remedy).
 
-**Seed ledger.** v1.7.0 tag: the E4 guidance update added hash `6c78bfa11fb383cf9b9a07dba36d2c1f8f32cdcc18d7f0a7ba4d22a17b76f44a` to `EDIT_HISTORY` with fixture `test/fixtures/guidance-seeds/v1.7.0/edit.md`; parity re-pinned (`test/guidance-prompt-parity.test.ts` checks the live body against v1.7.0, the new refusal sentence, and the retired v1.6.0 body `e5f802e7…` as `refresh`).
+**Seed ledger.** v1.7.0 body: the E4 guidance update added the hash to `EDIT_HISTORY` with fixture `test/fixtures/guidance-seeds/v1.7.0/edit.md`; main also added the unreleased v1.8.0 body. The branch briefly regenerated the v1.7.0 hash in place under #275, but the main sync reverted that fixture, so v1.7.0 keeps `6c78bfa1…` as main recorded it and the regenerated-in-place identity is v1.8.0 instead (ADR-0052 §(d)). Parity re-pinned (`test/guidance-prompt-parity.test.ts` checks the live body against v1.8.0, the new refusal sentence, and the retired v1.7.0 body `6c78bfa1…` as `refresh`).
 
 **Gate.** `npx vitest run test/guidance-prompt-parity.test.ts test/guidance-seed-history.test.ts` exit 0; `pnpm run typecheck && pnpm test && pnpm run build` exit 0; `python3 scripts/changelog-gate.py ticket` exit 0, `ledger` exit 1 (deferred stamp — the new entry is deliberately unstamped in-lane, `pr-land` stamps `(#PR)`; never force green).
 
