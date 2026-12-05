@@ -204,6 +204,8 @@ export async function normFromText(input: {
   retiredHashes?: ReadonlySet<string>;
   /** Opt in to the checksum-miss lineage alignment; the read path sets it, the edit load does not. */
   alignOnMiss?: boolean;
+  /** Which tool's cap this load enforces, so the refusal names that tool's remedy. */
+  largeFileContext?: "read" | "edit";
   hadUtf8DecodeErrors?: boolean;
   previous?: { content: string; hashes: string[]; removedHashes?: Set<string> };
 }): Promise<NormFile> {
@@ -216,7 +218,9 @@ export async function normFromText(input: {
   if (input.maxLines !== undefined) {
     const lineCount = visLines(normalized).length;
     if (lineCount > input.maxLines) {
-      throw new Error(eLargeFileMsg(displayPath, lineCount, input.maxLines));
+      throw new Error(
+        eLargeFileMsg(displayPath, lineCount, input.maxLines, input.largeFileContext),
+      );
     }
   }
   const mirrorHolds =
@@ -815,6 +819,7 @@ export async function readView(
     displayPath: path,
     signal,
     maxLines: SERVED_MAX_LINES,
+    largeFileContext: "read",
     reservedHashes: opts.reservedHashes,
     retiredHashes: opts.retiredHashes,
     alignOnMiss: true,

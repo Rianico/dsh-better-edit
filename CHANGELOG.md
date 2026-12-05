@@ -20,6 +20,10 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
+* **read:** give `E_LARGE_FILE` a per-tool remedy — the lines arm carries an optional `context`, so a `read` refusal names the read limit and says to split the file or use a non-hashline tool, while `edit` (and an unthreaded context) keeps "edit limit" and "use write". Shares the upstream wording discussion ([pi-better-edit#373](https://github.com/Rianico/pi-better-edit/issues/373)) but resolves it locally; no cap change and the hash-space arm is untouched. (#291)
+
+* **read:** map `FS_NOT_REGULAR_FILE` by the real path kind — a directory now reports `E_UNSUPPORTED_FILE` "Path is a directory" and a FIFO/socket/device reports "not a regular file (e.g. FIFO, socket or device)" with no encoding advice; `FS_NOT_TEXT` keeps the `read({encoding})` hint, and the host-filesystem fallback maps raw `EISDIR` to the same directory refusal. (#291)
+
 * **edit:** claim `edit`, `str_replace_editor` and `undo_last_edit` synchronously on `agent/created` and fail closed behind a preset-policy guard, so the first composed schema names the definition dispatch will resolve while a read-only preset's transient `edit` is refused as a tool error and a declined name refuses terminally for the session; the probe then reconciles and unregisters every name it declines, and the write hook, the self-heal set and the guidance follow the policy's answer. `installAgentTools` owns the whole registration turn (ADR-0032 decisions 10-11). (#290)
 * **self-heal:** replace an externally taken-over tool in the same `tools/change` turn — host `replace` when the registry exposes one and the installed identity verifies, else one synchronous reclaim + register, restoring the previous definition only when the name is empty — and back off exponentially (1s to 60s, reset after a stable window) instead of disabling after two heals. A suppressed heal arms one retry timer (cleared by an admitted heal and dispose), nested events coalesce, and each transition or suppressed attempt logs one final-state line naming the active tool with the armed delay and any gap. (#290)
 * **edit:** state the served-echo refusal in the `text` rule — a replacement line that begins with the `HASH│` anchor served for its line is refused (`E_SUSPICIOUS_TEXT`) — completing the ported upstream text rule (anchor hashes and `HASH│` prefixes stay out of `text`, replaced lines are not repeated, insertion uses `at`; producers are `read`, `write`, or a diff). The bare-anchor sibling (`W_SERVED_BARE_TOKEN`) applies verbatim with one counted hint per call, never blocking. The compiled `edit.md` default moves to v1.7.0, so an override carrying the v1.6.0 default refreshes instead of counting as customization (closes #182). (#274)
@@ -27,6 +31,8 @@ All notable changes to this project will be documented in this file.
 * **edit:** drop two redundant prompt statements — `[USER]` lines are now described as informational rather than human-only, and the echoed-rows bullet is gone because the refusal text already states what to do with the rows it echoes; a `replace_with` item's refusal no longer restates the shape the description already shows. The compiled `edit.md` default moves to v1.8.0, so an override carrying the v1.7.0 default refreshes instead of counting as customization. (#285)
 
 ### Documentation
+
+* **docs:** table all eleven warning codes in both READMEs — the ten applied-tier codes plus the read-tier `W_MIXED_EOL` — with a fourth Audience column (`MODEL`/`USER`, `—` for the read notice), and a parity test derives the set from `WARNING_REGISTRY` plus the `ReadWarningCode` union so the tables cannot drift again. (#291)
 
 * **docs:** state that the `str_replace_editor` shadow exists only when the composed preset mounts `@deepseek-ai/dsh-tool-str-replace-editor`, cross-reference the built-in's `FS_ALREADY_EXISTS`, and correct the shadow's blind-edit description to `E_BLIND_REPLACE` (#268)
 

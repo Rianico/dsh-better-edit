@@ -110,9 +110,14 @@ export interface FileIO {
  * model sees the same structured error codes as the pure pipeline.
  * @param error - the thrown FsError or any error.
  * @param displayPath - the path as the model wrote it.
+ * @param pathKind - the resolved path kind when the failure was FS_NOT_REGULAR_FILE.
  * @returns the mapped error, rethrown.
  */
-export function mapFsError(error: unknown, displayPath: string): never {
+export function mapFsError(
+  error: unknown,
+  displayPath: string,
+  pathKind?: "file" | "directory" | "other",
+): never {
   if (error instanceof Error && typeof (error as { code?: unknown }).code === "string") {
     // SAFETY: provider failures (FsError or the local backend's plain Error) carry a
     const code = (error as unknown as { code: string }).code;
@@ -122,12 +127,19 @@ export function mapFsError(error: unknown, displayPath: string): never {
     if (code === "FS_PERMISSION_DENIED") {
       throw new DomainError("E_ACCESS", { path: displayPath, kind: "denied" });
     }
-    if (code === "FS_NOT_TEXT" || code === "FS_NOT_REGULAR_FILE") {
+    if (code === "FS_NOT_TEXT") {
       throw new DomainError("E_UNSUPPORTED_FILE", {
         path: displayPath,
         kind: "binary",
         description:
           'not a readable UTF-8 text file (try read({encoding: "gbk"}) or enable autoGuessEncoding)',
+      });
+    }
+    if (code === "FS_NOT_REGULAR_FILE") {
+      throw new DomainError("E_UNSUPPORTED_FILE", {
+        path: displayPath,
+        kind: pathKind === "directory" ? "directory" : "binary",
+        description: "not a regular file (e.g. FIFO, socket or device)",
       });
     }
     if (code === "FS_BAD_ENCODING") {
@@ -209,6 +221,15 @@ async function restoreStrippedUtf8Bom(
   return { text: `${UTF8_BOM}${text}`, version };
 }
 
+async function probePathKind(
+  fs: FileSystem,
+  target: FsTarget,
+  signal?: AbortSignal,
+): Promise<"file" | "directory" | "other" | undefined> {
+  const info = await fs.stat(target, signal).catch(() => undefined);
+  return info?.type;
+}
+
 export function ctxFsIO(fs: FileSystem, ctx: Context): FileIO {
   return {
     async resolve(path, cwd, signal) {
@@ -219,33 +240,37 @@ export function ctxFsIO(fs: FileSystem, ctx: Context): FileIO {
       return fs.processPath(target);
     },
     async readText(absolutePath, signal, encodingHint?: string) {
-      if (encodingHint) {
-        const target = await fs.resolve(absolutePath, {
+      const target = await fs
+        .resolve(absolutePath, {
           ...(signal === undefined ? {} : { signal }),
-        });
-        const info = await fs.stat(target, signal);
-        const maxBytes = info?.size ?? 10 * 1024 * 1024;
-        const bytes = await fs.readBytes(target, signal, maxBytes);
-        const cfg = loadConfig();
-        const decoded = await decodeForOpen(bytes, cfg, {
-          encodingHint,
-          displayPath: absolutePath,
-        });
-        recordOpenState(
-          absolutePath,
-          decoded.text,
-          decoded.encoding,
-          decoded.hasBOM,
-          info?.version as string | undefined,
-        );
-        if (decoded.footer) recordFooter(absolutePath, decoded.footer);
-        return decoded.text;
+        })
+        .catch((error: unknown) => mapFsError(error, absolutePath));
+
+      if (encodingHint) {
+        try {
+          const info = await fs.stat(target, signal);
+          const maxBytes = info?.size ?? 10 * 1024 * 1024;
+          const bytes = await fs.readBytes(target, signal, maxBytes);
+          const cfg = loadConfig();
+          const decoded = await decodeForOpen(bytes, cfg, {
+            encodingHint,
+            displayPath: absolutePath,
+          });
+          recordOpenState(
+            absolutePath,
+            decoded.text,
+            decoded.encoding,
+            decoded.hasBOM,
+            info?.version as string | undefined,
+          );
+          if (decoded.footer) recordFooter(absolutePath, decoded.footer);
+          return decoded.text;
+        } catch (error) {
+          return mapFsError(error, absolutePath, await probePathKind(fs, target, signal));
+        }
       }
 
       try {
-        const target = await fs.resolve(absolutePath, {
-          ...(signal === undefined ? {} : { signal }),
-        });
         const text = await fs.readText(target, signal);
         const { text: restored, version } = await restoreStrippedUtf8Bom(fs, target, text, signal);
         try {
@@ -261,9 +286,6 @@ export function ctxFsIO(fs: FileSystem, ctx: Context): FileIO {
         const isNotText = errCode(error) === "FS_NOT_TEXT";
         if (isNotText) {
           const cfg = loadConfig();
-          const target = await fs.resolve(absolutePath, {
-            ...(signal === undefined ? {} : { signal }),
-          });
           const info = await fs.stat(target, signal);
           const maxBytes = info?.size ?? 10 * 1024 * 1024;
           if (info && info.size !== undefined && info.size > maxBytes) throw error;
@@ -279,7 +301,11 @@ export function ctxFsIO(fs: FileSystem, ctx: Context): FileIO {
           if (decoded.footer) recordFooter(absolutePath, decoded.footer);
           return decoded.text;
         }
-        return mapFsError(error, absolutePath);
+        const pathKind =
+          errCode(error) === "FS_NOT_REGULAR_FILE"
+            ? await probePathKind(fs, target, signal)
+            : undefined;
+        return mapFsError(error, absolutePath, pathKind);
       }
     },
     async writeText(absolutePath, content, signal, exec, sandboxPolicy, guard, options) {
@@ -366,22 +392,29 @@ export function localIO(): FileIO {
     async readText(absolutePath, signal, encodingHint?: string) {
       signal?.throwIfAborted();
       if (encodingHint) {
-        const bytes = await readFile(absolutePath);
-        const cfg = loadConfig();
-        const decoded = await decodeForOpen(bytes, cfg, {
-          encodingHint,
-          displayPath: absolutePath,
-        });
-        const info = await fileSnap(absolutePath).catch(() => undefined);
-        recordOpenState(
-          absolutePath,
-          decoded.text,
-          decoded.encoding,
-          decoded.hasBOM,
-          info?.snapshotId,
-        );
-        if (decoded.footer) recordFooter(absolutePath, decoded.footer);
-        return decoded.text;
+        try {
+          const bytes = await readFile(absolutePath);
+          const cfg = loadConfig();
+          const decoded = await decodeForOpen(bytes, cfg, {
+            encodingHint,
+            displayPath: absolutePath,
+          });
+          const info = await fileSnap(absolutePath).catch(() => undefined);
+          recordOpenState(
+            absolutePath,
+            decoded.text,
+            decoded.encoding,
+            decoded.hasBOM,
+            info?.snapshotId,
+          );
+          if (decoded.footer) recordFooter(absolutePath, decoded.footer);
+          return decoded.text;
+        } catch (error) {
+          if (errCode(error) === "EISDIR") {
+            throw new DomainError("E_UNSUPPORTED_FILE", { path: absolutePath, kind: "directory" });
+          }
+          throw error;
+        }
       }
       try {
         const bytes = await readFile(absolutePath);
@@ -400,6 +433,9 @@ export function localIO(): FileIO {
       } catch (error) {
         if (codeOf(error) === "E_UNSUPPORTED_FILE") {
           return readFile(absolutePath, "utf-8");
+        }
+        if (errCode(error) === "EISDIR") {
+          throw new DomainError("E_UNSUPPORTED_FILE", { path: absolutePath, kind: "directory" });
         }
         throw error;
       }

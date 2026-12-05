@@ -987,6 +987,7 @@ export async function runFileEdits(
     displayPath: first.file,
     signal: opts.signal,
     maxLines: SERVED_MAX_LINES,
+    largeFileContext: "edit",
     reservedHashes,
     noPersist: opts.dryRun === true,
     retiredHashes: perSessionRetired,
