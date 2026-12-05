@@ -274,10 +274,12 @@ function installAgentTools(rootCtx: Context, agent: Agent): void {
       const keptReadDef = ownedDefs.get("read")?.def;
       const keptEditDef = ownedDefs.get("edit")?.def;
       const keptStrReplaceDef = ownedDefs.get("str_replace_editor")?.def;
+      const keptUndoDef = ownedDefs.get("undo_last_edit")?.def;
       if (
         keptReadDef !== undefined ||
         keptEditDef !== undefined ||
-        keptStrReplaceDef !== undefined
+        keptStrReplaceDef !== undefined ||
+        keptUndoDef !== undefined
       ) {
         try {
           registerDisposer(
@@ -290,6 +292,7 @@ function installAgentTools(rootCtx: Context, agent: Agent): void {
               hashReadDef: keptReadDef,
               hashEditDef: keptEditDef,
               hashStrReplaceDef: keptStrReplaceDef,
+              hashUndoDef: keptUndoDef,
             }),
           );
         } catch (error) {

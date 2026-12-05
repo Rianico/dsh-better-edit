@@ -41,6 +41,24 @@ export function reclaimToolEntry(layer: ScopedToolLayer | undefined, name: strin
 }
 
 /**
+ * Feature-detect an in-place host replacement seam. A supported host swaps the
+ * definition without emptying the registry; the pinned host has none. A caller
+ * that gets `true` still verifies the installed identity before trusting it.
+ */
+export function replaceHostTool(toolsSvc: unknown, def: unknown, scope?: unknown): boolean {
+  const replace = (
+    toolsSvc as { replace?: (definition: unknown, scope?: unknown) => unknown } | undefined
+  )?.replace;
+  if (typeof replace !== "function") return false;
+  try {
+    replace.call(toolsSvc, def, scope);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Register a tool with collision detection, guarded reclaim, and single retry.
  */
 export function registerWithReclaim(options: {
