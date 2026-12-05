@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-05
+
 ### Features
 
 * **toolview:** compose the `edit` row from the host `DisclosureRow`/`PathLabel` atoms — collapsed summary with a path chip, one section per file with its own `+N −M` for multi-file calls, anchored rows rendered verbatim from the v2 payload, `dry run` and warning-count state chips (titles list the `[W_*]` codes), and a typed `refused` row naming the tool's exact `[E_*]` code with its own text; `read` keeps `ReadBlock`, and syntax highlighting stays host-owned. (#283)
