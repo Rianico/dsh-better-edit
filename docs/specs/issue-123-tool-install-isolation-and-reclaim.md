@@ -20,7 +20,11 @@ In a multi-plugin deployment (specifically reproducing under DSH `0.2.2-rc.1` wi
 - Only `read` and `dsh-sol-pi`'s fused `edit` are exposed to the agent.
 - `str_replace_editor`, `undo_last_edit`, the `write` observation hook, the self-heal watcher, and all `tool:*` system prompt guidance sections are missing completely.
 
-### Grounding Evidence in Codebase:
+### Grounding Evidence in Codebase (pre-fix reproduction)
+
+The snippets below reproduce the reported tree, before #276. The install now claims every tool
+synchronously and reconciles after the probe (Invariant 6); they are the defect record, not
+current code.
 
 1. **Async Yield in `installAgentTools` (`src/index.ts:131-140`):**
 
@@ -83,7 +87,7 @@ Reclaim must never blindly delete peer tools on arbitrary errors. Deletion is ex
 - In DSH `packages/core/src/registry.ts`, `NamedEntries.prototype.delete` operates on `this.data.delete(name)`.
 - **Lazy Layer Resolution:** Layer lookups are resolved dynamically at the moment of registration via `getAgentScopedToolLayer(toolsSvc, agent)` to prevent stale layer references.
 - **Post-delete verification:** `reclaimToolEntry` verifies `layer.data.delete(name)` and checks that `layer.get(name) === undefined`. If the layer is unresolvable or deletion fails, it logs an explicit warning citing `#123` and skips re-registration.
-- **Single Retry & Self-Heal Fallback:** Reclaim performs a single retry. If an install-time reclaim loses a race, the definition is retained and passed to the self-heal watcher, which will attempt restoration on subsequent `tools/change` events.
+- **Single Retry & Self-Heal Fallback:** Reclaim performs a single retry. If an install-time registration still fails, the definition is dropped from the install's owned set, so the watcher never heals a name this install does not own; a published install that loses a race to a stale disposer is restored by the watcher on a later `tools/change`.
 
 ### Invariant 5: Build-Time & Factory Fault Isolation
 
@@ -91,9 +95,10 @@ Both tool construction (`buildEditTool`, `buildStrReplaceEditorTool`, `buildUndo
 
 ### Invariant 6: Timing Contract Clarification
 
-- `read` is unconditional (ADR-0032 §2.1) and is registered **synchronously** during `agent/created` without awaiting preset resolution.
-- Named mutating tools (`edit`, `str_replace_editor`, `undo_last_edit`) register _after_ awaiting `resolveToolset` (since `agentPresets.acquireScope` is asynchronous in DSH `0.2.x`), and rely on **guarded entry reclaim** to win ownership over eager peer plugins.
-- Write hooks register post-resolution as context listeners (`tools/pre-execute`, `tools/post-execute`) without reclaim, since they attach to events rather than registering named tools. Note that `buildUndoTool(io, sandbox)` arity pins to `src/tool-undo.ts:78`.
+- `read` and every mutating tool (`edit`, `str_replace_editor`, `undo_last_edit`) are built and registered **synchronously** inside `agent/created`, before any await, so the first `tools.schemas(agent)` a composed model receives names the definition that dispatch will resolve.
+- The mutating registrations carry a fail-closed execution guard (`src/preset-guard.ts`). While the preset probe is pending, `execute` throws a policy refusal that becomes retryable once the probe settles; a declined claim refuses terminally for the session. The host renders either as an `isError` tool result, never a crash and never `UNKNOWN_TOOL`.
+- `await resolveToolset` is unchanged and runs after the claim. On settle it marks each claim granted or declined; a declined name is disposed through its register disposer (falling back to `reclaimToolEntry`) and deleted from the install's owned set, so the preset's built-in is visible again.
+- Only the post-reconcile step registers the write hook, starts the self-heal watcher (kept definitions only), and writes guidance sections, so none of them can describe a tool the policy removed. Note that `buildUndoTool(io, sandbox)` arity pins to `src/tool-undo.ts:436`.
 
 ### Invariant 7: Wire Contract Invariant
 
@@ -207,196 +212,32 @@ export function registerWithReclaim(options: {
 }
 ```
 
-### `src/index.ts` Refactoring Pattern
+### `src/index.ts` install shape
 
-```ts
-import { UNCONDITIONAL_TOOLSET, resolveToolset, sectionsForToolset } from "./preset-toolset.js";
-import { buildUndoTool } from "./tool-undo.js";
-import { getAgentScopedToolLayer, registerWithReclaim } from "./reclaim.js";
-
-function installAgentTools(rootCtx: Context, agent: Agent): void {
-  agent.ctx.effect(() => {
-    let disposed = false;
-    const disposers: Array<() => void> = [];
-    const registerDisposer = (d: (() => void) | undefined) => {
-      if (!d) return;
-      if (disposed) {
-        try {
-          d();
-        } catch {
-          /* ignore best-effort disposal */
-        }
-      } else {
-        disposers.push(d);
-      }
-    };
-
-    const toolsSvc = rootCtx.get("tools");
-    const io = ctxFsIO(rootCtx.fs as FileSystem, rootCtx);
-    const sandbox = new FsSandboxController(rootCtx);
-
-    // Step 1: Synchronous read registration (unconditional, with reclaim)
-    // Anchored definition kept in outer scope for self-heal identity verification
-    const hashReadDef = buildReadTool(io);
-    try {
-      const disposeRead = registerWithReclaim({
-        toolsSvc,
-        agent,
-        agentCtx: agent.ctx,
-        name: "read",
-        def: hashReadDef,
-        logger: rootCtx.logger,
-      });
-      registerDisposer(disposeRead);
-    } catch (err) {
-      rootCtx.logger.warn(
-        `dsh-better-edit: failed to install synchronous read tool: ${err} (#123)`,
-      );
-    }
-
-    // Async IIFE for preset-gated mutating tools and prompt guidance
-    (async () => {
-      let toolset;
-      try {
-        toolset = await resolveToolset(rootCtx, agent.ctx);
-      } catch (err) {
-        rootCtx.logger.warn(`dsh-better-edit: resolveToolset failed, using default: ${err} (#123)`);
-        toolset = UNCONDITIONAL_TOOLSET;
-      }
-      if (disposed) return;
-
-      // Step 2: edit
-      let hashEditDef: unknown;
-      if (toolset.edit) {
-        try {
-          hashEditDef = buildEditTool(io, sandbox);
-          const disposeEdit = registerWithReclaim({
-            toolsSvc,
-            agent,
-            agentCtx: agent.ctx,
-            name: "edit",
-            def: hashEditDef,
-            logger: rootCtx.logger,
-          });
-          registerDisposer(disposeEdit);
-        } catch (err) {
-          rootCtx.logger.warn(`dsh-better-edit: failed to build/register edit: ${err} (#123)`);
-        }
-      }
-      if (disposed) return;
-
-      // Step 3: str_replace_editor
-      let hashStrReplaceDef: unknown;
-      if (toolset.strReplaceEditor) {
-        try {
-          hashStrReplaceDef = buildStrReplaceEditorTool(io, sandbox);
-          const disposeStr = registerWithReclaim({
-            toolsSvc,
-            agent,
-            agentCtx: agent.ctx,
-            name: "str_replace_editor",
-            def: hashStrReplaceDef,
-            logger: rootCtx.logger,
-          });
-          registerDisposer(disposeStr);
-        } catch (err) {
-          rootCtx.logger.warn(
-            `dsh-better-edit: failed to build/register str_replace_editor: ${err} (#123)`,
-          );
-        }
-      }
-      if (disposed) return;
-
-      // Step 4: undo_last_edit (built and registered with reclaim)
-      if (toolset.undo) {
-        try {
-          const hashUndoDef = buildUndoTool(io, sandbox);
-          const disposeUndo = registerWithReclaim({
-            toolsSvc,
-            agent,
-            agentCtx: agent.ctx,
-            name: "undo_last_edit",
-            def: hashUndoDef,
-            logger: rootCtx.logger,
-          });
-          registerDisposer(disposeUndo);
-        } catch (err) {
-          rootCtx.logger.warn(`dsh-better-edit: failed to register undo tool: ${err} (#123)`);
-        }
-      }
-      if (disposed) return;
-
-      // Step 5: write hook (pre/post listeners on agent context; no tool name collision surface)
-      if (toolset.writeHook) {
-        try {
-          registerDisposer(registerWriteHook(rootCtx, agent.ctx, io));
-        } catch (err) {
-          rootCtx.logger.warn(`dsh-better-edit: failed to register write hook: ${err} (#123)`);
-        }
-      }
-      if (disposed) return;
-
-      // Step 6: self-heal watcher (receives the exact owned hashReadDef from Step 1)
-      try {
-        registerDisposer(
-          createSelfHealWatcher({
-            agentId: agent.id,
-            rootCtx,
-            agent,
-            agentCtx: agent.ctx,
-            toolsSvc,
-            hashReadDef, // Owned reference preserved!
-            hashEditDef,
-            hashStrReplaceDef,
-          }),
-        );
-      } catch (err) {
-        rootCtx.logger.warn(
-          `dsh-better-edit: failed to initialize self-heal watcher: ${err} (#123)`,
-        );
-      }
-      if (disposed) return;
-
-      // Step 7: system prompt guidance
-      try {
-        const sections = sectionsForToolset(await resolveAgentSections(rootCtx, agent), toolset);
-        if (disposed) return;
-        for (const section of sections) {
-          registerDisposer(agent.ctx.systemPrompt.section(section));
-        }
-      } catch (err) {
-        rootCtx.logger.warn(
-          `dsh-better-edit: failed to register system prompt guidance: ${err} (#123)`,
-        );
-      }
-    })().catch((err) => {
-      rootCtx.logger.warn(`dsh-better-edit: unhandled async install failure: ${err} (#123)`);
-    });
-
-    return () => {
-      disposed = true;
-      for (const dispose of disposers) {
-        try {
-          dispose();
-        } catch {
-          /* ignore best-effort disposal */
-        }
-      }
-      disposers.length = 0;
-    };
-  });
-}
-```
+`installAgentTools` owns one registration turn. It builds `read`, `edit`,
+`str_replace_editor` and `undo_last_edit`, wraps every mutating definition in the
+`src/preset-guard.ts` gate, and registers all four synchronously through
+`registerWithReclaim` before it awaits `resolveToolset`. The probe then settles a per-name
+claim: a granted name stays, while a declined name is disposed through its register
+disposer (falling back to `reclaimToolEntry`) and removed from the install's owned set.
+Only the post-reconcile step registers the write hook, starts the self-heal watcher with
+the kept definitions, and writes the guidance sections filtered by the toolset answer.
+The source is the record; the pins live in `test/core/preset-tools-gate.test.ts` and
+`test/core/preset-guard.test.ts`.
 
 ---
 
 ## 4. Verification & Testing Strategy
 
-1. **Unit Test Suite (`test/core/tool-install-isolation.test.ts`):**
+1. **Install and policy pins:**
+   - `test/core/preset-guard.test.ts` — a pending claim refuses with the retry text and never runs the body; a granted claim dispatches to the body; a declined claim refuses terminally; the guard preserves object identity.
+   - `test/core/preset-tools-gate.test.ts` — the first composed schema names the claimed edit; the pending call is refused; a read-only preset reconciles to `read` and the built-in executes; a rejected probe falls back to the unconditional install; reconcile leaves a peer definition that took the claimed name.
+2. **Unit Test Suite (`test/core/tool-install-isolation.test.ts`):**
    - **Simulated Peer Collision:** Pre-register dummy `edit` and `undo_last_edit` tools in `agent.ctx.tools`. Verify `dsh-better-edit` reclaims them, registers its own hashline tools, and completes registration of `read`, `str_replace_editor`, `undo_last_edit`, write hooks, self-heal, and guidance.
    - **Self-Heal Anchor Identity Check:** Confirm that `createSelfHealWatcher` receives the owned `hashReadDef` reference from Step 1, rather than a snapshot from `layer.get("read")`.
    - **Disposal on In-Flight Teardown:** Simulate agent disposal while `resolveToolset` is pending. Confirm that late-resolving tool registrations are immediately disposed and do not leak into the dead scope.
    - **Non-Collision Registration Failure:** Trigger a throw on an invalid tool definition; verify `reclaimToolEntry` is NOT called and existing peer tool remains untouched.
    - **Fault Isolation:** Stub `buildEditTool` to throw; verify remaining tools and guidance still install successfully.
-2. **Quality Gates:**
-   - `pnpm run typecheck && pnpm test && pnpm run build`.
+3. **Self-heal pins (`test/core/self-heal.test.ts`):** multi-tool takeover in one turn, nested-change coalescing, the backoff sequence and cap, the stable-window reset at a takeover, the one-shot retry (armed on a suppressed heal, cleared by an admitted heal and dispose), restore-on-refusal only when the name is empty, inherited-`builtin` classification, and the dormant host-replace seam.
+4. **Quality Gates:**
+   - `pnpm run verify && pnpm run build`.

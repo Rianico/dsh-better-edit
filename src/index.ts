@@ -28,7 +28,8 @@ import {
   UNCONDITIONAL_TOOLSET,
   type HashlineToolset,
 } from "./preset-toolset.js";
-import { registerWithReclaim } from "./reclaim.js";
+import { getAgentScopedToolLayer, reclaimToolEntry, registerWithReclaim } from "./reclaim.js";
+import { createPresetGate } from "./preset-guard.js";
 import { initHasher } from "./hashline/hash-assign.js";
 import {
   composeSections,
@@ -148,26 +149,95 @@ function installAgentTools(rootCtx: Context, agent: Agent): void {
     const toolsSvc = rootCtx.get("tools");
     const io = ctxFsIO(rootCtx.fs as FileSystem, rootCtx);
     const sandbox = new FsSandboxController(rootCtx);
+    const gate = createPresetGate();
+    const ownedDefs = new Map<string, { def: unknown; dispose?: () => void }>();
+
+    const claimTool = (name: string, def: unknown): void => {
+      try {
+        const dispose = registerWithReclaim({
+          toolsSvc,
+          agent,
+          agentCtx: agent.ctx,
+          name,
+          def,
+          logger: rootCtx.logger,
+        });
+        if (dispose === undefined) return;
+        registerDisposer(dispose);
+        ownedDefs.set(name, { def, dispose });
+      } catch (error) {
+        rootCtx.logger.warn(
+          `dsh-better-edit: failed to register ${name}: ${error instanceof Error ? error.message : String(error)} (#123)`,
+        );
+      }
+    };
 
     const hashReadDef = wrapToolWithAgentStore(buildReadTool(io), (message) =>
       rootCtx.logger.warn(message),
     );
-    try {
-      registerDisposer(
-        registerWithReclaim({
-          toolsSvc,
-          agent,
-          agentCtx: agent.ctx,
-          name: "read",
-          def: hashReadDef,
-          logger: rootCtx.logger,
-        }),
-      );
-    } catch (error) {
-      rootCtx.logger.warn(
-        `dsh-better-edit: failed to install synchronous read tool: ${error instanceof Error ? error.message : String(error)} (#123)`,
-      );
+    claimTool("read", hashReadDef);
+
+    const mutating: Array<{
+      name: string;
+      field: "edit" | "strReplaceEditor" | "undo";
+      build: () => unknown;
+    }> = [
+      {
+        name: "edit",
+        field: "edit",
+        build: () =>
+          gate.guard(
+            wrapToolWithAgentStore(buildEditTool(io, sandbox), (message) =>
+              rootCtx.logger.warn(message),
+            ),
+          ),
+      },
+      {
+        name: "str_replace_editor",
+        field: "strReplaceEditor",
+        build: () => gate.guard(buildStrReplaceEditorTool(io, sandbox)),
+      },
+      {
+        name: "undo_last_edit",
+        field: "undo",
+        build: () =>
+          gate.guard(
+            wrapToolWithAgentStore(buildUndoTool(io, sandbox), (message) =>
+              rootCtx.logger.warn(message),
+            ),
+          ),
+      },
+    ];
+
+    for (const entry of mutating) {
+      try {
+        claimTool(entry.name, entry.build());
+      } catch (error) {
+        rootCtx.logger.warn(
+          `dsh-better-edit: failed to build/register ${entry.name}: ${error instanceof Error ? error.message : String(error)} (#123)`,
+        );
+      }
     }
+
+    const reconcile = (name: string): void => {
+      const owned = ownedDefs.get(name);
+      ownedDefs.delete(name);
+      if (owned === undefined) return;
+      const layer = getAgentScopedToolLayer(toolsSvc, agent);
+      if ((layer?.get?.(name) ?? layer?.data?.get(name)) !== owned.def) return;
+      try {
+        owned.dispose?.();
+      } catch (error) {
+        rootCtx.logger.warn(
+          `dsh-better-edit: failed to unregister declined tool ${name}: ${error instanceof Error ? error.message : String(error)} (#123)`,
+        );
+      }
+      if (layer?.get?.(name) === owned.def && !reclaimToolEntry(layer, name)) {
+        rootCtx.logger.warn(
+          `dsh-better-edit: failed to reclaim declined tool ${name} from the agent layer (#123)`,
+        );
+      }
+    };
 
     (async () => {
       let toolset: HashlineToolset;
@@ -181,74 +251,14 @@ function installAgentTools(rootCtx: Context, agent: Agent): void {
       }
       if (disposed) return;
 
-      let hashEditDef: unknown;
-      if (toolset.edit) {
-        try {
-          hashEditDef = wrapToolWithAgentStore(buildEditTool(io, sandbox), (message) =>
-            rootCtx.logger.warn(message),
-          );
-          registerDisposer(
-            registerWithReclaim({
-              toolsSvc,
-              agent,
-              agentCtx: agent.ctx,
-              name: "edit",
-              def: hashEditDef,
-              logger: rootCtx.logger,
-            }),
-          );
-        } catch (error) {
-          rootCtx.logger.warn(
-            `dsh-better-edit: failed to build/register edit: ${error instanceof Error ? error.message : String(error)} (#123)`,
-          );
+      for (const entry of mutating) {
+        if (toolset[entry.field]) {
+          gate.allow(entry.name);
+          continue;
         }
+        gate.deny(entry.name);
+        reconcile(entry.name);
       }
-      if (disposed) return;
-
-      let hashStrReplaceDef: unknown;
-      if (toolset.strReplaceEditor) {
-        try {
-          hashStrReplaceDef = buildStrReplaceEditorTool(io, sandbox);
-          registerDisposer(
-            registerWithReclaim({
-              toolsSvc,
-              agent,
-              agentCtx: agent.ctx,
-              name: "str_replace_editor",
-              def: hashStrReplaceDef,
-              logger: rootCtx.logger,
-            }),
-          );
-        } catch (error) {
-          rootCtx.logger.warn(
-            `dsh-better-edit: failed to build/register str_replace_editor: ${error instanceof Error ? error.message : String(error)} (#123)`,
-          );
-        }
-      }
-      if (disposed) return;
-
-      if (toolset.undo) {
-        try {
-          const hashUndoDef = wrapToolWithAgentStore(buildUndoTool(io, sandbox), (message) =>
-            rootCtx.logger.warn(message),
-          );
-          registerDisposer(
-            registerWithReclaim({
-              toolsSvc,
-              agent,
-              agentCtx: agent.ctx,
-              name: "undo_last_edit",
-              def: hashUndoDef,
-              logger: rootCtx.logger,
-            }),
-          );
-        } catch (error) {
-          rootCtx.logger.warn(
-            `dsh-better-edit: failed to register undo tool: ${error instanceof Error ? error.message : String(error)} (#123)`,
-          );
-        }
-      }
-      if (disposed) return;
 
       if (toolset.writeHook) {
         try {
@@ -261,23 +271,32 @@ function installAgentTools(rootCtx: Context, agent: Agent): void {
       }
       if (disposed) return;
 
-      try {
-        registerDisposer(
-          createSelfHealWatcher({
-            agentId: agent.id,
-            rootCtx,
-            agent,
-            agentCtx: agent.ctx,
-            toolsSvc,
-            hashReadDef,
-            hashEditDef,
-            hashStrReplaceDef,
-          }),
-        );
-      } catch (error) {
-        rootCtx.logger.warn(
-          `dsh-better-edit: failed to initialize self-heal watcher: ${error instanceof Error ? error.message : String(error)} (#123)`,
-        );
+      const keptReadDef = ownedDefs.get("read")?.def;
+      const keptEditDef = ownedDefs.get("edit")?.def;
+      const keptStrReplaceDef = ownedDefs.get("str_replace_editor")?.def;
+      if (
+        keptReadDef !== undefined ||
+        keptEditDef !== undefined ||
+        keptStrReplaceDef !== undefined
+      ) {
+        try {
+          registerDisposer(
+            createSelfHealWatcher({
+              agentId: agent.id,
+              rootCtx,
+              agent,
+              agentCtx: agent.ctx,
+              toolsSvc,
+              hashReadDef: keptReadDef,
+              hashEditDef: keptEditDef,
+              hashStrReplaceDef: keptStrReplaceDef,
+            }),
+          );
+        } catch (error) {
+          rootCtx.logger.warn(
+            `dsh-better-edit: failed to initialize self-heal watcher: ${error instanceof Error ? error.message : String(error)} (#123)`,
+          );
+        }
       }
       if (disposed) return;
 
@@ -308,6 +327,7 @@ function installAgentTools(rootCtx: Context, agent: Agent): void {
         }
       }
       disposers.length = 0;
+      ownedDefs.clear();
 
       detachAgent(agent.id).catch((error) =>
         rootCtx.logger.warn(
