@@ -32,6 +32,8 @@ All notable changes to this project will be documented in this file.
 
 ### Documentation
 
+* **docs:** table all eleven warning codes in both READMEs — the ten applied-tier codes plus the read-tier `W_MIXED_EOL` — with a fourth Audience column (`MODEL`/`USER`, `—` for the read notice), and a parity test derives the set from `WARNING_REGISTRY` plus the `ReadWarningCode` union so the tables cannot drift again.
+
 * **docs:** state that the `str_replace_editor` shadow exists only when the composed preset mounts `@deepseek-ai/dsh-tool-str-replace-editor`, cross-reference the built-in's `FS_ALREADY_EXISTS`, and correct the shadow's blind-edit description to `E_BLIND_REPLACE` (#268)
 
 ## [1.4.0] - 2026-12-02
