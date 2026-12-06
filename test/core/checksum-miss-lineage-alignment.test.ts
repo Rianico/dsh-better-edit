@@ -15,6 +15,7 @@ import { normFromText } from "../../src/file-view.js";
 import type { LineageRow } from "../../src/snapshot-store/lineage-store.js";
 import { useTestHome } from "../support/fixtures.js";
 import { seededHashes } from "../support/anchors.js";
+import { hashStorePath } from "../../src/store-tenancy.js";
 
 beforeAll(async () => {
   await initHasher();
@@ -27,7 +28,7 @@ function pathFor(name: string): string {
 }
 
 function sqlitePath(): string {
-  return join(dirname(home.testPath), ".dsh", "plugins", "dsh-better-edit", "hash-store.sqlite");
+  return hashStorePath();
 }
 
 function lineageRows(anchors: string[], lines: string[]): LineageRow[] {

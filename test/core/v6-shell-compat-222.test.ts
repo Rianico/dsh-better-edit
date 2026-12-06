@@ -19,6 +19,7 @@ import { recordServed } from "../../src/session-view.js";
 import { saveUndo } from "../../src/undo-edit.js";
 import { initHasher, contentChecksum } from "../../src/hashline/hash-assign.js";
 import { getWritableTempRoot } from "../support/fixtures.js";
+import { hashStorePath } from "../../src/store-tenancy.js";
 
 const SESSION = "test-session";
 
@@ -40,12 +41,8 @@ async function withTempHome(run: (home: string) => Promise<void>): Promise<void>
   }
 }
 
-function configHome(home: string): string {
-  return join(home, ".dsh", "plugins", "dsh-better-edit");
-}
-
-function sqlitePath(home: string): string {
-  return join(configHome(home), "hash-store.sqlite");
+function sqlitePath(_home: string): string {
+  return hashStorePath();
 }
 
 /** The released v6 column lists — the shape a v6 process prepares against (ADR-0016). */

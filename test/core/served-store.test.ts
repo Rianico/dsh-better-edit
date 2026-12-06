@@ -28,6 +28,7 @@ import { initHasher, contentChecksum } from "../../src/hashline/hash-assign.js";
 import { HASH_SPACE, idxToHash, lineHashesPure } from "../../src/hashline/hash-assign.js";
 import { getWritableTempRoot } from "../support/fixtures.js";
 import { saveUndo } from "../../src/undo-edit.js";
+import { hashStorePath } from "../../src/store-tenancy.js";
 
 const SESSION = "test-session";
 
@@ -1000,6 +1001,6 @@ function configHome(home: string): string {
   return join(home, ".dsh", "plugins", "dsh-better-edit");
 }
 
-function sqlitePath(home: string): string {
-  return join(configHome(home), "hash-store.sqlite");
+function sqlitePath(_home: string): string {
+  return hashStorePath();
 }

@@ -20,6 +20,7 @@ import { VACUUM_MAX_SNAPSHOTS_PER_PATH, vacuumSnapshots } from "../../src/snapsh
 import { saveUndo, type UndoEntry } from "../../src/undo-edit.js";
 import { splitLines } from "../../src/utils.js";
 import { getWritableTempRoot } from "../support/fixtures.js";
+import { hashStorePath } from "../../src/store-tenancy.js";
 
 const SESSION = "test-session-257";
 
@@ -53,8 +54,8 @@ function configHome(home: string): string {
   return join(home, ".dsh", "plugins", "dsh-better-edit");
 }
 
-function sqlitePath(home: string): string {
-  return join(configHome(home), "hash-store.sqlite");
+function sqlitePath(_home: string): string {
+  return hashStorePath();
 }
 
 async function writeConfig(home: string, yaml: string): Promise<void> {

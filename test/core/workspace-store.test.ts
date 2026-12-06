@@ -11,7 +11,8 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { withWorkspace, workspaceCwd } from "../../src/workspace-context.js";
-import { hashStorePath } from "../../src/store-tenancy.js";
+import { hashStorePath, storeFileNameFor } from "../../src/store-tenancy.js";
+import { HASH_STORE_VERSION } from "../../src/constants.js";
 import { loadHashStore, shutdownHashStore } from "../../src/hash-store.js";
 import { recordServed, loadServed } from "../../src/session-view.js";
 import { lineHashes } from "../../src/hashline/index.js";
@@ -62,11 +63,13 @@ describe("workspace context", () => {
       const { _resetConfigCache } = await import("../../src/store-config.js");
       _resetConfigCache();
       try {
-        expect(hashStorePath(cwd)).toBe(join(cwd, ".dsh_better_edit", "hash-store.sqlite"));
+        expect(hashStorePath(cwd)).toBe(
+          join(cwd, ".dsh_better_edit", storeFileNameFor(HASH_STORE_VERSION)),
+        );
         await withWorkspace(cwd, async () => {
           await loadHashStore();
         });
-        expect(existsSync(join(cwd, ".dsh_better_edit", "hash-store.sqlite"))).toBe(true);
+        expect(existsSync(hashStorePath(cwd))).toBe(true);
       } finally {
         const { _resetConfigCache: r } = await import("../../src/store-config.js");
         r();
@@ -86,7 +89,7 @@ describe("workspace context", () => {
       try {
         const p = hsp(cwd);
         expect(p).toContain(join("runtime"));
-        expect(p.endsWith("hash-store.sqlite")).toBe(true);
+        expect(p.endsWith(storeFileNameFor(HASH_STORE_VERSION))).toBe(true);
         await withWorkspace(cwd, async () => {
           await loadHashStore();
         });

@@ -7,6 +7,7 @@ import { loadHashStore, shutdownHashStore } from "../../src/hash-store.js";
 import { HASH_RE, initHasher, rawDigest } from "../../src/hashline/hash-assign.js";
 import { lineHashes } from "../../src/hashline/hash.js";
 import { useTestHome } from "../support/fixtures.js";
+import { hashStorePath } from "../../src/store-tenancy.js";
 
 beforeAll(async () => {
   await initHasher();
@@ -19,7 +20,7 @@ function pathFor(name: string): string {
 }
 
 function sqlitePath(): string {
-  return join(dirname(home.testPath), ".dsh", "plugins", "dsh-better-edit", "hash-store.sqlite");
+  return hashStorePath();
 }
 
 describe("line_lineage.raw_hash — schema column", () => {

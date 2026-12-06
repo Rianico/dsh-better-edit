@@ -16,6 +16,7 @@ import { getWritableTempRoot } from "../support/fixtures.js";
 import { contentChecksum } from "../../src/hashline/hash-assign.js";
 import { vi } from "vitest";
 import { initHasher } from "../../src/hashline/hash-assign.js";
+import { hashStorePath } from "../../src/store-tenancy.js";
 
 const SESSION = "test-session";
 
@@ -82,8 +83,7 @@ describe("coverage-agent-d hash-store operations", () => {
         SESSION,
       );
       expect(store.getUndo("/u.ts", SESSION)).toBeDefined();
-      const home = process.env.HOME!;
-      const sqlitePath = join(home, ".dsh", "plugins", "dsh-better-edit", "hash-store.sqlite");
+      const sqlitePath = hashStorePath();
       const db = new DatabaseSync(sqlitePath) as any;
       db.exec(
         "INSERT OR REPLACE INTO file_undo (path, content, bom, ending, hashes, result_content, snapshot_hash, updated_at) VALUES ('/badundo','c','','\\n','not-json','r',NULL,123)",

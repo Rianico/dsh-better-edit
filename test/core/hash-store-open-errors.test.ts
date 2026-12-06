@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -121,7 +121,7 @@ describe("hash store open error handling", () => {
     shutdownHashStore();
     await expect(loadHashStore()).rejects.toThrow(/not a database/);
     expect(state.rename).toHaveBeenCalledWith(
-      expect.stringMatching(/hash-store\.sqlite$/),
+      expect.stringMatching(/hash-store(?:-v\d+)?\.sqlite$/),
       expect.stringMatching(/\.corrupt-/),
     );
   });
@@ -166,9 +166,11 @@ describe("hash store open error handling", () => {
     const { isCorruptionError } = await import("../../src/hash-store");
     const { DomainError } = await import("../../src/domain-errors");
     const refusal = new DomainError("E_STORE_NEWER_VERSION", {
-      path: "/store/hash-store.sqlite",
+      path: "/store/hash-store-v11.sqlite",
       storedVersion: 999,
       supportedVersion: 6,
+      storeDir: "/store",
+      configPath: "/home/.dsh/plugins/dsh-better-edit/config.yaml",
     });
     expect(isCorruptionError(refusal)).toBe(false);
     const lookalike = new DomainError("E_UNKNOWN", {
