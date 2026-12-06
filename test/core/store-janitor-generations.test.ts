@@ -91,7 +91,9 @@ describe("janitor — every generation counts", () => {
     const dir = join(runtimeDir, "recent-workspace-deadbeef");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, CURRENT), "x".repeat(2000));
-    writeFileSync(join(dir, "hash-store-v9.sqlite"), "x".repeat(8000));
+    writeFileSync(join(dir, "hash-store-v9.sqlite"), "x".repeat(4000));
+    writeFileSync(join(dir, "hash-store-v9.sqlite-wal"), "x".repeat(2000));
+    writeFileSync(join(dir, "hash-store-v9.sqlite-shm"), "x".repeat(2000));
 
     await runCentralJanitorIfDue();
 

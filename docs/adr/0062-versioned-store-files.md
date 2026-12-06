@@ -31,10 +31,11 @@ schema generation its own file in the existing tenancy directory.
   generations first (highest stamp, then highest file version, then mtime), the
   legacy unversioned file only when no versioned source qualifies. It snapshots the
   source with SQLite `VACUUM INTO` into a temp beside the destination, installs the
-  snapshot no-clobber (`link`; `EEXIST` means another writer won and its destination
-  is used; rename only after re-checking absence), opens the copy, and runs the
-  existing `migrateForward`. The source is never renamed, rewritten, migrated, or
-  deleted, so a rollback still finds its pre-upgrade store.
+  snapshot no-clobber: `link` is the fast path; without hard links an exclusive
+  `*.install-lock` directory plus an atomic `rename` installs the complete snapshot.
+  `EEXIST` means another writer won and its destination is used. It then opens the
+  copy and runs the existing `migrateForward`. The source is never renamed, rewritten,
+  migrated, or deleted, so a rollback still finds its pre-upgrade store.
 - **No cross-name migration or downgrade.** A build never migrates another
   generation's file in place and never writes a lower stamp. Once the
   current-generation file exists it is authoritative and later opens never re-copy
@@ -82,11 +83,13 @@ schema generation its own file in the existing tenancy directory.
 
 - A rollback opens its own generation; a schema upgrade preserves undo history; a
   downgrade followed by a re-upgrade reuses the newer file untouched.
-- Two processes adopting at once are unordered but safe: `link` no-clobber makes one
-  destination win, and the loser opens the winner's complete file.
-- A crash before install leaves only a temp beside the destination (never a candidate
-  and never a half-open store); a crash after install leaves a complete destination.
-  The next open discards matching stale temps for that destination.
+- Two processes adopting at once are unordered but safe: `link` (or the lock+rename
+  fallback) makes one destination win, and the loser uses the winner's complete file.
+- Only a complete snapshot is ever renamed into place. A crash before install leaves a
+  temp and a reclaimable lock directory beside the destination — never a visible
+  half-open destination; a crash after install leaves a complete destination. The next
+  open discards matching stale temps (young temps are left to a live adopter) and
+  treats a zero-length destination as absent.
 - One operator-visible refusal remains: a foreign store placed at the
   current-generation path. It names the four recovery pointers.
 - Known limitation: the janitor's live set is per-process, so an attached

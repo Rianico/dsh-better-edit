@@ -8,22 +8,26 @@
  * an empty current-generation store. Ref: docs/adr/0062-versioned-store-files.md
  */
 import {
-  constants as fsConstants,
-  copyFileSync,
   existsSync,
   linkSync,
+  mkdirSync,
   readdirSync,
+  renameSync,
+  rmSync,
   statSync,
   unlinkSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { HASH_STORE_BUSY_TIMEOUT, HASH_STORE_VERSION } from "./constants.js";
-import { isStoreFileName, storeFileNameVersion } from "./store-tenancy.js";
+import { isStoreFileName, storeFileNameVersion, storeFileSiblings } from "./store-tenancy.js";
 import { errCode } from "./utils.js";
 
 const TEMP_STALE_MS = 60_000;
 const SNAPSHOT_ATTEMPTS = 2;
+const LOCK_WAIT_MS = 2_000;
+const LOCK_POLL_MS = 25;
+const LOCK_STALE_MS = 5_000;
 
 /**
  * Read-only probe of the store's schema stamp. Safe on a store whose schema
@@ -180,11 +184,42 @@ function snapshotInto(sourcePath: string, tempPath: string): void {
   }
 }
 
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function waitForDestination(destination: string, timeoutMs: number): boolean {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (existsSync(destination)) return true;
+    sleepSync(LOCK_POLL_MS);
+  }
+  return existsSync(destination);
+}
+
+function lockAgeMs(lockDir: string): number {
+  try {
+    return Date.now() - statSync(lockDir).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+function reclaimLock(lockDir: string): void {
+  try {
+    rmSync(lockDir, { recursive: true, force: true });
+  } catch (error) {
+    console.warn(
+      `dsh-better-edit: could not remove install lock ${lockDir}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
 /**
  * Install the temp as the generation file without ever replacing an existing destination.
- * `link` is the fast path; the fallback is exclusive-create (`COPYFILE_EXCL`, an `O_EXCL`
- * open), so two concurrent adopters cannot clobber each other on a no-hardlink filesystem.
- * Returns true when this call created the destination.
+ * `link` is the fast path. Without hard links, an exclusive lock directory plus an atomic
+ * `rename` of the complete snapshot installs it, so a crash can never leave a visible
+ * half-open destination. Returns true when this call created the destination.
  */
 export function installSnapshotNoClobber(tempPath: string, destination: string): boolean {
   try {
@@ -196,15 +231,41 @@ export function installSnapshotNoClobber(tempPath: string, destination: string):
       return false;
     }
   }
+
+  const lockDir = `${destination}.install-lock`;
+  let acquired = false;
+  for (let attempt = 0; attempt < 2 && !acquired; attempt += 1) {
+    try {
+      mkdirSync(lockDir);
+      acquired = true;
+    } catch (error) {
+      if (errCode(error) !== "EEXIST") throw error;
+      if (existsSync(destination)) {
+        unlinkQuietly(tempPath);
+        return false;
+      }
+      const stale = lockAgeMs(lockDir) >= LOCK_STALE_MS;
+      if (!stale && waitForDestination(destination, LOCK_WAIT_MS)) {
+        unlinkQuietly(tempPath);
+        return false;
+      }
+      if (attempt === 0) reclaimLock(lockDir);
+    }
+  }
+  if (!acquired) {
+    unlinkQuietly(tempPath);
+    return false;
+  }
+
   try {
-    copyFileSync(tempPath, destination, fsConstants.COPYFILE_EXCL);
-    return true;
-  } catch (error) {
-    if (errCode(error) === "EEXIST") {
+    if (existsSync(destination)) {
       unlinkQuietly(tempPath);
       return false;
     }
-    throw error;
+    renameSync(tempPath, destination);
+    return true;
+  } finally {
+    reclaimLock(lockDir);
   }
 }
 
@@ -214,7 +275,14 @@ export function installSnapshotNoClobber(tempPath: string, destination: string):
  * Returns the adopted source path, or undefined when nothing was adopted.
  */
 export function adoptIfNeeded(storePath: string, excludeSource?: string): string | undefined {
-  if (existsSync(storePath)) return undefined;
+  if (existsSync(storePath)) {
+    try {
+      if (statSync(storePath).size > 0) return undefined;
+    } catch {
+      return undefined;
+    }
+    for (const sibling of storeFileSiblings(storePath)) unlinkQuietly(sibling);
+  }
   cleanupTemps(storePath);
   const tempPath = `${storePath}.tmp-${process.pid}`;
   const candidates = listStoreCandidates(dirname(storePath), storePath).filter(
@@ -238,15 +306,17 @@ export function adoptIfNeeded(storePath: string, excludeSource?: string): string
       );
       continue;
     }
+    let installed = false;
     try {
-      installSnapshotNoClobber(tempPath, storePath);
+      installed = installSnapshotNoClobber(tempPath, storePath);
     } catch (error) {
       console.warn(
         `dsh-better-edit: could not install the adopted store at ${storePath}: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
     unlinkQuietly(tempPath);
-    if (existsSync(storePath)) return source.path;
+    if (installed) return source.path;
+    if (existsSync(storePath)) return undefined;
   }
   return undefined;
 }

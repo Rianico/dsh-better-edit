@@ -14,6 +14,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  statSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -350,6 +351,19 @@ describe("versioned store — copy-forward from older generations", () => {
     shutdownHashStore();
     expect(existsSync(temp)).toBe(false);
     expect(readMarker(CURRENT)).toBe("v10");
+  });
+
+  it("adopts a valid source when a crashed open left a zero-length destination", async () => {
+    const ws = makeWorkspace("store-adopt-zero-");
+    withHome(ws);
+    seedCandidate(join(hashStoreDir(ws), storeFileNameFor(10)), 10, "v10");
+    writeFileSync(CURRENT, "");
+
+    const store = await loadHashStore(ws);
+    expect(store.getSnapshot("/none.ts", "x\n")).toBeUndefined();
+    shutdownHashStore();
+    expect(readMarker(CURRENT)).toBe("v10");
+    expect(statSync(CURRENT).size).toBeGreaterThan(0);
   });
 
   it("recovers an upgrade copy after quarantining a corrupt current file", async () => {
