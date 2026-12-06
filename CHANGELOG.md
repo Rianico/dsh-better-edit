@@ -15,7 +15,7 @@ All notable changes to this project will be documented in this file.
 
 * **store:** give each schema generation its own `hash-store-v<schema>.sqlite` inside the unchanged tenancy directory, copy the newest store this build understands forward with `VACUUM INTO` (the source stays byte-identical), start an empty current generation when only a newer one exists, count every generation in the janitor while retaining the current plus previous in live directories, and name `storeDir`, `DSH_BETTER_EDIT_STORE_DIR` and the config path in `E_STORE_NEWER_VERSION`. (#304)
 
-* **store:** give the adoption install fallback an owner token and a bounded, non-stealing wait, and treat a zero-length generation file as crash residue only when it is older than the crash threshold; add subprocess flap and hot-WAL evidence.
+* **store:** give the adoption install fallback an owner token and a bounded, non-stealing wait, and treat a zero-length generation file as crash residue only when it is older than the crash threshold; add subprocess flap and hot-WAL evidence. (#309)
 
 ## [1.5.0] - 2026-12-05
 
