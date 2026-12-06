@@ -3,6 +3,9 @@
 Date: 2026-09-23
 Status: accepted
 Related: `src/hash-store.ts` (`buildStore`), `src/domain-errors.ts` (`E_STORE_NEWER_VERSION`)
+Amended by: [ADR-0062](0062-versioned-store-files.md) — per-version store files, copy-forward
+adoption, janitor retention. The historical version-boundary lines below ("stays `6`", stamp
+"10" refused) record their own date and stay as written.
 
 ## Context
 

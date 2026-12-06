@@ -11,6 +11,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Bug Fixes
+
+* **store:** give each schema generation its own `hash-store-v<schema>.sqlite` inside the unchanged tenancy directory, copy the newest store this build understands forward with `VACUUM INTO` (the source stays byte-identical), start an empty current generation when only a newer one exists, count every generation in the janitor while retaining the current plus previous in live directories, and name `storeDir`, `DSH_BETTER_EDIT_STORE_DIR` and the config path in `E_STORE_NEWER_VERSION`.
+
 ## [1.5.0] - 2026-12-05
 
 ### Features

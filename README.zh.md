@@ -126,7 +126,7 @@ kQmx│}
 默认无仓库污染。存储位于 `$DSH_HOME/plugins/dsh-better-edit/runtime/<name>-<hash8>/`（`central`）。
 
 > [!NOTE]
-> DB 文件是**可丢弃的缓存**——下次调用 `read` 时会自动重建（哈希值由文件内容重新推导）。可随时 `rm -rf` 任意 `runtime/<name>-<hash8>/` 或 `hash-store.sqlite*` 以回收磁盘；不会丢失用户数据（仅丢失锚点历史和撤销快照）。
+> DB 文件是**可丢弃的缓存**——下次调用 `read` 时会自动重建（哈希值由文件内容重新推导）。可随时 `rm -rf` 任意 `runtime/<name>-<hash8>/` 或 `hash-store-v<schema>.sqlite*` 以回收磁盘；不会丢失用户数据（仅丢失锚点历史和撤销快照）。
 
 如需回退到旧的同址或自定义根：
 
@@ -322,7 +322,7 @@ token 基准测试衡量的是模型发出的负载——它假设模型每次�
 | `[E_UNDO_NOT_RECORDED]`     | 回滚已落盘但存储未能记录                                                                                                               | 重新读取；下次撤销会以过期为由拒绝并保留历史                                                                                                                               |
 | `[E_UNDO_TRANSACTION_OPEN]` | 该文件的剪切事务仍未关闭，文件对尚未落定                                                                                               | 不写任何内容；下次编辑收敛事务后再重试撤销                                                                                                                                 |
 | `[E_UNDO_REVERT_FAILED]`    | 关联撤销中途被打断且永不报告成功；开放的回滚意图将在下一次有效应用时经由持久意图修复收敛，历史保留                                     | 运行任意编辑以便修复收敛事务，然后重试撤销                                                                                                                                 |
-| `[E_STORE_NEWER_VERSION]`   | 存储由更新版本的插件写入                                                                                                               | 升级插件，或改用其他存储目录                                                                                                                                               |
+| `[E_STORE_NEWER_VERSION]`   | 存储由更新版本的插件写入                                                                                                               | 升级插件；或迁移存储：在 `$DSH_HOME/plugins/dsh-better-edit/config.yaml` 中设置 `storeDir`，或使用环境变量 `DSH_BETTER_EDIT_STORE_DIR`                                     |
 | `[E_UNKNOWN]`               | 未预期的内部错误                                                                                                                       | 上报；消息原文保留                                                                                                                                                         |
 
 ### 警告码
@@ -357,9 +357,9 @@ dsh 的工具注册表按作用域解析：agent 看到的是 `agent → preset 
 
 ## 存储
 
-哈希快照、已提供状态行与撤销历史存放在一个 SQLite 库中——**默认 central**（`$DSH_HOME/plugins/dsh-better-edit/runtime/<name>-<hash8>/hash-store.sqlite`，可通过 `ls` 查看，带 `.wsPath` 旁路文件）。旧的同址 `<workspace>/.dsh_better_edit/` 仍可通过 `config.yaml` 中 `storeDir: workspace` 启用，并在首次以 central 打开时一次性拷贝。不同工作区的并行会话各自持有独立的库（会话 cwd 会随每次工具调用传递），因此一个项目的锚点与撤销历史不会泄漏到另一个项目。在工具调用之外（测试、预览）会回退到共享的 DeepSeek Harness 主目录（`$DSH_HOME/plugins/dsh-better-edit/hash-store.sqlite`）。
+哈希快照、已提供状态行与撤销历史存放在一个 SQLite 库中——**默认 central**（`$DSH_HOME/plugins/dsh-better-edit/runtime/<name>-<hash8>/`，可通过 `ls` 查看，带 `.wsPath` 旁路文件）。每个插件 schema 世代拥有自己的文件 `hash-store-v<schema>.sqlite`，因此回退到旧版本时会打开自己的库而不是被拒绝；当前世代文件不存在时，构建会把能理解的最新库快照到新文件（`VACUUM INTO`）并向前迁移副本，源文件保持字节不变。撤销历史不跨降级传递，较新的世代文件留给下一次升级。旧的同址 `<workspace>/.dsh_better_edit/` 仍可通过 `config.yaml` 中 `storeDir: workspace` 启用，并在首次以 central 打开时一次性拷贝。不同工作区的并行会话各自持有独立的库（会话 cwd 会随每次工具调用传递），因此一个项目的锚点与撤销历史不会泄漏到另一个项目。在工具调用之外（测试、预览）会回退到共享的 DeepSeek Harness 主目录（`$DSH_HOME/plugins/dsh-better-edit/hash-store-v<schema>.sqlite`）。
 
-7 天 TTL 清理已提供的行；`undo_ttl_s`（默认 7 天，`-1` 永久）清理撤销副本；缺失文件的快照在受控的 `openStore` 中清理；损坏的库会被隔离并自动重建。 central 的 janitor（`apply` + `agent/created` 受控节流 >24h）会先清理 `mtime>storeMaxAgeS`（默认 2592000 秒 = 30 天），再按 LRU 至 `count<100 && sum<500MB`，永不删除存活的 `hash(workspaceCwd)`，并在关闭时执行 `wal_checkpoint(TRUNCATE)`。DB 文件为可丢弃缓存——可安全删除，下次 `read` 时重建。
+7 天 TTL 清理已提供的行；`undo_ttl_s`（默认 7 天，`-1` 永久）清理撤销副本；缺失文件的快照在受控的 `openStore` 中清理；损坏的库会被隔离并自动重建（重建前会重新执行世代文件的拷贝前进，因此升级拷贝不会丢失）。 central 的 janitor（`apply` + `agent/created` 受控节流 >24h）会计量每个 `hash-store*.sqlite` 世代及其 WAL/SHM 文件，先清理 `mtime>storeMaxAgeS`（默认 2592000 秒 = 30 天），再按 LRU 至 `count<100 && sum<500MB`，永不删除存活的 `hash(workspaceCwd)`；存活或未整体清理的目录保留当前世代与至多上一个版本世代（清理前逐个 `wal_checkpoint(TRUNCATE)`），并在关闭时执行 `wal_checkpoint(TRUNCATE)`。DB 文件为可丢弃缓存——可安全删除，下次 `read` 时重建。
 
 ## 项目结构
 
