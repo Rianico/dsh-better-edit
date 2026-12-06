@@ -13,7 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
-* **preset:** probe the agent's bound preset generation and register the decided tool set once — `read` is unconditional and the mutating tools follow the composition the agent actually joined, never the preset definition's current generation; the claim/reconcile gate is gone, so no advertised tool is removed after a step resolved. Adds explicit `toolPolicy: shadow | provide` (or `DSH_BETTER_EDIT_TOOL_POLICY`), one structured install record per agent, and a post-install `read` assertion. No store or anchor migration.
+* **preset:** probe the agent's bound preset generation and register the decided tool set once — `read` is unconditional and the mutating tools follow the composition the agent actually joined, never the preset definition's current generation; the claim/reconcile gate is gone, so no advertised tool is removed after a step resolved. Adds explicit `toolPolicy: shadow | provide` (or `DSH_BETTER_EDIT_TOOL_POLICY`), one structured install record per agent, and a post-install `read` assertion. No store or anchor migration. (#310)
 
 ## [1.5.0] - 2026-12-05
 
