@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolveDshHome } from "@deepseek-ai/dsh-home-paths";
 import { canonicalSync } from "./canonical-path.js";
-import { loadConfig } from "./store-config.js";
+import { configFilePath, loadConfig } from "./store-config.js";
 import { HASH_STORE_VERSION } from "./constants.js";
 
 export { loadConfig, _resetConfigCache, expand } from "./store-config.js";
@@ -134,7 +134,7 @@ export function storeFileSiblings(path: string): string[] {
 
 /** The plugin's config.yaml under the resolved harness home (the same file `loadConfig` reads). */
 export function storeConfigFilePath(): string {
-  return join(resolveDshHome(), "plugins", "dsh-better-edit", "config.yaml");
+  return configFilePath();
 }
 
 export function hashStorePath(cwd?: string): string {

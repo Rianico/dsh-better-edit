@@ -7,12 +7,23 @@
  * probe or snapshot skips to the next candidate; when every source fails the caller creates
  * an empty current-generation store. Ref: docs/adr/0062-versioned-store-files.md
  */
-import { existsSync, linkSync, readdirSync, renameSync, statSync, unlinkSync } from "node:fs";
+import {
+  constants as fsConstants,
+  copyFileSync,
+  existsSync,
+  linkSync,
+  readdirSync,
+  statSync,
+  unlinkSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { HASH_STORE_BUSY_TIMEOUT, HASH_STORE_VERSION } from "./constants.js";
 import { isStoreFileName, storeFileNameVersion } from "./store-tenancy.js";
 import { errCode } from "./utils.js";
+
+const TEMP_STALE_MS = 60_000;
+const SNAPSHOT_ATTEMPTS = 2;
 
 /**
  * Read-only probe of the store's schema stamp. Safe on a store whose schema
@@ -121,6 +132,7 @@ function unlinkQuietly(path: string): void {
   }
 }
 
+/** Remove temps a crashed attempt left behind; a young temp may belong to a live adopter. */
 function cleanupTemps(destination: string): void {
   const dir = dirname(destination);
   const prefix = `${basename(destination)}.tmp-`;
@@ -131,7 +143,14 @@ function cleanupTemps(destination: string): void {
     return;
   }
   for (const name of names) {
-    if (name.startsWith(prefix)) unlinkQuietly(join(dir, name));
+    if (!name.startsWith(prefix)) continue;
+    const candidate = join(dir, name);
+    try {
+      if (Date.now() - statSync(candidate).mtimeMs < TEMP_STALE_MS) continue;
+    } catch {
+      continue;
+    }
+    unlinkQuietly(candidate);
   }
 }
 
@@ -150,7 +169,7 @@ function snapshotInto(sourcePath: string, tempPath: string): void {
       source.close();
     }
   } catch {
-    // HACK: a read-only VACUUM can be refused while another process holds the source's WAL —
+    // HACK: a read-only VACUUM can be refused while another process holds the source's WAL
     unlinkQuietly(tempPath);
     const source = new DatabaseSync(sourcePath, { timeout: HASH_STORE_BUSY_TIMEOUT });
     try {
@@ -161,34 +180,61 @@ function snapshotInto(sourcePath: string, tempPath: string): void {
   }
 }
 
-/** `link` is the no-clobber install; a rename is the fallback only after re-checking absence. */
-function installSnapshotNoClobber(tempPath: string, destination: string): void {
+/**
+ * Install the temp as the generation file without ever replacing an existing destination.
+ * `link` is the fast path; the fallback is exclusive-create (`COPYFILE_EXCL`, an `O_EXCL`
+ * open), so two concurrent adopters cannot clobber each other on a no-hardlink filesystem.
+ * Returns true when this call created the destination.
+ */
+export function installSnapshotNoClobber(tempPath: string, destination: string): boolean {
   try {
     linkSync(tempPath, destination);
-    return;
+    return true;
   } catch (error) {
-    if (errCode(error) === "EEXIST") return;
+    if (errCode(error) === "EEXIST") {
+      unlinkQuietly(tempPath);
+      return false;
+    }
   }
-  if (existsSync(destination)) return;
-  renameSync(tempPath, destination);
+  try {
+    copyFileSync(tempPath, destination, fsConstants.COPYFILE_EXCL);
+    return true;
+  } catch (error) {
+    if (errCode(error) === "EEXIST") {
+      unlinkQuietly(tempPath);
+      return false;
+    }
+    throw error;
+  }
 }
 
 /**
  * Create the destination generation file from the newest source this build understands.
- * Returns without creating anything when the destination already exists or no source works;
- * the caller then opens (and creates) the empty current-generation store.
+ * `excludeSource` keeps a source that just produced a quarantined copy out of the retry.
+ * Returns the adopted source path, or undefined when nothing was adopted.
  */
-export function adoptIfNeeded(storePath: string): void {
-  if (existsSync(storePath)) return;
+export function adoptIfNeeded(storePath: string, excludeSource?: string): string | undefined {
+  if (existsSync(storePath)) return undefined;
   cleanupTemps(storePath);
   const tempPath = `${storePath}.tmp-${process.pid}`;
-  for (const source of selectAdoptionSources(listStoreCandidates(dirname(storePath), storePath))) {
-    try {
-      snapshotInto(source.path, tempPath);
-    } catch (error) {
-      unlinkQuietly(tempPath);
+  const candidates = listStoreCandidates(dirname(storePath), storePath).filter(
+    (candidate) => candidate.path !== excludeSource,
+  );
+  for (const source of selectAdoptionSources(candidates)) {
+    let snapshotted = false;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < SNAPSHOT_ATTEMPTS && !snapshotted; attempt += 1) {
+      try {
+        snapshotInto(source.path, tempPath);
+        snapshotted = true;
+      } catch (error) {
+        lastError = error;
+        unlinkQuietly(tempPath);
+      }
+    }
+    if (!snapshotted) {
       console.warn(
-        `dsh-better-edit: could not snapshot store ${source.path}: ${error instanceof Error ? error.message : String(error)}`,
+        `dsh-better-edit: could not snapshot store ${source.path}: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
       );
       continue;
     }
@@ -200,6 +246,7 @@ export function adoptIfNeeded(storePath: string): void {
       );
     }
     unlinkQuietly(tempPath);
-    if (existsSync(storePath)) return;
+    if (existsSync(storePath)) return source.path;
   }
+  return undefined;
 }

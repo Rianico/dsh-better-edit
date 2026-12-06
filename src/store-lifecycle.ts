@@ -180,15 +180,16 @@ async function pruneOlderGenerations(
 ): Promise<void> {
   if (!overdue && !pressure) return;
   const currentName = storeFileNameFor(HASH_STORE_VERSION);
-  const versioned = info.files
+  const older = info.files
     .map((path) => basename(path))
     .filter((name) => isStoreFileName(name) && name !== currentName)
     .map((name) => ({ name, version: storeFileNameVersion(name) }))
     .filter(
-      (entry): entry is { name: string; version: number } => typeof entry.version === "number",
+      (entry): entry is { name: string; version: number } =>
+        typeof entry.version === "number" && entry.version < HASH_STORE_VERSION,
     )
     .sort((a, b) => b.version - a.version);
-  for (const { name } of versioned.slice(1)) {
+  for (const { name } of older.slice(1)) {
     const path = join(info.dir, name);
     await checkpointStoreFile(path);
     for (const sibling of storeFileSiblings(path)) {

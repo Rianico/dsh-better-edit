@@ -18,10 +18,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
+import { utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 
-import { initHasher } from "../../src/hashline/hash-assign.js";
+import { contentChecksum, initHasher } from "../../src/hashline/hash-assign.js";
 import { loadHashStore, loadServedStore, shutdownHashStore } from "../../src/hash-store.js";
 import {
   hashStoreDir,
@@ -187,6 +188,7 @@ describe("versioned store — copy-forward from older generations", () => {
 
     const store = await loadHashStore(ws);
     store.writeUndo(filePath, undoRecord());
+    store.upsertSnapshot(filePath, contentChecksum("a\n"), 1, ["a001"], "a\n");
     await (await loadServedStore()).upsertServed(SESSION, filePath, JSON.stringify(["a001"]));
     shutdownHashStore();
 
@@ -197,6 +199,7 @@ describe("versioned store — copy-forward from older generations", () => {
 
     const upgraded = await loadHashStore(ws);
     expect(upgraded.getFileUndo(filePath, SESSION)?.content).toBe("a\n");
+    expect(upgraded.getSnapshot(filePath, "a\n")).toEqual(["a001"]);
     expect((await loadServedStore()).getServed(SESSION, filePath)).toEqual(["a001"]);
     expect(readStamp(CURRENT)).toBe(HASH_STORE_VERSION);
     expect(sha256(v10)).toBe(sourceBefore);
@@ -315,6 +318,24 @@ describe("versioned store — copy-forward from older generations", () => {
 
     await loadHashStore(ws);
     shutdownHashStore();
+    expect(readMarker(CURRENT)).toBe("v10");
+  });
+
+  it("keeps a young temp from a live adopter and clears a crashed one", async () => {
+    const ws = makeWorkspace("store-adopt-temp-age-");
+    withHome(ws);
+    const young = `${CURRENT}.tmp-999999`;
+    const old = `${CURRENT}.tmp-888888`;
+    writeFileSync(young, "live adopter");
+    writeFileSync(old, "crashed adopter");
+    const oldSeconds = (Date.now() - 120_000) / 1000;
+    await utimes(old, oldSeconds, oldSeconds);
+    seedCandidate(join(hashStoreDir(ws), storeFileNameFor(10)), 10, "v10");
+
+    await loadHashStore(ws);
+    shutdownHashStore();
+    expect(existsSync(young)).toBe(true);
+    expect(existsSync(old)).toBe(false);
     expect(readMarker(CURRENT)).toBe("v10");
   });
 

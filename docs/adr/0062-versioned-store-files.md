@@ -53,9 +53,11 @@ schema generation its own file in the existing tenancy directory.
   `-wal`/`-shm`/`-journal` siblings (and `.wsPath`) for byte/age accounting,
   checkpoints every SQLite file before removing it, and retains the current plus at
   most the previous versioned generation inside a live or recent directory. The
-  legacy unversioned file does not consume the previous slot. Whole-directory
-  eviction, LRU order, `storeMaxAgeS`, and `storeMaxTotalBytes` semantics are
-  unchanged; the current generation is never pruned by the retention pass.
+  retention pass fires only on age or byte/count pressure, prunes only generations
+  **older** than the current one, and never prunes a newer generation. The legacy
+  unversioned file does not consume the previous slot. Whole-directory eviction, LRU
+  order, `storeMaxAgeS`, and `storeMaxTotalBytes` semantics are unchanged; the current
+  generation is never pruned by the retention pass.
 - **Refusal pointers.** `E_STORE_NEWER_VERSION` keeps its fact-only, fail-closed
   wording, adds the resolved store directory and config path to its payload, and
   names `storeDir`, `DSH_BETTER_EDIT_STORE_DIR`, and the config file. No reset switch,
@@ -87,6 +89,12 @@ schema generation its own file in the existing tenancy directory.
   The next open discards matching stale temps for that destination.
 - One operator-visible refusal remains: a foreign store placed at the
   current-generation path. It names the four recovery pointers.
+- Known limitation: the janitor's live set is per-process, so an attached
+  generation used by another process on an older build is not visible to this
+  process. Versioned naming bounds the damage (newer generations are never pruned,
+  and the current generation is protected), but a still-running older build's
+  generation can be pruned as an ordinary older file when a newer build's janitor
+  runs. Copy-forward re-adopts that generation only if its file still exists.
 
 ## Boundary
 

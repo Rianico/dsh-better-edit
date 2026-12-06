@@ -167,7 +167,7 @@ One fails → none write (`[E_BATCH_ABORT]`).
 
 Tenancy and prompt guidance declare once, read at `agent/created`, no code change.
 
-**Store** central by default `$DSH_HOME/plugins/dsh-better-edit/runtime/<name>-<hash8>/` (`ls`-readable + `.wsPath` sidecar). Each plugin schema generation owns its file — `hash-store-v<schema>.sqlite` — so a rollback opens its own store instead of being refused; when that file is absent the build snapshots the newest store it understands (`VACUUM INTO`) and migrates the copy forward, leaving the source byte-identical. Undo does not cross a downgrade, and the newer generation stays for the next upgrade; the janitor keeps the current and previous generation in a live directory. DBs are disposable caches — `rm -rf runtime/<name>-<hash8>/` is safe, rebuilt on next `read`.
+**Store** central by default `$DSH_HOME/plugins/dsh-better-edit/runtime/<name>-<hash8>/` (`ls`-readable + `.wsPath` sidecar). Each plugin schema generation owns its file — `hash-store-v<schema>.sqlite` — so a rollback opens its own store instead of being refused; when that file is absent the build snapshots the newest store it understands (`VACUUM INTO`) and migrates the copy forward, leaving the source byte-identical. Undo does not cross a downgrade, and the newer generation stays for the next upgrade; the janitor keeps the current and previous generation in a live directory, pruning only generations older than the current one and only under age or byte-cap pressure. DBs are disposable caches — `rm -rf runtime/<name>-<hash8>/` is safe, rebuilt on next `read`.
 
 ```yaml
 # $DSH_HOME/plugins/dsh-better-edit/config.yaml

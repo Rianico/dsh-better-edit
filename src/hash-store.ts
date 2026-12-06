@@ -1528,7 +1528,7 @@ async function statMissing(rows: { path: string }[]): Promise<string[]> {
 async function openStore(storePath: string): Promise<HashStore> {
   await initHasher();
   await mkdir(dirname(storePath), { recursive: true });
-  adoptIfNeeded(storePath);
+  let adoptedFrom = adoptIfNeeded(storePath);
   let opened: { db: DatabaseSync; stmts: Prepared };
   try {
     opened = openDbWithBusyRetry(storePath);
@@ -1536,13 +1536,13 @@ async function openStore(storePath: string): Promise<HashStore> {
     if (!isCorruptionError(error)) throw error;
     console.error("Hash store failed to open, rebuilding:", error);
     await quarantineStore(storePath);
-    adoptIfNeeded(storePath);
+    adoptedFrom = adoptIfNeeded(storePath, adoptedFrom);
     opened = openDbWithBusyRetry(storePath);
   }
   if (!isHealthy(opened.db)) {
     shutdownDb(opened.db);
     await quarantineStore(storePath);
-    adoptIfNeeded(storePath);
+    adoptIfNeeded(storePath, adoptedFrom);
     opened = openDbWithBusyRetry(storePath);
   }
   const { db, stmts } = opened;

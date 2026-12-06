@@ -185,6 +185,40 @@ describe("janitor — generation retention", () => {
     expect(existsSync(join(dir, CURRENT))).toBe(true);
   });
 
+  it("never prunes a generation newer than the current one", async () => {
+    writeConfig("storeDir: central\nstoreMaxAgeS: 1\nstoreMaxTotalBytes: 0\n");
+    const dir = makeDir("live-workspace-feedface", {
+      [CURRENT]: HASH_STORE_VERSION,
+      [storeFileNameFor(HASH_STORE_VERSION + 1)]: HASH_STORE_VERSION + 1,
+      [storeFileNameFor(HASH_STORE_VERSION + 2)]: HASH_STORE_VERSION + 2,
+    });
+    markLive("live-workspace-feedface");
+    await ageDir(dir, 60_000);
+
+    await runCentralJanitorIfDue();
+
+    expect(existsSync(join(dir, CURRENT))).toBe(true);
+    expect(existsSync(join(dir, storeFileNameFor(HASH_STORE_VERSION + 1)))).toBe(true);
+    expect(existsSync(join(dir, storeFileNameFor(HASH_STORE_VERSION + 2)))).toBe(true);
+  });
+
+  it("keeps the true previous generation when a newer one is present", async () => {
+    writeConfig("storeDir: central\nstoreMaxAgeS: 1\nstoreMaxTotalBytes: 0\n");
+    const dir = makeDir("live-workspace-feedbeef", {
+      [PREVIOUS]: HASH_STORE_VERSION - 1,
+      [CURRENT]: HASH_STORE_VERSION,
+      [storeFileNameFor(HASH_STORE_VERSION + 2)]: HASH_STORE_VERSION + 2,
+    });
+    markLive("live-workspace-feedbeef");
+    await ageDir(dir, 60_000);
+
+    await runCentralJanitorIfDue();
+
+    expect(existsSync(join(dir, PREVIOUS))).toBe(true);
+    expect(existsSync(join(dir, storeFileNameFor(HASH_STORE_VERSION + 2)))).toBe(true);
+    expect(existsSync(join(dir, CURRENT))).toBe(true);
+  });
+
   it("whole-directory eviction removes .wsPath and every generation together", async () => {
     writeConfig("storeDir: central\nstoreMaxAgeS: 1\nstoreMaxTotalBytes: 524288000\n");
     const dir = makeDir("stale-workspace-87654321", {
