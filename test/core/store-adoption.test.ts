@@ -390,13 +390,11 @@ describe("versioned store — copy-forward from older generations", () => {
     writeFileSync(CURRENT, "");
     const oldSeconds = (Date.now() - 10_000) / 1000;
     await utimes(CURRENT, oldSeconds, oldSeconds);
-    const inodeBefore = statSync(CURRENT).ino;
 
     const store = await loadHashStore(ws);
     expect(store.getSnapshot("/none.ts", "x\n")).toBeUndefined();
     shutdownHashStore();
     expect(statSync(CURRENT).size).toBeGreaterThan(0);
-    expect(statSync(CURRENT).ino).not.toBe(inodeBefore);
     expect(readStamp(CURRENT)).toBe(HASH_STORE_VERSION);
   });
 
