@@ -1,7 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { apply } from "../../src/index.js";
+import { apply, installDiagnosticFor, installDiagnostics } from "../../src/index.js";
+import { clearInstallDiagnosticsForTests } from "../../src/install-diagnostics.js";
+import { getAgentScopedToolLayer } from "../../src/reclaim.js";
+import { TOOL_POLICY_ENV, toolPolicyFrom } from "../../src/tool-policy.js";
 import {
+  probeToolset,
   resolveToolset,
   sectionsForToolset,
   toolsetFor,
@@ -16,16 +20,7 @@ function flushMicrotasks(): Promise<void> {
   return new Promise((resolve) => queueMicrotask(() => queueMicrotask(resolve)));
 }
 
-type HostMode =
-  | "service"
-  | "preset-free"
-  | "preset"
-  | "legacy"
-  | "no-scope-api"
-  | "keyless-lease"
-  | "rejects"
-  | "gated"
-  | "sync";
+type HostMode = "service" | "preset-free" | "preset" | "no-registry" | "throws";
 
 interface PresetFixture {
   id: string;
@@ -34,17 +29,18 @@ interface PresetFixture {
 
 interface Host {
   rootCtx: unknown;
-  agent: { id: string };
+  agent: { id: string; ctx?: unknown };
   registrations: Map<string, unknown>;
+  registerCounts: Map<string, number>;
+  registerAttempts: Map<string, number>;
   sections: Array<{ name: string; order: number; text: string }>;
   agentListeners: Map<string, () => void>;
   rootListeners: Map<string, (payload: unknown) => void>;
-  acquiredIds: string[];
-  standingIds: string[];
-  leaseDisposals: number;
+  leaseCalls: number;
+  currentLookups: number;
   warnCalls: string[];
   builtins: Map<string, unknown>;
-  release(): void;
+  disposeAgent(): void;
   schemas(): string[];
   def(
     name: string,
@@ -53,17 +49,23 @@ interface Host {
 }
 
 /**
- * A stub host: one agent, one preset, a scope-layered tool registry whose
- * `get(name, scope)` answers from the preset layer, and an `agentPresets`
- * service whose scope-read shape the case chooses.
+ * A stub host: one agent, one preset, a tool registry whose agent-scope view
+ * answers from the bound generation, and an `agentPresets` service that reports
+ * the bound id while exposing lease APIs the resolver must never call.
  */
 function createHost(options: {
   mode: HostMode;
   preset?: PresetFixture;
   toolsGetThrows?: boolean;
   builtinEdit?: boolean;
+  currentTools?: readonly string[];
+  readRegisterFails?: boolean;
+  /** The scope address the registry answers for; defaults to the agent object. */
+  boundScope?: object;
 }): Host {
   const registrations = new Map<string, unknown>();
+  const registerCounts = new Map<string, number>();
+  const registerAttempts = new Map<string, number>();
   const builtins = new Map<string, unknown>(
     options.builtinEdit
       ? [["edit", { name: "builtin-edit", execute: async () => ({ ok: "builtin-edit" }) }]]
@@ -75,96 +77,79 @@ function createHost(options: {
   };
   const scopedLayers = new Map<unknown, { tools: typeof agentLayer }>();
   const agent: { id: string; ctx?: unknown } = { id: "agent-1" };
+  const boundScope = options.boundScope ?? agent;
   scopedLayers.set(agent, { tools: agentLayer });
 
-  const presetTools = new Map<string, unknown>(
+  const boundTools = new Map<string, unknown>(
     (options.preset?.tools ?? []).map((name) => [name, { name: `preset-${name}` }]),
   );
-  const presetKey = { preset: options.preset?.id };
+  const currentTools = new Map<string, unknown>(
+    (options.currentTools ?? []).map((name) => [name, { name: `current-${name}` }]),
+  );
+  const currentKey = { current: options.preset?.id };
+  let currentLookups = 0;
+  let leaseCalls = 0;
 
   const toolsSvc = {
     get(name: string, scope?: unknown) {
       if (options.toolsGetThrows) throw new Error("registry exploded");
-      if (scope === presetKey) return presetTools.get(name);
+      if (scope === boundScope)
+        return agentLayer.get(name) ?? boundTools.get(name) ?? builtins.get(name);
+      if (scope === currentKey) {
+        currentLookups += 1;
+        return currentTools.get(name);
+      }
       return agentLayer.get(name) ?? builtins.get(name);
     },
     schemas(scope?: unknown) {
       const merged = new Map(builtins);
+      if (scope === boundScope)
+        for (const name of boundTools.keys()) merged.set(name, boundTools.get(name));
       for (const name of agentLayer.data.keys()) merged.set(name, agentLayer.get(name));
-      if (scope === presetKey) for (const name of presetTools.keys()) merged.set(name, name);
       return [...merged.keys()];
     },
     layers: { scoped: scopedLayers },
   };
 
-  const acquiredIds: string[] = [];
-  const standingIds: string[] = [];
-  let releaseGate: (() => void) | undefined;
-  const gateReached = new Promise<void>((resolve) => {
-    releaseGate = resolve;
-  });
-  let leaseDisposals = 0;
-  const lease = {
-    key: presetKey,
-    async [Symbol.asyncDispose]() {
-      leaseDisposals += 1;
-    },
-  };
   const presetsSvc =
     options.mode === "service"
       ? undefined
       : {
           composedPreset: () => (options.mode === "preset-free" ? undefined : options.preset!.id),
-          ...(options.mode === "preset" ||
-          options.mode === "gated" ||
-          options.mode === "no-scope-api" ||
-          options.mode === "keyless-lease" ||
-          options.mode === "rejects"
-            ? {
-                async acquireScope(id?: string) {
-                  acquiredIds.push(id ?? "");
-                  if (options.mode === "rejects") throw new Error("preset registry unavailable");
-                  if (options.mode === "no-scope-api") return undefined;
-                  if (options.mode === "keyless-lease") return {};
-                  if (options.mode === "gated") await gateReached;
-                  return lease;
-                },
-              }
-            : {}),
-          ...(options.mode === "legacy"
-            ? {
-                async standingKeyFor(id?: string) {
-                  standingIds.push(id ?? "");
-                  return presetKey;
-                },
-              }
-            : {}),
-          ...(options.mode === "sync"
-            ? {
-                standingKeyFor(id?: string) {
-                  standingIds.push(id ?? "");
-                  return presetKey;
-                },
-              }
-            : {}),
+          acquireScope(id?: string) {
+            leaseCalls += 1;
+            throw new Error(`unexpected acquireScope(${id ?? ""})`);
+          },
+          standingKeyFor(id?: string) {
+            leaseCalls += 1;
+            throw new Error(`unexpected standingKeyFor(${id ?? ""})`);
+          },
         };
 
   const sections: Array<{ name: string; order: number; text: string }> = [];
   const agentListeners = new Map<string, () => void>();
   const rootListeners = new Map<string, (payload: unknown) => void>();
-  const effects: Array<Promise<unknown>> = [];
+  let cleanup: (() => void) | undefined;
 
   const agentCtx = {
     tools: {
       register(def: { name: string }) {
+        registerAttempts.set(def.name, (registerAttempts.get(def.name) ?? 0) + 1);
+        if (options.readRegisterFails && def.name === "read") {
+          throw new Error("read exploded");
+        }
         registrations.set(def.name, def);
+        registerCounts.set(def.name, (registerCounts.get(def.name) ?? 0) + 1);
         return () => registrations.delete(def.name);
       },
     },
     systemPrompt: {
       section(section: { name: string; order: number; text: string }) {
         sections.push(section);
-        return () => {};
+        return () => {
+          const index = sections.indexOf(section);
+          if (index >= 0) sections.splice(index, 1);
+        };
       },
       getSectionOrder: () => 1000,
     },
@@ -173,8 +158,8 @@ function createHost(options: {
       return () => agentListeners.delete(event);
     },
     effect(fn: () => unknown) {
-      effects.push(Promise.resolve(fn()));
-      return () => {};
+      cleanup = fn() as (() => void) | undefined;
+      return () => cleanup?.();
     },
   };
   agent.ctx = agentCtx;
@@ -190,7 +175,7 @@ function createHost(options: {
       debug() {},
     },
     get(service: string) {
-      if (service === "tools") return toolsSvc;
+      if (service === "tools") return options.mode === "no-registry" ? undefined : toolsSvc;
       if (service === "agentPresets") return presetsSvc;
       return undefined;
     },
@@ -206,18 +191,21 @@ function createHost(options: {
     rootCtx,
     agent,
     registrations,
+    registerCounts,
+    registerAttempts,
     sections,
     agentListeners,
     rootListeners,
-    acquiredIds,
-    standingIds,
-    get leaseDisposals() {
-      return leaseDisposals;
-    },
     warnCalls,
     builtins,
-    release() {
-      releaseGate?.();
+    get leaseCalls() {
+      return leaseCalls;
+    },
+    get currentLookups() {
+      return currentLookups;
+    },
+    disposeAgent() {
+      cleanup?.();
     },
     schemas() {
       return toolsSvc.schemas(agent) as string[];
@@ -228,7 +216,6 @@ function createHost(options: {
         | undefined;
     },
     async settled() {
-      await Promise.all(effects);
       const deadline = Date.now() + 2000;
       while (sections.length === 0 && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 1));
@@ -239,14 +226,15 @@ function createHost(options: {
 }
 
 /** Mount the plugin on a stub host exactly as the harness does. */
-async function mount(options: Parameters<typeof createHost>[0]): Promise<Host> {
+async function mount(options: Parameters<typeof createHost>[0], config?: unknown): Promise<Host> {
   const host = createHost(options);
-  apply(host.rootCtx as never);
-  host.rootListeners.get("agent/created")!({ agent: host.agent });
+  apply(host.rootCtx as never, config);
+  await host.rootListeners.get("agent/created")!({ agent: host.agent });
   await host.settled();
   return host;
 }
-/** Mount the plugin and stop before the preset probe settles. */
+
+/** Start the install turn without awaiting its announce promise. */
 function mountStarted(options: Parameters<typeof createHost>[0]): Host {
   const host = createHost(options);
   apply(host.rootCtx as never);
@@ -258,104 +246,120 @@ function registeredNames(host: Host): string[] {
   return [...host.registrations.keys()].sort();
 }
 
-describe("preset toolset policy (probe seam)", () => {
-  it("falls back to the unconditional set without the agentPresets service", async () => {
-    const host = createHost({ mode: "service" });
-    await expect(resolveToolset(host.rootCtx as never, {} as never)).resolves.toEqual(
-      UNCONDITIONAL_TOOLSET,
-    );
-  });
+beforeEach(() => {
+  clearInstallDiagnosticsForTests();
+});
 
-  it("falls back to the unconditional set for a preset-free composition", async () => {
-    const host = createHost({ mode: "preset-free" });
-    await expect(resolveToolset(host.rootCtx as never, {} as never)).resolves.toEqual(
-      UNCONDITIONAL_TOOLSET,
-    );
-  });
-
-  it("falls back to the unconditional set when no scope-read API exists (pre-0.2.1)", async () => {
-    const host = createHost({ mode: "no-scope-api", preset: { id: "standard", tools: ["read"] } });
-    await expect(resolveToolset(host.rootCtx as never, {} as never)).resolves.toEqual(
-      UNCONDITIONAL_TOOLSET,
-    );
-  });
-
-  it("awaits the async acquireScope lease (production shape) and releases it once", async () => {
+describe("bound-generation preset probe", () => {
+  it("reads the generation the agent joined, never the definition's current one", () => {
     const host = createHost({
       mode: "preset",
-      preset: { id: "readonly", tools: ["read"] },
-    });
-    const toolset = await resolveToolset(host.rootCtx as never, {} as never);
-    expect(toolset).toEqual({
-      edit: false,
-      strReplaceEditor: false,
-      undo: false,
-      writeHook: false,
-    });
-    expect(host.acquiredIds).toEqual(["readonly"]);
-    expect(host.leaseDisposals).toBe(1);
-  });
-
-  it("awaits the async standingKeyFor of the older registry shape", async () => {
-    const host = createHost({
-      mode: "legacy",
       preset: { id: "standard", tools: ["read", "edit", "write"] },
+      currentTools: [],
     });
-    await expect(resolveToolset(host.rootCtx as never, {} as never)).resolves.toEqual({
+
+    const probe = probeToolset(host.rootCtx as never, host.agent as never);
+
+    expect(probe.presetId).toBe("standard");
+    expect(probe.fallback).toBeUndefined();
+    expect(probe.toolset).toEqual({
       edit: true,
       strReplaceEditor: false,
       undo: true,
       writeHook: true,
     });
-    expect(host.standingIds).toEqual(["standard"]);
+    expect(host.currentLookups).toBe(0);
   });
 
-  it("still accepts a synchronous scope read", async () => {
+  it("addresses the agent scope key when the context carries one", () => {
+    const scopeKey = {};
     const host = createHost({
-      mode: "sync",
+      mode: "preset",
       preset: { id: "standard", tools: ["read", "edit"] },
+      boundScope: scopeKey,
     });
-    await expect(resolveToolset(host.rootCtx as never, {} as never)).resolves.toEqual({
-      edit: true,
+    (host.agent.ctx as Record<symbol, unknown>)[Symbol("dsh.scope")] = scopeKey;
+
+    const probe = probeToolset(host.rootCtx as never, host.agent as never);
+
+    expect(probe.toolset.edit).toBe(true);
+  });
+
+  it("never acquires or releases a preset scope lease", () => {
+    const host = createHost({
+      mode: "preset",
+      preset: { id: "readonly", tools: ["read"] },
+    });
+
+    resolveToolset(host.rootCtx as never, host.agent as never);
+
+    expect(host.leaseCalls).toBe(0);
+  });
+
+  it("treats an all-declined composition as policy, not a probe failure", () => {
+    const host = createHost({
+      mode: "preset",
+      preset: { id: "readonly", tools: ["read"] },
+    });
+
+    const probe = probeToolset(host.rootCtx as never, host.agent as never);
+
+    expect(probe.answers).toEqual({ edit: false, strReplaceEditor: false, write: false });
+    expect(probe.toolset).toEqual({
+      edit: false,
       strReplaceEditor: false,
-      undo: true,
+      undo: false,
       writeHook: false,
     });
-    expect(host.standingIds).toEqual(["standard"]);
+    expect(probe.fallback).toBeUndefined();
+    expect(host.warnCalls).toEqual([]);
   });
 
-  it("fails open and releases nothing when the scope read rejects", async () => {
-    const host = createHost({
-      mode: "rejects",
-      preset: { id: "standard", tools: ["read"] },
-    });
-    await expect(resolveToolset(host.rootCtx as never, {} as never)).resolves.toEqual(
-      UNCONDITIONAL_TOOLSET,
-    );
+  it("falls back to the unconditional set without the agentPresets service", () => {
+    const host = createHost({ mode: "service" });
+
+    const probe = probeToolset(host.rootCtx as never, host.agent as never);
+
+    expect(probe.toolset).toEqual(UNCONDITIONAL_TOOLSET);
+    expect(probe.fallback).toBe("no-preset-service");
     expect(host.warnCalls.some((message) => message.includes("preset tool policy"))).toBe(true);
-    expect(host.leaseDisposals).toBe(0);
   });
 
-  it("releases no lease it could not use", async () => {
+  it("falls back to the unconditional set for a preset-free composition", () => {
+    const host = createHost({ mode: "preset-free" });
+
+    const probe = probeToolset(host.rootCtx as never, host.agent as never);
+
+    expect(probe.toolset).toEqual(UNCONDITIONAL_TOOLSET);
+    expect(probe.fallback).toBe("preset-free");
+    expect(host.warnCalls.some((message) => message.includes("preset tool policy"))).toBe(true);
+  });
+
+  it("falls back to the unconditional set without a tool registry", () => {
     const host = createHost({
-      mode: "keyless-lease",
-      preset: { id: "standard", tools: ["read"] },
+      mode: "no-registry",
+      preset: { id: "readonly", tools: ["read"] },
     });
-    await expect(resolveToolset(host.rootCtx as never, {} as never)).resolves.toEqual(
-      UNCONDITIONAL_TOOLSET,
-    );
-    expect(host.leaseDisposals).toBe(0);
+
+    const probe = probeToolset(host.rootCtx as never, host.agent as never);
+
+    expect(probe.toolset).toEqual(UNCONDITIONAL_TOOLSET);
+    expect(probe.fallback).toBe("no-tools-registry");
+    expect(probe.presetId).toBe("readonly");
+    expect(host.warnCalls.some((message) => message.includes("preset tool policy"))).toBe(true);
   });
 
-  it("fails open to the unconditional set when the registry throws", async () => {
+  it("falls back to the unconditional set when the registry read throws", () => {
     const host = createHost({
       mode: "preset",
       preset: { id: "readonly", tools: ["read"] },
       toolsGetThrows: true,
     });
-    await expect(resolveToolset(host.rootCtx as never, {} as never)).resolves.toEqual(
-      UNCONDITIONAL_TOOLSET,
-    );
+
+    const probe = probeToolset(host.rootCtx as never, host.agent as never);
+
+    expect(probe.toolset).toEqual(UNCONDITIONAL_TOOLSET);
+    expect(probe.fallback).toBe("probe-failed");
     expect(host.warnCalls.some((message) => message.includes("preset tool policy"))).toBe(true);
   });
 
@@ -388,9 +392,36 @@ describe("preset toolset policy (probe seam)", () => {
       sectionsForToolset(sections, UNCONDITIONAL_TOOLSET).map((section) => section.name),
     ).toEqual(["tool:read", "tool:edit", "tool:undo_last_edit"]);
   });
+
+  it("provide installs the unconditional set without consulting the composition", () => {
+    const host = createHost({
+      mode: "preset",
+      preset: { id: "readonly", tools: ["read"] },
+      toolsGetThrows: true,
+    });
+
+    const result = probeToolset(host.rootCtx as never, host.agent as never, "provide");
+
+    expect(result.presetId).toBe("readonly");
+    expect(result.boundKey).toBe(true);
+    expect(result.answers).toBeUndefined();
+    expect(result.toolset).toEqual(UNCONDITIONAL_TOOLSET);
+    expect(result.fallback).toBeUndefined();
+    expect(host.warnCalls).toEqual([]);
+  });
+
+  it("reads the policy from config and lets the environment win", () => {
+    expect(toolPolicyFrom(undefined, {})).toBe("shadow");
+    expect(toolPolicyFrom({ toolPolicy: "provide" }, {})).toBe("provide");
+    expect(toolPolicyFrom({ toolPolicy: "bogus" }, {})).toBe("shadow");
+    expect(toolPolicyFrom({ toolPolicy: "shadow" }, { [TOOL_POLICY_ENV]: "provide" })).toBe(
+      "provide",
+    );
+    expect(toolPolicyFrom(undefined, { [TOOL_POLICY_ENV]: "SHADOW" })).toBe("shadow");
+  });
 });
 
-describe("preset toolset policy (install gate)", () => {
+describe("preset toolset policy (install)", () => {
   let cleanup: (() => Promise<void>) | undefined;
 
   beforeAll(async () => {
@@ -411,6 +442,9 @@ describe("preset toolset policy (install gate)", () => {
   it("read-only preset installs exactly the hashline read and no edit guidance", async () => {
     const host = await mount({ mode: "preset", preset: { id: "readonly", tools: ["read"] } });
     expect(registeredNames(host)).toEqual(["read"]);
+    expect(host.def("edit")).toBeUndefined();
+    expect(host.def("undo_last_edit")).toBeUndefined();
+    expect(host.def("str_replace_editor")).toBeUndefined();
     expect(host.sections.map((section) => section.name)).toEqual(["tool:read"]);
     expect(host.agentListeners.has("tools/pre-execute")).toBe(false);
     expect(host.agentListeners.has("tools/post-execute")).toBe(false);
@@ -439,12 +473,39 @@ describe("preset toolset policy (install gate)", () => {
     expect(host.agentListeners.has("tools/post-execute")).toBe(true);
   });
 
-  it("install respects the legacy standingKeyFor scope read", async () => {
+  it("installs the plugin's read for a preset that composes no tools", async () => {
+    const host = await mount({ mode: "preset", preset: { id: "bare", tools: [] } });
+    expect(registeredNames(host)).toEqual(["read"]);
+    expect(host.def("read")).toBe(host.registrations.get("read"));
+    expect(host.schemas()).toContain("read");
+  });
+
+  it("composes the first schema as the dispatchable set before announce", async () => {
+    for (const preset of [
+      { id: "readonly", tools: ["read"] },
+      { id: "standard", tools: ["read", "edit"] },
+    ]) {
+      const host = mountStarted({ mode: "preset", preset });
+      const first = [...host.schemas()].sort();
+      expect(first).toEqual(registeredNames(host));
+    }
+  });
+
+  it("registers each admitted tool exactly once", async () => {
     const host = await mount({
-      mode: "legacy",
-      preset: { id: "standard", tools: ["read", "edit", "str_replace_editor"] },
+      mode: "preset",
+      preset: { id: "standard", tools: ["read", "edit"] },
     });
-    expect(registeredNames(host)).toEqual(["edit", "read", "str_replace_editor", "undo_last_edit"]);
+    expect([...host.registerCounts.entries()].sort()).toEqual([
+      ["edit", 1],
+      ["read", 1],
+      ["undo_last_edit", 1],
+    ]);
+    expect([...host.registerAttempts.entries()].sort()).toEqual([
+      ["edit", 1],
+      ["read", 1],
+      ["undo_last_edit", 1],
+    ]);
   });
 
   it("a tools/change on a read-only preset does not resurrect edit or str_replace_editor", async () => {
@@ -452,7 +513,9 @@ describe("preset toolset policy (install gate)", () => {
     host.agentListeners.get("tools/change")!();
     await flushMicrotasks();
     expect(registeredNames(host)).toEqual(["read"]);
-    expect(host.warnCalls).toEqual([]);
+    expect(
+      host.warnCalls.filter((message) => !message.startsWith("dsh-better-edit: tool set ")),
+    ).toEqual([]);
   });
 
   it("a preset-free composition installs the same four tools as today", async () => {
@@ -463,6 +526,136 @@ describe("preset toolset policy (install gate)", () => {
   it("a host without the agentPresets service installs the same four tools as today", async () => {
     const host = await mount({ mode: "service" });
     expect(registeredNames(host)).toEqual(["edit", "read", "str_replace_editor", "undo_last_edit"]);
+  });
+
+  it("falls back to the unconditional install when the probe throws", async () => {
+    const host = await mount({
+      mode: "preset",
+      preset: { id: "standard", tools: ["read"] },
+      toolsGetThrows: true,
+    });
+    expect(registeredNames(host)).toEqual(["edit", "read", "str_replace_editor", "undo_last_edit"]);
+    expect(host.warnCalls.some((message) => message.includes("preset tool policy"))).toBe(true);
+  });
+
+  it("runs the install once per agent when agent/created repeats", async () => {
+    const host = createHost({
+      mode: "preset",
+      preset: { id: "standard", tools: ["read", "edit"] },
+    });
+    apply(host.rootCtx as never);
+    const announced = host.rootListeners.get("agent/created")!;
+
+    await announced({ agent: host.agent });
+    await announced({ agent: host.agent });
+    await host.settled();
+
+    expect(host.registerAttempts.get("read")).toBe(1);
+    expect(host.registerAttempts.get("edit")).toBe(1);
+  });
+
+  it("disposal leaves no registrations, guidance sections, or watchers", async () => {
+    const host = await mount({
+      mode: "preset",
+      preset: { id: "standard", tools: ["read", "edit"] },
+    });
+    expect(registeredNames(host)).not.toEqual([]);
+    expect(host.sections.length).toBeGreaterThan(0);
+    expect(host.agentListeners.size).toBeGreaterThan(0);
+
+    host.disposeAgent();
+
+    expect(registeredNames(host)).toEqual([]);
+    expect(host.sections).toEqual([]);
+    expect(host.agentListeners.size).toBe(0);
+  });
+
+  it("provide installs the full set including edit for a read-only preset", async () => {
+    const host = await mount(
+      { mode: "preset", preset: { id: "readonly", tools: ["read"] } },
+      { toolPolicy: "provide" },
+    );
+    expect(registeredNames(host)).toEqual(["edit", "read", "str_replace_editor", "undo_last_edit"]);
+  });
+
+  it("the environment override behaves like provide", async () => {
+    const previous = process.env[TOOL_POLICY_ENV];
+    process.env[TOOL_POLICY_ENV] = "provide";
+    try {
+      const host = await mount({ mode: "preset", preset: { id: "readonly", tools: ["read"] } });
+      expect(registeredNames(host)).toEqual([
+        "edit",
+        "read",
+        "str_replace_editor",
+        "undo_last_edit",
+      ]);
+    } finally {
+      if (previous === undefined) delete process.env[TOOL_POLICY_ENV];
+      else process.env[TOOL_POLICY_ENV] = previous;
+    }
+  });
+
+  it("emits one structured line naming the install decision", async () => {
+    const host = await mount({
+      mode: "preset",
+      preset: { id: "standard", tools: ["read", "edit"] },
+    });
+
+    const prefix = "dsh-better-edit: tool set ";
+    const line = host.warnCalls.find((message) => message.startsWith(prefix));
+    expect(line).toBeDefined();
+    const record = JSON.parse(line!.slice(prefix.length));
+
+    expect(record).toEqual({
+      agent: "agent-1",
+      preset: "standard",
+      boundKey: true,
+      policy: "shadow",
+      probe: { edit: true, strReplaceEditor: false, write: false },
+      tools: ["edit", "read", "undo_last_edit"],
+      fallback: null,
+      read: true,
+    });
+    expect(installDiagnosticFor("agent-1")).toEqual(record);
+    expect(installDiagnostics()).toEqual([record]);
+  });
+
+  it("retries a missing read once and logs the install as incomplete", async () => {
+    const host = await mount({
+      mode: "preset",
+      preset: { id: "readonly", tools: ["read"] },
+      readRegisterFails: true,
+    });
+
+    expect(host.registerAttempts.get("read")).toBe(2);
+    expect(host.warnCalls.some((message) => message.includes("install incomplete"))).toBe(true);
+    expect(installDiagnosticFor("agent-1")).toMatchObject({ read: false, tools: [] });
+  });
+
+  it("resolves the scoped layer by the agent scope key and by the agent object", () => {
+    const definition = { name: "edit" };
+    const layer = {
+      get: (name: string) => (name === "edit" ? definition : undefined),
+      data: new Map([["edit", definition]]),
+    };
+    const agent = { id: "agent-1" };
+    const scopeKey = {};
+
+    expect(
+      getAgentScopedToolLayer(
+        { layers: { scoped: new Map([[scopeKey, { tools: layer }]]) } },
+        agent,
+        { [Symbol("dsh.scope")]: scopeKey },
+      ),
+    ).toBe(layer);
+
+    expect(
+      getAgentScopedToolLayer(
+        { layers: { scoped: new Map([[agent, { tools: layer }]]) } },
+        agent,
+        {},
+      ),
+    ).toBe(layer);
   });
 });
 
@@ -517,7 +710,7 @@ describe("self-heal gift set follows the installed set", () => {
     return { toolMap, readDef, warnCalls, trigger: () => changeHandler!() };
   }
 
-  it("never heals an edit the preset gate declined", async () => {
+  it("never heals a tool the install did not pass", async () => {
     const { toolMap, warnCalls, trigger } = createWatcher({});
     toolMap.set("edit", { name: "builtin-edit" });
     toolMap.set("str_replace_editor", { name: "builtin-str-replace" });
@@ -535,106 +728,5 @@ describe("self-heal gift set follows the installed set", () => {
     await flushMicrotasks();
     expect(toolMap.get("read")).toBe(readDef);
     expect(warnCalls.some((m) => m.includes("read"))).toBe(true);
-  });
-});
-
-describe("preset toolset policy (synchronous claim)", () => {
-  it("names the plugin edit in the first composed schema and dispatches it after settle", async () => {
-    const host = mountStarted({
-      mode: "gated",
-      preset: { id: "standard", tools: ["read", "edit"] },
-    });
-    const claimed = host.registrations.get("edit");
-    expect(claimed).toBeDefined();
-    expect(host.schemas()).toContain("edit");
-    expect(host.def("edit")).toBe(claimed);
-
-    const pending = await host
-      .def("edit")!
-      .execute({}, {} as never)
-      .catch((error: Error) => error);
-    expect(String((pending as Error).message)).toMatch(/preset policy check/);
-
-    host.release();
-    await host.settled();
-    expect(registeredNames(host)).toEqual(["edit", "read", "undo_last_edit"]);
-
-    const dispatched = await host
-      .def("edit")!
-      .execute({}, {} as never)
-      .catch((error: Error) => error);
-    expect(String((dispatched as Error).message)).toMatch(/\[E_[A-Z_]+\]/);
-    expect(String((dispatched as Error).message)).not.toMatch(
-      /preset policy check|does not include edit/,
-    );
-  });
-
-  it("refuses the transient edit on a read-only preset and leaves the built-in", async () => {
-    const host = mountStarted({
-      mode: "gated",
-      preset: { id: "readonly", tools: ["read"] },
-      builtinEdit: true,
-    });
-    expect(host.registrations.get("edit")).toBeDefined();
-    expect(host.schemas()).toContain("edit");
-
-    const guarded = await host
-      .def("edit")!
-      .execute({}, {} as never)
-      .catch((error: Error) => error);
-    expect(String((guarded as Error).message)).toMatch(/preset policy check/);
-
-    host.release();
-    await host.settled();
-    expect(registeredNames(host)).toEqual(["read"]);
-
-    const builtin = host.def("edit")!;
-    expect(builtin.name).toBe("builtin-edit");
-    await expect(builtin.execute({}, {} as never)).resolves.toEqual({ ok: "builtin-edit" });
-  });
-
-  it("resolves every name the reconciled schema lists", async () => {
-    const host = mountStarted({
-      mode: "gated",
-      preset: { id: "standard", tools: ["read", "edit"] },
-    });
-    host.release();
-    await host.settled();
-
-    for (const name of host.schemas()) {
-      const definition = host.def(name);
-      expect(definition, name).toBeDefined();
-      if (name !== "edit" && name !== "undo_last_edit") continue;
-      const outcome = await definition!.execute({}, {} as never).catch((error: Error) => error);
-      expect(String((outcome as Error).message)).not.toMatch(/unknown tool|preset policy check/);
-    }
-  });
-
-  it("falls back to the unconditional install when the probe rejects", async () => {
-    const host = await mount({
-      mode: "rejects",
-      preset: { id: "standard", tools: ["read"] },
-    });
-    expect(registeredNames(host)).toEqual(["edit", "read", "str_replace_editor", "undo_last_edit"]);
-
-    const outcome = await host
-      .def("edit")!
-      .execute({}, {} as never)
-      .catch((error: Error) => error);
-    expect(String((outcome as Error).message)).not.toMatch(
-      /awaiting its preset policy check|does not include edit/,
-    );
-  });
-
-  it("reconcile leaves a peer definition that took the claimed name", async () => {
-    const host = mountStarted({ mode: "gated", preset: { id: "readonly", tools: ["read"] } });
-    const peer = { name: "edit", execute: async () => ({ ok: "peer" }) };
-    host.registrations.set("edit", peer);
-
-    host.release();
-    await host.settled();
-
-    expect(host.registrations.get("edit")).toBe(peer);
-    expect(registeredNames(host)).toEqual(["edit", "read"]);
   });
 });

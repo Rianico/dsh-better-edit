@@ -13,6 +13,8 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
+* **install:** probe the agent's bound preset generation and register the decided tool set once — `read` is unconditional and the mutating tools follow the composition the agent actually joined, never the preset definition's current generation; the claim/reconcile gate is gone, so no advertised tool is removed after a step resolved. Adds explicit `toolPolicy: shadow | provide` (or `DSH_BETTER_EDIT_TOOL_POLICY`), one structured install record per agent, and a post-install `read` assertion. No store or anchor migration. (#310)
+
 * **store:** give each schema generation its own `hash-store-v<schema>.sqlite` inside the unchanged tenancy directory, copy the newest store this build understands forward with `VACUUM INTO` (the source stays byte-identical), start an empty current generation when only a newer one exists, count every generation in the janitor while retaining the current plus previous in live directories, and name `storeDir`, `DSH_BETTER_EDIT_STORE_DIR` and the config path in `E_STORE_NEWER_VERSION`. (#304)
 
 * **store:** give the adoption install fallback an owner token and a bounded, non-stealing wait, and treat a zero-length generation file as crash residue only when it is older than the crash threshold; add subprocess flap and hot-WAL evidence. (#309)
