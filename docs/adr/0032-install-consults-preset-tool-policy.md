@@ -9,6 +9,10 @@ scope-key lookup), `test/core/preset-tools-gate.test.ts` (the install pins),
 `test/integration/step-admission-identity.test.ts` (the real 0.2.2 admission pin).
 Upstream: none — `pi-better-edit` has no preset layer, so this decision is downstream-only and
 moves no sync cursor.
+Testing note: the 0.2.2 admission pin is a dev-only alias (`@deepseek-ai/dsh-tools-next`) that exercises
+`ToolsService.resolve` identity re-validation on unscoped contexts. Its 0.2.2 peers resolve to the 0.2.1
+baseline, so `pnpm peers check` warns; the pin does not cover peer-level scope/session identity.
+`pnpm install --frozen-lockfile` stays clean.
 
 ## Context
 

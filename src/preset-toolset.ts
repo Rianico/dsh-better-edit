@@ -12,6 +12,8 @@
  */
 import type { Context } from "@deepseek-ai/cordis";
 
+import { agentScopeKey } from "./reclaim.js";
+
 /** The hashline-owned tools one install may register. `read` is always installed. */
 export interface HashlineToolset {
   /** The hashline `edit` (also gates `undo`). */
@@ -226,7 +228,8 @@ export function probeToolset(
   }
 
   try {
-    const resolves = (name: string): boolean => tools.get(name, agent) !== undefined;
+    const scopeKey = agentScopeKey(agent.ctx) ?? agent;
+    const resolves = (name: string): boolean => tools.get(name, scopeKey) !== undefined;
     const answers: ProbeAnswers = {
       edit: resolves("edit"),
       strReplaceEditor: resolves("str_replace_editor"),

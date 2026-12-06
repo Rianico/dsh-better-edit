@@ -32,6 +32,7 @@ interface Host {
   agent: { id: string; ctx?: unknown };
   registrations: Map<string, unknown>;
   registerCounts: Map<string, number>;
+  registerAttempts: Map<string, number>;
   sections: Array<{ name: string; order: number; text: string }>;
   agentListeners: Map<string, () => void>;
   rootListeners: Map<string, (payload: unknown) => void>;
@@ -59,9 +60,12 @@ function createHost(options: {
   builtinEdit?: boolean;
   currentTools?: readonly string[];
   readRegisterFails?: boolean;
+  /** The scope address the registry answers for; defaults to the agent object. */
+  boundScope?: object;
 }): Host {
   const registrations = new Map<string, unknown>();
   const registerCounts = new Map<string, number>();
+  const registerAttempts = new Map<string, number>();
   const builtins = new Map<string, unknown>(
     options.builtinEdit
       ? [["edit", { name: "builtin-edit", execute: async () => ({ ok: "builtin-edit" }) }]]
@@ -73,6 +77,7 @@ function createHost(options: {
   };
   const scopedLayers = new Map<unknown, { tools: typeof agentLayer }>();
   const agent: { id: string; ctx?: unknown } = { id: "agent-1" };
+  const boundScope = options.boundScope ?? agent;
   scopedLayers.set(agent, { tools: agentLayer });
 
   const boundTools = new Map<string, unknown>(
@@ -88,7 +93,7 @@ function createHost(options: {
   const toolsSvc = {
     get(name: string, scope?: unknown) {
       if (options.toolsGetThrows) throw new Error("registry exploded");
-      if (scope === agent)
+      if (scope === boundScope)
         return agentLayer.get(name) ?? boundTools.get(name) ?? builtins.get(name);
       if (scope === currentKey) {
         currentLookups += 1;
@@ -98,7 +103,7 @@ function createHost(options: {
     },
     schemas(scope?: unknown) {
       const merged = new Map(builtins);
-      if (scope === agent)
+      if (scope === boundScope)
         for (const name of boundTools.keys()) merged.set(name, boundTools.get(name));
       for (const name of agentLayer.data.keys()) merged.set(name, agentLayer.get(name));
       return [...merged.keys()];
@@ -129,6 +134,7 @@ function createHost(options: {
   const agentCtx = {
     tools: {
       register(def: { name: string }) {
+        registerAttempts.set(def.name, (registerAttempts.get(def.name) ?? 0) + 1);
         if (options.readRegisterFails && def.name === "read") {
           throw new Error("read exploded");
         }
@@ -186,6 +192,7 @@ function createHost(options: {
     agent,
     registrations,
     registerCounts,
+    registerAttempts,
     sections,
     agentListeners,
     rootListeners,
@@ -262,6 +269,20 @@ describe("bound-generation preset probe", () => {
       writeHook: true,
     });
     expect(host.currentLookups).toBe(0);
+  });
+
+  it("addresses the agent scope key when the context carries one", () => {
+    const scopeKey = {};
+    const host = createHost({
+      mode: "preset",
+      preset: { id: "standard", tools: ["read", "edit"] },
+      boundScope: scopeKey,
+    });
+    (host.agent.ctx as Record<symbol, unknown>)[Symbol("dsh.scope")] = scopeKey;
+
+    const probe = probeToolset(host.rootCtx as never, host.agent as never);
+
+    expect(probe.toolset.edit).toBe(true);
   });
 
   it("never acquires or releases a preset scope lease", () => {
@@ -480,6 +501,11 @@ describe("preset toolset policy (install)", () => {
       ["read", 1],
       ["undo_last_edit", 1],
     ]);
+    expect([...host.registerAttempts.entries()].sort()).toEqual([
+      ["edit", 1],
+      ["read", 1],
+      ["undo_last_edit", 1],
+    ]);
   });
 
   it("a tools/change on a read-only preset does not resurrect edit or str_replace_editor", async () => {
@@ -510,6 +536,22 @@ describe("preset toolset policy (install)", () => {
     });
     expect(registeredNames(host)).toEqual(["edit", "read", "str_replace_editor", "undo_last_edit"]);
     expect(host.warnCalls.some((message) => message.includes("preset tool policy"))).toBe(true);
+  });
+
+  it("runs the install once per agent when agent/created repeats", async () => {
+    const host = createHost({
+      mode: "preset",
+      preset: { id: "standard", tools: ["read", "edit"] },
+    });
+    apply(host.rootCtx as never);
+    const announced = host.rootListeners.get("agent/created")!;
+
+    await announced({ agent: host.agent });
+    await announced({ agent: host.agent });
+    await host.settled();
+
+    expect(host.registerAttempts.get("read")).toBe(1);
+    expect(host.registerAttempts.get("edit")).toBe(1);
   });
 
   it("disposal leaves no registrations, guidance sections, or watchers", async () => {
@@ -585,6 +627,7 @@ describe("preset toolset policy (install)", () => {
       readRegisterFails: true,
     });
 
+    expect(host.registerAttempts.get("read")).toBe(2);
     expect(host.warnCalls.some((message) => message.includes("install incomplete"))).toBe(true);
     expect(installDiagnosticFor("agent-1")).toMatchObject({ read: false, tools: [] });
   });

@@ -77,8 +77,6 @@ interface RegisterFailure {
 }
 
 interface HostOptions {
-  /** Withhold the preset-scope lease so `resolveToolset` stays pending. */
-  presetPending?: boolean;
   /** Fail one `register` call with a non-collision error (no occupied entry). */
   registerFailure?: RegisterFailure;
 }
@@ -97,8 +95,6 @@ interface Host {
   rootListeners: Map<string, (payload: unknown) => void>;
   /** Run the effect cleanups Cordis would run on agent disposal. */
   disposeAgent(): void;
-  /** Resolve the deferred preset lease (only meaningful with `presetPending`). */
-  releaseScope(): void;
 }
 
 /** Two microtask ticks — settle the promise the async install tail may resolve. */
@@ -114,11 +110,9 @@ async function drain(turns = 3): Promise<void> {
 }
 
 /**
- * Wait until the install quiesces. `read` registers synchronously; the
- * preset-gated tools and the guidance sections land from a detached async
- * install IIFE (Rianico/dsh-better-edit#123), which the effect promise no longer
- * covers. The guidance sections are the install's last step, so their arrival
- * marks completion.
+ * Wait until the install quiesces. `read` and every admitted tool register
+ * synchronously; the guidance sections land from the install promise and are
+ * its last step, so their arrival marks completion.
  */
 async function settle(host: Host): Promise<void> {
   const deadline = Date.now() + 2000;
@@ -156,31 +150,12 @@ function createHost(options: HostOptions = {}): Host {
   const agent: { id: string; ctx?: unknown } = { id: "agent-isolation" };
   const scoped = new Map<unknown, { tools: ScopedLayer }>([[agent, { tools: layer }]]);
 
-  const presetTools = new Map<string, unknown>([
-    ["read", { name: "preset-read" }],
-    ["edit", { name: "preset-edit" }],
-    ["str_replace_editor", { name: "preset-str-replace-editor" }],
-    ["write", { name: "preset-write" }],
-  ]);
-  const presetKey = { preset: "standard" };
-
-  let releaseScope = (_lease: unknown): void => {};
-  const pendingScope = new Promise<unknown>((resolve) => {
-    releaseScope = resolve;
-  });
-
   const toolsSvc = {
-    get(name: string, scope?: unknown) {
-      return scope === presetKey ? presetTools.get(name) : layer.get(name);
+    get(name: string) {
+      return layer.get(name);
     },
     layers: { scoped },
   };
-  const presets = options.presetPending
-    ? {
-        composedPreset: () => "standard",
-        acquireScope: () => pendingScope,
-      }
-    : undefined;
 
   const registerCalls: string[] = [];
   const register = vi.fn((def: { name: string }) => {
@@ -242,7 +217,6 @@ function createHost(options: HostOptions = {}): Host {
     },
     get(service: string) {
       if (service === "tools") return toolsSvc;
-      if (service === "agentPresets") return presets;
       return undefined;
     },
     fs: { sandboxMode: undefined },
@@ -268,9 +242,6 @@ function createHost(options: HostOptions = {}): Host {
     rootListeners,
     disposeAgent() {
       for (const run of agentCleanups) run();
-    },
-    releaseScope() {
-      releaseScope({ key: presetKey, [Symbol.asyncDispose]: async () => {} });
     },
   };
 }
@@ -355,8 +326,8 @@ describe("agent-layer tool install isolation (#123)", () => {
     ).toEqual([]);
   });
 
-  it("S2 disposes the install when the agent dies while preset resolution is pending", async () => {
-    const host = createHost({ presetPending: true });
+  it("S2 disposes the install when the agent dies in the same install turn", async () => {
+    const host = createHost();
 
     mount(host);
     expect(host.layer.get("read")).toBeDefined();
@@ -365,14 +336,17 @@ describe("agent-layer tool install isolation (#123)", () => {
     host.disposeAgent();
     expect(host.layer.get("read")).toBeUndefined();
 
-    host.releaseScope();
     await drain();
 
     expect(host.registerCalls.length).toBe(registrationsBeforeDispose);
     expect(registeredNames(host)).toEqual([]);
     expect(host.sections).toEqual([]);
     expect(
-      host.warnCalls.filter((message) => !message.startsWith("dsh-better-edit: tool set ")),
+      host.warnCalls.filter(
+        (message) =>
+          !message.startsWith("dsh-better-edit: tool set ") &&
+          !message.includes("preset tool policy"),
+      ),
     ).toEqual([]);
   });
 
@@ -429,7 +403,7 @@ describe("agent-layer tool install isolation (#123)", () => {
   });
 
   it("self-heal keeps the owned read definition, not whatever the layer holds", async () => {
-    const host = createHost({ presetPending: true });
+    const host = createHost();
     const peerRead = { name: "peer-read" };
     host.layerData.set("read", peerRead);
 
@@ -440,7 +414,6 @@ describe("agent-layer tool install isolation (#123)", () => {
 
     const intruder = { name: "intruder-read" };
     host.layerData.set("read", intruder);
-    host.releaseScope();
     await settle(host);
 
     const ownedRead = onlyWatcherOptions().hashReadDef;

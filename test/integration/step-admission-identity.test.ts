@@ -7,7 +7,9 @@ import { describe, expect, it } from "vitest";
  * proves that a post-resolve removal turns an advertised name into `UNKNOWN_TOOL`.
  *
  * The 0.2.2 tools package is imported through a variable specifier so its `Context.tools`
- * augmentation never joins this project's 0.2.1-typed program.
+ * augmentation never joins this project's 0.2.1-typed program. This covers `ToolsService.resolve`
+ * identity re-validation and dispatch, not peer-level scope/session identity (its 0.2.2 peers
+ * resolve to the 0.2.1 baseline), the plugin's `agent/created` wiring, or HMR ordering.
  */
 const TOOLS_NEXT = "@deepseek-ai/dsh-tools-next";
 const PIPELINE_NEXT = "@deepseek-ai/dsh-tools-next/pipeline";

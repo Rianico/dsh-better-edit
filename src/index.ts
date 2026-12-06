@@ -32,7 +32,7 @@ import {
 } from "./preset-toolset.js";
 import { recordInstallDiagnostic } from "./install-diagnostics.js";
 import { toolPolicyFrom } from "./tool-policy.js";
-import { getAgentScopedToolLayer, registerWithReclaim } from "./reclaim.js";
+import { agentScopeKey, registerWithReclaim } from "./reclaim.js";
 import { initHasher } from "./hashline/hash-assign.js";
 import {
   composeSections,
@@ -182,20 +182,24 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       }
     };
 
-    const layerHas = (name: string, def: unknown): boolean => {
-      const layer = getAgentScopedToolLayer(toolsSvc, agent, agent.ctx);
-      return (layer?.get?.(name) ?? layer?.data?.get(name)) === def;
+    const view = toolsSvc as { get?: (name: string, scope?: unknown) => unknown } | undefined;
+    const scopeKey = agentScopeKey(agent.ctx) ?? agent;
+    const hasTool = (name: string, def: unknown): boolean => {
+      try {
+        return view?.get?.(name, scopeKey) === def;
+      } catch {
+        return false;
+      }
     };
 
     const hashReadDef = wrapToolWithAgentStore(buildReadTool(io), (message) =>
       rootCtx.logger.warn(message),
     );
     registerTool("read", hashReadDef);
-    registerTool("read", hashReadDef);
-    readInstalled = layerHas("read", hashReadDef);
+    readInstalled = hasTool("read", hashReadDef);
     if (!readInstalled) {
       registerTool("read", hashReadDef);
-      readInstalled = layerHas("read", hashReadDef);
+      readInstalled = hasTool("read", hashReadDef);
     }
     if (!readInstalled) {
       rootCtx.logger.warn(
