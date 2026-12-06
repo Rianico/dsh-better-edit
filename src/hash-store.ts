@@ -14,7 +14,8 @@
 import { rename, mkdir, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { hashStorePath } from "./store-tenancy.js";
+import { hashStorePath, storeConfigFilePath } from "./store-tenancy.js";
+import { adoptIfNeeded, storedVersion } from "./store-adoption.js";
 import { onStoreOpen, setStoresGetter } from "./store-lifecycle.js";
 import {
   awaitDrainingClose,
@@ -476,26 +477,6 @@ function openDb(storePath: string): { db: DatabaseSync; stmts: Prepared } {
 }
 
 /**
- * Read-only probe of the store's schema stamp. Safe on a store whose schema
- * we do not own: two SELECTs, no DDL, no PRAGMA, no run(). Returns undefined
- * when the meta table or the version row is absent, or when the value does
- * not parse as a base-10 integer. Probe errors propagate — a malformed meta
- * is genuine corruption and must keep flowing to the corruption path.
- */
-function storedVersion(db: DatabaseSync): number | undefined {
-  const metaRow = db
-    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'meta'")
-    .get() as { name?: string } | undefined;
-  if (metaRow === undefined) return undefined;
-  const versionRow = db.prepare("SELECT value FROM meta WHERE key = 'version'").get() as
-    | { value?: string }
-    | undefined;
-  if (versionRow?.value === undefined) return undefined;
-  const parsed = Number.parseInt(versionRow.value, 10);
-  return Number.isInteger(parsed) ? parsed : undefined;
-}
-
-/**
  * Idempotent column backfill: ALTER TABLE only when the column is missing.
  * Table/column/type ride an identifier allowlist (SQLite has no bind
  * parameters for DDL identifiers); every current caller passes constants.
@@ -722,6 +703,8 @@ function assertNotNewer(stored: number | undefined, storePath: string): void {
       path: storePath,
       storedVersion: stored,
       supportedVersion: HASH_STORE_VERSION,
+      storeDir: dirname(storePath),
+      configPath: storeConfigFilePath(),
     });
   }
 }
@@ -1545,6 +1528,7 @@ async function statMissing(rows: { path: string }[]): Promise<string[]> {
 async function openStore(storePath: string): Promise<HashStore> {
   await initHasher();
   await mkdir(dirname(storePath), { recursive: true });
+  adoptIfNeeded(storePath);
   let opened: { db: DatabaseSync; stmts: Prepared };
   try {
     opened = openDbWithBusyRetry(storePath);
@@ -1552,11 +1536,13 @@ async function openStore(storePath: string): Promise<HashStore> {
     if (!isCorruptionError(error)) throw error;
     console.error("Hash store failed to open, rebuilding:", error);
     await quarantineStore(storePath);
+    adoptIfNeeded(storePath);
     opened = openDbWithBusyRetry(storePath);
   }
   if (!isHealthy(opened.db)) {
     shutdownDb(opened.db);
     await quarantineStore(storePath);
+    adoptIfNeeded(storePath);
     opened = openDbWithBusyRetry(storePath);
   }
   const { db, stmts } = opened;

@@ -12,8 +12,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolveDshHome } from "@deepseek-ai/dsh-home-paths";
 import { canonicalSync } from "./canonical-path.js";
-
 import { loadConfig } from "./store-config.js";
+import { HASH_STORE_VERSION } from "./constants.js";
 
 export { loadConfig, _resetConfigCache, expand } from "./store-config.js";
 export type { StoreConfig } from "./store-config.js";
@@ -99,8 +99,50 @@ export function configDir(cwd?: string): string {
   return tenancyFor(cwd).dir;
 }
 
+const STORE_FILE_NAME_RE = /^hash-store(?:-v(\d+))?\.sqlite(?:-(wal|shm|journal))?$/;
+
+/** The generation file name one schema version owns (`hash-store-v<version>.sqlite`). */
+export function storeFileNameFor(version: number): string {
+  if (!Number.isInteger(version) || version < 1) {
+    throw new Error(`invalid store schema version for a file name: ${String(version)}`);
+  }
+  return `hash-store-v${version}.sqlite`;
+}
+
+/** The pre-versioning file name; a still-running old build owns it. */
+export function unversionedStoreFileName(): string {
+  return "hash-store.sqlite";
+}
+
+/** Parse a store file (or sidecar) name: its generation version, `"legacy"`, or undefined. */
+export function storeFileNameVersion(name: string): number | "legacy" | undefined {
+  const match = STORE_FILE_NAME_RE.exec(name);
+  if (match === null) return undefined;
+  return match[1] === undefined ? "legacy" : Number(match[1]);
+}
+
+/** True only for a generation file itself, never for its `-wal`/`-shm`/`-journal` sidecars. */
+export function isStoreFileName(name: string): boolean {
+  const match = STORE_FILE_NAME_RE.exec(name);
+  return match !== null && match[2] === undefined;
+}
+
+/** The file plus every sidecar SQLite may hold open beside it. */
+export function storeFileSiblings(path: string): string[] {
+  return [path, `${path}-wal`, `${path}-shm`, `${path}-journal`];
+}
+
+/** The plugin's config.yaml under the resolved harness home (the same file `loadConfig` reads). */
+export function storeConfigFilePath(): string {
+  return join(resolveDshHome(), "plugins", "dsh-better-edit", "config.yaml");
+}
+
 export function hashStorePath(cwd?: string): string {
-  return join(tenancyFor(cwd).dir, "hash-store.sqlite");
+  return join(tenancyFor(cwd).dir, storeFileNameFor(HASH_STORE_VERSION));
+}
+
+export function unversionedStorePath(cwd?: string): string {
+  return join(tenancyFor(cwd).dir, unversionedStoreFileName());
 }
 
 export function hashStoreDir(cwd?: string): string {

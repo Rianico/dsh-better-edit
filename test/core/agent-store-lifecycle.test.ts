@@ -28,7 +28,8 @@ import {
   ownerCount,
 } from "../../src/store-lifecycle-slot.js";
 import { _resetConfigCache } from "../../src/store-config.js";
-import { hashStorePath } from "../../src/store-tenancy.js";
+import { hashStorePath, storeFileNameFor } from "../../src/store-tenancy.js";
+import { HASH_STORE_VERSION } from "../../src/constants.js";
 import { localIO } from "../../src/fs-bridge.js";
 import { buildReadTool } from "../../src/tool-read.js";
 import { buildEditTool } from "../../src/tool-edit.js";
@@ -376,7 +377,7 @@ describe("agent-store — attach, scope and teardown wiring", () => {
     await callTool(readTool, { path: "f.txt" }, makeExec(cwd, token));
 
     const storePath = hashStorePath(cwd);
-    expect(storePath).toBe(join(cwd, ".dsh_better_edit", "hash-store.sqlite"));
+    expect(storePath).toBe(join(cwd, ".dsh_better_edit", storeFileNameFor(HASH_STORE_VERSION)));
     expect(ownerCount(storePath)).toBe(1);
     const store = await loadHashStore(cwd);
     expect(handleIsOpen(store)).toBe(true);

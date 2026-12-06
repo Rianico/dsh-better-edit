@@ -19,6 +19,7 @@ import { initHasher, contentChecksum } from "../../src/hashline/hash-assign.js";
 import { splitLines } from "../../src/utils.js";
 import type { UndoEntry } from "../../src/undo-edit.js";
 import { getWritableTempRoot } from "../support/fixtures.js";
+import { hashStorePath } from "../../src/store-tenancy.js";
 
 const SESSION = "test-session";
 
@@ -86,8 +87,8 @@ function configHome(home: string): string {
   return join(home, ".dsh", "plugins", "dsh-better-edit");
 }
 
-function sqlitePath(home: string): string {
-  return join(configHome(home), "hash-store.sqlite");
+function sqlitePath(_home: string): string {
+  return hashStorePath();
 }
 
 async function put(
@@ -105,6 +106,15 @@ describe("hash-store — loadHashStore", () => {
       const store = await loadHashStore();
       expect(existsSync(sqlitePath(home))).toBe(true);
       expect(store.getSnapshot("/none.ts", "x\n")).toBeUndefined();
+    });
+  });
+
+  it("creates only the generation file, never the unversioned one", async () => {
+    await withTempHome(async (home) => {
+      await loadHashStore();
+      const names = await readdir(configHome(home));
+      expect(names).toContain(`hash-store-v${HASH_STORE_VERSION}.sqlite`);
+      expect(names).not.toContain("hash-store.sqlite");
     });
   });
 

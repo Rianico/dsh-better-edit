@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ERROR_REGISTRY } from "../../src/domain-errors.js";
+import { ERROR_REGISTRY, formatError } from "../../src/domain-errors.js";
 
 /**
  * #124 pin — the README error tables mirror the live vocabulary.
@@ -40,4 +40,21 @@ describe("README error vocabulary mirrors ERROR_REGISTRY", () => {
       expect(named.filter((code) => !MODEL_CODES.includes(code))).toEqual([]);
     });
   }
+});
+
+describe("E_STORE_NEWER_VERSION remedy pointers", () => {
+  it("names the store path, storeDir, env override, and config path without corruption words", () => {
+    const rendered = formatError("E_STORE_NEWER_VERSION", {
+      path: "/store/dir/hash-store-v11.sqlite",
+      storedVersion: 12,
+      supportedVersion: 11,
+      storeDir: "/store/dir",
+      configPath: "/home/.dsh/plugins/dsh-better-edit/config.yaml",
+    });
+    expect(rendered).toContain("/store/dir/hash-store-v11.sqlite");
+    expect(rendered).toContain("/store/dir");
+    expect(rendered).toContain("DSH_BETTER_EDIT_STORE_DIR");
+    expect(rendered).toContain("/home/.dsh/plugins/dsh-better-edit/config.yaml");
+    expect(rendered).not.toMatch(/corrupt|not a database|malformed|database disk image/i);
+  });
 });
