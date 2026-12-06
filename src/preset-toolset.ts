@@ -1,16 +1,15 @@
 /**
- * Preset tool-policy gate: which hashline-owned tools one agent install may
- * register. The registry cannot enforce a preset's policy for this plugin —
- * scope restrictions filter only *inherited* tools, never a scope's own
- * registrations (Rianico/dsh-better-edit#110) — so the install consults the
- * composed preset's own layer instead.
+ * Preset tool-policy read: which hashline-owned tools one agent install may
+ * register. `read` is unconditional; every mutating tool is installed only when
+ * the bound preset generation resolves it, so the plugin never shadows a tool
+ * the preset did not compose. The probe is synchronous and keyed by the **agent
+ * object**: that object is the agent scope key, and its parent is the preset
+ * generation the agent joined, so `tools.get(name, agent)` walks the bound
+ * generation's own layer — never the definition's current generation. No lease
+ * is taken, so nothing can skew.
  *
- * `read` is unconditional: it is the plugin's core capability and the source of
- * every anchor. Every mutating tool is installed only when the preset's layer
- * resolves the matching tool, which keeps `edit` paired with `read` and never
- * shadows a tool the preset did not compose.
+ * Ref: docs/adr/0032-install-consults-preset-tool-policy.md
  */
-
 import type { Context } from "@deepseek-ai/cordis";
 
 /** The hashline-owned tools one install may register. `read` is always installed. */
@@ -25,13 +24,43 @@ export interface HashlineToolset {
   writeHook: boolean;
 }
 
-/** Today's install — the fallback for every composition the gate cannot read. */
+/** Today's install — the fallback for every composition the probe cannot read. */
 export const UNCONDITIONAL_TOOLSET: HashlineToolset = {
   edit: true,
   strReplaceEditor: true,
   undo: true,
   writeHook: true,
 };
+
+/** One preset policy answer: the defaults, or an explicit override. */
+export type ToolPolicy = "shadow" | "provide";
+
+/** Why the probe could not answer for the bound composition. */
+export type ProbeFallback =
+  | "no-preset-service"
+  | "preset-free"
+  | "no-tools-registry"
+  | "probe-failed";
+
+/** The three names the plugin probes; `read` is deliberately not one of them. */
+export interface ProbeAnswers {
+  edit: boolean;
+  strReplaceEditor: boolean;
+  write: boolean;
+}
+
+/** One agent's complete probe record, including the fields the diagnostic logs. */
+export interface ToolsetProbe {
+  /** The preset id the agent is bound to, when the registry reports one. */
+  presetId: string | undefined;
+  /** Whether the agent is bound to a preset generation at all. */
+  boundKey: boolean;
+  policy: ToolPolicy;
+  /** Absent under `provide`, whose install does not depend on the composition. */
+  answers: ProbeAnswers | undefined;
+  toolset: HashlineToolset;
+  fallback: ProbeFallback | undefined;
+}
 
 const EDIT_SECTION = "tool:edit";
 const UNDO_SECTION = "tool:undo_last_edit";
@@ -73,42 +102,24 @@ export interface PresetProbeHost {
   logger?: { warn(message: string): void };
 }
 
-/** Opaque scope key, handed back to the registry unchanged (dsh `ScopeKey`). */
-type ToolScopeKey = object;
-
-/**
- * Minimal view of the optional `agentPresets` service (dsh-agent-presets).
- *
- * Both scope reads are ASYNCHRONOUS on every supported host — `acquireScope`
- * returns `Promise<{ key } & AsyncDisposable>` on
- * `dsh-agent-preset-registry@0.2.1-rc.2` / `0.2.2-rc.1`, and `standingKeyFor`
- * returns `Promise<ScopeKey>` on `dsh-agent-presets@0.1.5-rc.3`. The unions keep
- * a synchronous stub acceptable, but every value is awaited before use.
- */
-interface PresetScopeService {
-  composedPreset(agentCtx: Context): string | undefined;
-  /** 0.2.x shape: a disposable lease whose `key` addresses the preset's layer. */
-  acquireScope?(id?: string): PresetScopeLease | Promise<PresetScopeLease | undefined> | undefined;
-  /** Pre-0.2.1 shape: the standing scope key itself, no lease to release. */
-  standingKeyFor?(id?: string): ToolScopeKey | Promise<ToolScopeKey | undefined> | undefined;
+/** The agent address the probe reads: its context resolves the preset, its object is the scope key. */
+export interface ProbeAgent {
+  ctx: Context;
 }
 
-/** The `acquireScope` lease; only its key and its release hook are read here. */
-interface PresetScopeLease {
-  key?: ToolScopeKey;
+/**
+ * Minimal view of the optional `agentPresets` service. Only `composedPreset` is
+ * read: it walks `scopeOf(agent.ctx)` → `scopeParentOf(key)` → the bound
+ * generation, and returns `undefined` in a preset-free composition.
+ */
+interface PresetService {
+  composedPreset(agentCtx: Context): string | undefined;
 }
 
 /** Minimal view of the tool registry: `get(name, scope)` resolves one scope's view. */
 interface ToolRegistryLike {
-  get(name: string, scope?: ToolScopeKey): object | undefined;
+  get(name: string, scope?: unknown): object | undefined;
 }
-
-interface PresetScope {
-  key: ToolScopeKey;
-  release(): Promise<void>;
-}
-
-const ASYNC_DISPOSE: symbol | undefined = (Symbol as { asyncDispose?: symbol }).asyncDispose;
 
 function warn(host: PresetProbeHost, message: string): void {
   try {
@@ -118,19 +129,62 @@ function warn(host: PresetProbeHost, message: string): void {
   }
 }
 
+function fallbackProbe(
+  policy: ToolPolicy,
+  fallback: ProbeFallback,
+  presetId?: string,
+  answers?: ProbeAnswers,
+): ToolsetProbe {
+  return {
+    presetId,
+    boundKey: presetId !== undefined,
+    policy,
+    answers,
+    toolset: UNCONDITIONAL_TOOLSET,
+    fallback,
+  };
+}
+
 /**
- * Resolve the toolset for one agent from its composed preset. Every failure —
- * a missing service, an unreadable preset, a rejected scope read, or a throwing
- * registry — falls back to {@link UNCONDITIONAL_TOOLSET} (and warns), never to a
- * smaller set: the gate may only ever remove a tool it has positively seen the
- * preset decline.
+ * Decide one agent's toolset from the composition its agent scope resolves.
+ * MUST run before this install registers anything in the agent scope: after the
+ * first registration the agent's own layer shadows the preset and every name
+ * would self-satisfy.
+ *
+ * Every failure — a missing service, an unreadable preset, a missing registry,
+ * or a throwing read — falls back to {@link UNCONDITIONAL_TOOLSET} (and warns)
+ * under `shadow`, never to a smaller set: the probe may only remove a tool it
+ * has positively seen the bound preset decline. Under `provide` the full set is
+ * installed without consulting the composition at all.
  */
-export async function resolveToolset(
+export function probeToolset(
   host: PresetProbeHost,
-  agentCtx: Context,
-): Promise<HashlineToolset> {
+  agent: ProbeAgent,
+  policy: ToolPolicy = "shadow",
+): ToolsetProbe {
+  if (policy === "provide") {
+    return {
+      presetId: undefined,
+      boundKey: true,
+      policy,
+      answers: undefined,
+      toolset: UNCONDITIONAL_TOOLSET,
+      fallback: undefined,
+    };
+  }
+
+  const presets = host.get("agentPresets") as PresetService | undefined;
+  if (!presets || typeof presets.composedPreset !== "function") {
+    warn(
+      host,
+      "dsh-better-edit: preset tool policy probe found no agentPresets service, installing the full tool set",
+    );
+    return fallbackProbe(policy, "no-preset-service");
+  }
+
+  let presetId: string | undefined;
   try {
-    return (await probePreset(host, agentCtx)) ?? UNCONDITIONAL_TOOLSET;
+    presetId = presets.composedPreset(agent.ctx);
   } catch (error) {
     warn(
       host,
@@ -138,71 +192,61 @@ export async function resolveToolset(
         error instanceof Error ? error.message : String(error)
       }`,
     );
-    return UNCONDITIONAL_TOOLSET;
+    return fallbackProbe(policy, "probe-failed");
   }
-}
+  if (typeof presetId !== "string" || presetId.length === 0) {
+    warn(
+      host,
+      "dsh-better-edit: preset tool policy probe found a preset-free composition, installing the full tool set",
+    );
+    return fallbackProbe(policy, "preset-free");
+  }
 
-/** `undefined` means "no usable preset policy" — the caller installs today's set. */
-async function probePreset(
-  host: PresetProbeHost,
-  agentCtx: Context,
-): Promise<HashlineToolset | undefined> {
-  const presets = host.get("agentPresets") as PresetScopeService | undefined;
-  if (!presets || typeof presets.composedPreset !== "function") return undefined;
-  const presetId = presets.composedPreset(agentCtx);
-  if (typeof presetId !== "string" || presetId.length === 0) return undefined;
   const tools = host.get("tools") as ToolRegistryLike | undefined;
-  if (!tools || typeof tools.get !== "function") return undefined;
-  const scope = await readPresetScope(presets, presetId, host);
-  if (scope === undefined) return undefined;
-  try {
-    return toolsetFor((name) => tools.get(name, scope.key) !== undefined);
-  } finally {
-    await scope.release();
+  if (!tools || typeof tools.get !== "function") {
+    warn(
+      host,
+      "dsh-better-edit: preset tool policy probe found no tool registry, installing the full tool set",
+    );
+    return fallbackProbe(policy, "no-tools-registry", presetId);
   }
-}
 
-/**
- * Feature-detect the scope read: `acquireScope` (0.2.x, leased) first, then
- * `standingKeyFor` (older, unleased). Neither means a pre-gate host. Both are
- * awaited — on every supported host they resolve a promise, and reading `.key`
- * off an unresolved promise would silently degrade the gate to the full set.
- */
-async function readPresetScope(
-  presets: PresetScopeService,
-  presetId: string,
-  host: PresetProbeHost,
-): Promise<PresetScope | undefined> {
-  if (typeof presets.acquireScope === "function") {
-    const lease = await presets.acquireScope(presetId);
-    if (lease !== undefined && lease.key !== undefined) {
-      const key = lease.key;
-      return { key, release: () => disposeLease(lease, host) };
-    }
-  }
-  if (typeof presets.standingKeyFor === "function") {
-    const key = await presets.standingKeyFor(presetId);
-    if (key !== undefined) return { key, release: async () => {} };
-  }
-  return undefined;
-}
-
-/**
- * Release an `acquireScope` lease. Best effort by design: the probe answer
- * already stands, so a failed release must not change which tools install.
- */
-async function disposeLease(lease: PresetScopeLease, host: PresetProbeHost): Promise<void> {
-  if (ASYNC_DISPOSE === undefined) return;
-  const dispose = (lease as Record<symbol, (() => unknown) | undefined>)[ASYNC_DISPOSE];
-  if (typeof dispose !== "function") return;
   try {
-    await dispose.call(lease);
+    const resolves = (name: string): boolean => tools.get(name, agent) !== undefined;
+    const answers: ProbeAnswers = {
+      edit: resolves("edit"),
+      strReplaceEditor: resolves("str_replace_editor"),
+      write: resolves("write"),
+    };
+    return {
+      presetId,
+      boundKey: true,
+      policy,
+      answers,
+      toolset: {
+        edit: answers.edit,
+        strReplaceEditor: answers.strReplaceEditor,
+        undo: answers.edit,
+        writeHook: answers.write,
+      },
+      fallback: undefined,
+    };
   } catch (error) {
     warn(
       host,
-      `dsh-better-edit: releasing the preset scope lease failed: ${
+      `dsh-better-edit: preset tool policy probe failed, installing the full tool set: ${
         error instanceof Error ? error.message : String(error)
       }`,
     );
+    return fallbackProbe(policy, "probe-failed", presetId);
   }
+}
+
+/** Resolve one agent's toolset without the diagnostic record (install tests and callers). */
+export function resolveToolset(
+  host: PresetProbeHost,
+  agent: ProbeAgent,
+  policy: ToolPolicy = "shadow",
+): HashlineToolset {
+  return probeToolset(host, agent, policy).toolset;
 }

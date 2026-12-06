@@ -23,7 +23,7 @@ import { buildUndoTool } from "./tool-undo.js";
 import { registerWriteHook } from "./write-hook.js";
 import { createSelfHealWatcher } from "./self-heal.js";
 import {
-  resolveToolset,
+  probeToolset,
   sectionsForToolset,
   UNCONDITIONAL_TOOLSET,
   type HashlineToolset,
@@ -149,9 +149,17 @@ function installAgentTools(rootCtx: Context, agent: Agent): void {
     const toolsSvc = rootCtx.get("tools");
     const io = ctxFsIO(rootCtx.fs as FileSystem, rootCtx);
     const sandbox = new FsSandboxController(rootCtx);
+    let toolset: HashlineToolset;
+    try {
+      toolset = probeToolset(rootCtx, agent).toolset;
+    } catch (error) {
+      rootCtx.logger.warn(
+        `dsh-better-edit: resolveToolset failed, using default: ${error instanceof Error ? error.message : String(error)} (#123)`,
+      );
+      toolset = UNCONDITIONAL_TOOLSET;
+    }
     const gate = createPresetGate();
     const ownedDefs = new Map<string, { def: unknown; dispose?: () => void }>();
-
     const claimTool = (name: string, def: unknown): void => {
       try {
         const dispose = registerWithReclaim({
@@ -240,15 +248,8 @@ function installAgentTools(rootCtx: Context, agent: Agent): void {
     };
 
     (async () => {
-      let toolset: HashlineToolset;
-      try {
-        toolset = await resolveToolset(rootCtx, agent.ctx);
-      } catch (error) {
-        rootCtx.logger.warn(
-          `dsh-better-edit: resolveToolset failed, using default: ${error instanceof Error ? error.message : String(error)} (#123)`,
-        );
-        toolset = UNCONDITIONAL_TOOLSET;
-      }
+      // TODO(#301): drop this tick with the gate; the probe is synchronous.
+      await Promise.resolve();
       if (disposed) return;
 
       for (const entry of mutating) {
