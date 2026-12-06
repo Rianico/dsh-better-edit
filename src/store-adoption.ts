@@ -7,15 +7,18 @@
  * probe or snapshot skips to the next candidate; when every source fails the caller creates
  * an empty current-generation store. Ref: docs/adr/0062-versioned-store-files.md
  */
+import { randomBytes } from "node:crypto";
 import {
   existsSync,
   linkSync,
   mkdirSync,
+  readFileSync,
   readdirSync,
   renameSync,
   rmSync,
   statSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -28,6 +31,8 @@ const SNAPSHOT_ATTEMPTS = 2;
 const LOCK_WAIT_MS = 2_000;
 const LOCK_POLL_MS = 25;
 const LOCK_STALE_MS = 5_000;
+/** A young 0-byte generation file is an in-progress open, not crash residue. */
+const ZERO_LENGTH_STALE_MS = 5_000;
 
 /**
  * Read-only probe of the store's schema stamp. Safe on a store whose schema
@@ -205,7 +210,14 @@ function lockAgeMs(lockDir: string): number {
   }
 }
 
-function reclaimLock(lockDir: string): void {
+function reclaimLock(lockDir: string, token?: string): void {
+  if (token !== undefined) {
+    try {
+      if (readFileSync(join(lockDir, "owner"), "utf-8").trim() !== token) return;
+    } catch {
+      return;
+    }
+  }
   try {
     rmSync(lockDir, { recursive: true, force: true });
   } catch (error) {
@@ -215,11 +227,42 @@ function reclaimLock(lockDir: string): void {
   }
 }
 
+interface LockIdentity {
+  dev: number;
+  ino: number;
+}
+
+function lockIdentity(lockDir: string): LockIdentity | undefined {
+  try {
+    const info = statSync(lockDir);
+    return { dev: info.dev, ino: info.ino };
+  } catch {
+    return undefined;
+  }
+}
+
+function newLockToken(): string {
+  return `${process.pid}:${randomBytes(8).toString("hex")}`;
+}
+
+/** The holder still owns this lock: same token and same directory identity. */
+function ownsLock(lockDir: string, token: string, identity: LockIdentity): boolean {
+  try {
+    if (readFileSync(join(lockDir, "owner"), "utf-8").trim() !== token) return false;
+  } catch {
+    return false;
+  }
+  const current = lockIdentity(lockDir);
+  return current !== undefined && current.dev === identity.dev && current.ino === identity.ino;
+}
+
 /**
  * Install the temp as the generation file without ever replacing an existing destination.
  * `link` is the fast path. Without hard links, an exclusive lock directory plus an atomic
  * `rename` of the complete snapshot installs it, so a crash can never leave a visible
- * half-open destination. Returns true when this call created the destination.
+ * half-open destination. The holder writes an owner token and re-checks token + directory
+ * identity immediately before the rename; a waiter reclaims only an age-stale lock and
+ * otherwise abandons the install after the bounded wait. Returns true when it installed.
  */
 export function installSnapshotNoClobber(tempPath: string, destination: string): boolean {
   try {
@@ -233,39 +276,56 @@ export function installSnapshotNoClobber(tempPath: string, destination: string):
   }
 
   const lockDir = `${destination}.install-lock`;
-  let acquired = false;
-  for (let attempt = 0; attempt < 2 && !acquired; attempt += 1) {
+  let token: string | undefined;
+  let identity: LockIdentity | undefined;
+  for (let attempt = 0; attempt < 2 && token === undefined; attempt += 1) {
     try {
       mkdirSync(lockDir);
-      acquired = true;
+      const candidate = newLockToken();
+      try {
+        writeFileSync(join(lockDir, "owner"), candidate, { flag: "wx" });
+      } catch {
+        reclaimLock(lockDir);
+        unlinkQuietly(tempPath);
+        return false;
+      }
+      const candidateIdentity = lockIdentity(lockDir);
+      if (candidateIdentity === undefined) {
+        reclaimLock(lockDir);
+        unlinkQuietly(tempPath);
+        return false;
+      }
+      token = candidate;
+      identity = candidateIdentity;
     } catch (error) {
       if (errCode(error) !== "EEXIST") throw error;
       if (existsSync(destination)) {
         unlinkQuietly(tempPath);
         return false;
       }
-      const stale = lockAgeMs(lockDir) >= LOCK_STALE_MS;
-      if (!stale && waitForDestination(destination, LOCK_WAIT_MS)) {
-        unlinkQuietly(tempPath);
-        return false;
+      if (lockAgeMs(lockDir) >= LOCK_STALE_MS) {
+        reclaimLock(lockDir);
+        continue;
       }
-      if (attempt === 0) reclaimLock(lockDir);
+      waitForDestination(destination, LOCK_WAIT_MS);
+      unlinkQuietly(tempPath);
+      return false;
     }
   }
-  if (!acquired) {
+  if (token === undefined || identity === undefined) {
     unlinkQuietly(tempPath);
     return false;
   }
 
   try {
-    if (existsSync(destination)) {
+    if (!ownsLock(lockDir, token, identity) || existsSync(destination)) {
       unlinkQuietly(tempPath);
       return false;
     }
     renameSync(tempPath, destination);
     return true;
   } finally {
-    reclaimLock(lockDir);
+    reclaimLock(lockDir, token);
   }
 }
 
@@ -276,11 +336,18 @@ export function installSnapshotNoClobber(tempPath: string, destination: string):
  */
 export function adoptIfNeeded(storePath: string, excludeSource?: string): string | undefined {
   if (existsSync(storePath)) {
+    let size = 0;
+    let mtimeMs = 0;
     try {
-      if (statSync(storePath).size > 0) return undefined;
+      const info = statSync(storePath);
+      size = info.size;
+      mtimeMs = info.mtimeMs;
     } catch {
       return undefined;
     }
+    if (size > 0) return undefined;
+    // HACK: a young 0-byte file is a live concurrent first-open; only older mtimes are crash residue
+    if (Date.now() - mtimeMs < ZERO_LENGTH_STALE_MS) return undefined;
     for (const sibling of storeFileSiblings(storePath)) unlinkQuietly(sibling);
   }
   cleanupTemps(storePath);

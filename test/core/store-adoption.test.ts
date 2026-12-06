@@ -10,6 +10,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -25,6 +26,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { contentChecksum, initHasher } from "../../src/hashline/hash-assign.js";
 import { loadHashStore, loadServedStore, shutdownHashStore } from "../../src/hash-store.js";
+import { adoptIfNeeded } from "../../src/store-adoption.js";
 import {
   hashStoreDir,
   hashStorePath,
@@ -116,7 +118,7 @@ describe("versioned store — fresh creation and legacy adoption", () => {
 
     const store = await loadHashStore(ws);
     store.writeUndo(filePath, undoRecord());
-    await (await loadServedStore()).upsertServed(SESSION, filePath, JSON.stringify(["a001"]));
+    await (await loadServedStore(ws)).upsertServed(SESSION, filePath, JSON.stringify(["a001"]));
     shutdownHashStore();
 
     renameSync(CURRENT, LEGACY);
@@ -124,7 +126,7 @@ describe("versioned store — fresh creation and legacy adoption", () => {
 
     const reopened = await loadHashStore(ws);
     expect(reopened.getFileUndo(filePath, SESSION)?.content).toBe("a\n");
-    expect((await loadServedStore()).getServed(SESSION, filePath)).toEqual(["a001"]);
+    expect((await loadServedStore(ws)).getServed(SESSION, filePath)).toEqual(["a001"]);
     expect(existsSync(CURRENT)).toBe(true);
     expect(existsSync(LEGACY)).toBe(true);
     expect(sha256(LEGACY)).toBe(before);
@@ -190,7 +192,7 @@ describe("versioned store — copy-forward from older generations", () => {
     const store = await loadHashStore(ws);
     store.writeUndo(filePath, undoRecord());
     store.upsertSnapshot(filePath, contentChecksum("a\n"), 1, ["a001"], "a\n");
-    await (await loadServedStore()).upsertServed(SESSION, filePath, JSON.stringify(["a001"]));
+    await (await loadServedStore(ws)).upsertServed(SESSION, filePath, JSON.stringify(["a001"]));
     shutdownHashStore();
 
     const v10 = join(hashStoreDir(ws), storeFileNameFor(10));
@@ -201,7 +203,7 @@ describe("versioned store — copy-forward from older generations", () => {
     const upgraded = await loadHashStore(ws);
     expect(upgraded.getFileUndo(filePath, SESSION)?.content).toBe("a\n");
     expect(upgraded.getSnapshot(filePath, "a\n")).toEqual(["a001"]);
-    expect((await loadServedStore()).getServed(SESSION, filePath)).toEqual(["a001"]);
+    expect((await loadServedStore(ws)).getServed(SESSION, filePath)).toEqual(["a001"]);
     expect(readStamp(CURRENT)).toBe(HASH_STORE_VERSION);
     expect(sha256(v10)).toBe(sourceBefore);
   });
@@ -353,17 +355,66 @@ describe("versioned store — copy-forward from older generations", () => {
     expect(readMarker(CURRENT)).toBe("v10");
   });
 
-  it("adopts a valid source when a crashed open left a zero-length destination", async () => {
+  it("leaves a young zero-length destination for a live concurrent first-open", () => {
+    const ws = makeWorkspace("store-adopt-zero-young-");
+    withHome(ws);
+    seedCandidate(join(hashStoreDir(ws), storeFileNameFor(10)), 10, "v10");
+    writeFileSync(CURRENT, "");
+    const before = statSync(CURRENT);
+
+    expect(adoptIfNeeded(CURRENT)).toBeUndefined();
+    const after = statSync(CURRENT);
+    expect(after.ino).toBe(before.ino);
+    expect(after.mtimeMs).toBe(before.mtimeMs);
+    expect(readdirSync(hashStoreDir(ws)).some((name) => name.includes(".tmp-"))).toBe(false);
+  });
+
+  it("adopts a valid source when a crashed open left an old zero-length destination", async () => {
     const ws = makeWorkspace("store-adopt-zero-");
     withHome(ws);
     seedCandidate(join(hashStoreDir(ws), storeFileNameFor(10)), 10, "v10");
     writeFileSync(CURRENT, "");
+    const oldSeconds = (Date.now() - 10_000) / 1000;
+    await utimes(CURRENT, oldSeconds, oldSeconds);
 
     const store = await loadHashStore(ws);
     expect(store.getSnapshot("/none.ts", "x\n")).toBeUndefined();
     shutdownHashStore();
     expect(readMarker(CURRENT)).toBe("v10");
     expect(statSync(CURRENT).size).toBeGreaterThan(0);
+  });
+
+  it("removes an old zero-length destination with no source and opens a fresh store", async () => {
+    const ws = makeWorkspace("store-adopt-zero-empty-");
+    withHome(ws);
+    writeFileSync(CURRENT, "");
+    const oldSeconds = (Date.now() - 10_000) / 1000;
+    await utimes(CURRENT, oldSeconds, oldSeconds);
+    const inodeBefore = statSync(CURRENT).ino;
+
+    const store = await loadHashStore(ws);
+    expect(store.getSnapshot("/none.ts", "x\n")).toBeUndefined();
+    shutdownHashStore();
+    expect(statSync(CURRENT).size).toBeGreaterThan(0);
+    expect(statSync(CURRENT).ino).not.toBe(inodeBefore);
+    expect(readStamp(CURRENT)).toBe(HASH_STORE_VERSION);
+  });
+
+  it("skips a source whose snapshot cannot be written and never fails the open", () => {
+    const ws = makeWorkspace("store-adopt-snapshot-fail-");
+    withHome(ws);
+    seedCandidate(join(hashStoreDir(ws), storeFileNameFor(10)), 10, "v10");
+    const blocked = `${CURRENT}.tmp-${process.pid}`;
+    mkdirSync(blocked);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(adoptIfNeeded(CURRENT)).toBeUndefined();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not snapshot store"));
+      expect(existsSync(CURRENT)).toBe(false);
+    } finally {
+      warn.mockRestore();
+      rmSync(blocked, { recursive: true, force: true });
+    }
   });
 
   it("recovers an upgrade copy after quarantining a corrupt current file", async () => {
