@@ -128,7 +128,7 @@ export function createSelfHealWatcher(options: SelfHealOptions): () => void {
     `dsh-better-edit: self-heal failed for agent ${agentId}: ${error instanceof Error ? error.message : String(error)} \u2014 see Rianico/dsh-better-edit#43`;
 
   const currentFor = (name: string): RegisteredDefinition | undefined => {
-    const layer = getAgentScopedToolLayer(toolsSvc, agent);
+    const layer = getAgentScopedToolLayer(toolsSvc, agent, agentCtx);
     const scoped = layer?.get?.(name) ?? layer?.data?.get?.(name);
     if (scoped !== undefined) return scoped as RegisteredDefinition;
     const registry = toolsSvc as
@@ -177,7 +177,7 @@ export function createSelfHealWatcher(options: SelfHealOptions): () => void {
       report(tool);
       return;
     }
-    const layer = getAgentScopedToolLayer(toolsSvc, agent);
+    const layer = getAgentScopedToolLayer(toolsSvc, agent, agentCtx);
     const previous = layer?.get?.(tool.name) ?? layer?.data?.get(tool.name);
     if (layer !== undefined) reclaimToolEntry(layer, tool.name);
     try {

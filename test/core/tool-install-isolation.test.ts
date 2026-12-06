@@ -371,7 +371,9 @@ describe("agent-layer tool install isolation (#123)", () => {
     expect(host.registerCalls.length).toBe(registrationsBeforeDispose);
     expect(registeredNames(host)).toEqual([]);
     expect(host.sections).toEqual([]);
-    expect(host.warnCalls).toEqual([]);
+    expect(
+      host.warnCalls.filter((message) => !message.startsWith("dsh-better-edit: tool set ")),
+    ).toEqual([]);
   });
 
   it("S3 never reclaims on a non-collision failure and leaves the peer layer alone", async () => {

@@ -14,19 +14,39 @@ export interface LoggerChannel {
   error?(msg: string): void;
 }
 
+/** The scope key `createScope` writes onto an agent context; string-matched to avoid a module import. */
+const SCOPE_SYMBOL = "dsh.scope";
+
+/** Read the agent scope key from its context, if this host tagged it. */
+export function agentScopeKey(agentCtx: unknown): object | undefined {
+  if (typeof agentCtx !== "object" || agentCtx === null) return undefined;
+  for (const symbol of Object.getOwnPropertySymbols(agentCtx)) {
+    if (symbol.description !== SCOPE_SYMBOL) continue;
+    const key = (agentCtx as Record<symbol, unknown>)[symbol];
+    return typeof key === "object" && key !== null ? key : undefined;
+  }
+  return undefined;
+}
+
 /**
- * Resolve the agent's scoped tool layer from the DSH tools service.
+ * Resolve the agent's scoped tool layer from the DSH tools service. The 0.2.2
+ * map is keyed by the exact scope key, which is usually the agent object; the
+ * context tag is the fallback that keeps a distinct key addressable.
  */
 export function getAgentScopedToolLayer(
   toolsSvc: unknown,
   agent: unknown,
+  agentCtx?: unknown,
 ): ScopedToolLayer | undefined {
-  // SAFETY: toolsSvc is the DSH tools service — shape is `layers.scoped: Map<agent, {tools}>` per Cordis internals; narrow at boundary
-  return (
+  // SAFETY: toolsSvc is the DSH tools service — shape is `layers.scoped: Map<scopeKey, {tools}>` per Cordis internals; narrow at boundary
+  const scoped = (
     toolsSvc as unknown as { layers?: { scoped?: Map<unknown, { tools?: unknown }> } }
-  )?.layers?.scoped?.get?.(agent)?.tools as ScopedToolLayer | undefined;
+  )?.layers?.scoped;
+  if (typeof scoped?.get !== "function") return undefined;
+  const scopeKey = agentScopeKey(agentCtx);
+  const tagged = scopeKey !== undefined && scopeKey !== agent ? scoped.get(scopeKey) : undefined;
+  return (tagged ?? scoped.get(agent))?.tools as ScopedToolLayer | undefined;
 }
-
 /**
  * Reclaim an entry by deleting it from the scoped layer's data map.
  */
@@ -70,7 +90,7 @@ export function registerWithReclaim(options: {
   logger?: LoggerChannel;
 }): (() => void) | undefined {
   const { toolsSvc, agent, agentCtx, name, def, logger } = options;
-  const layer = getAgentScopedToolLayer(toolsSvc, agent);
+  const layer = getAgentScopedToolLayer(toolsSvc, agent, agentCtx);
   const current = layer?.get?.(name) ?? layer?.data?.get?.(name);
   if (current === def) return () => {};
 

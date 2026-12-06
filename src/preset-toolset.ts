@@ -162,10 +162,37 @@ export function probeToolset(
   agent: ProbeAgent,
   policy: ToolPolicy = "shadow",
 ): ToolsetProbe {
+  const presets = host.get("agentPresets") as PresetService | undefined;
+  const hasService = presets !== undefined && typeof presets.composedPreset === "function";
+  let presetId: string | undefined;
+  if (hasService) {
+    try {
+      presetId = presets.composedPreset(agent.ctx);
+    } catch (error) {
+      if (policy === "provide") {
+        return {
+          presetId: undefined,
+          boundKey: false,
+          policy,
+          answers: undefined,
+          toolset: UNCONDITIONAL_TOOLSET,
+          fallback: undefined,
+        };
+      }
+      warn(
+        host,
+        `dsh-better-edit: preset tool policy probe failed, installing the full tool set: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return fallbackProbe(policy, "probe-failed");
+    }
+  }
+
   if (policy === "provide") {
     return {
-      presetId: undefined,
-      boundKey: true,
+      presetId,
+      boundKey: presetId !== undefined,
       policy,
       answers: undefined,
       toolset: UNCONDITIONAL_TOOLSET,
@@ -173,8 +200,7 @@ export function probeToolset(
     };
   }
 
-  const presets = host.get("agentPresets") as PresetService | undefined;
-  if (!presets || typeof presets.composedPreset !== "function") {
+  if (!hasService) {
     warn(
       host,
       "dsh-better-edit: preset tool policy probe found no agentPresets service, installing the full tool set",
@@ -182,18 +208,6 @@ export function probeToolset(
     return fallbackProbe(policy, "no-preset-service");
   }
 
-  let presetId: string | undefined;
-  try {
-    presetId = presets.composedPreset(agent.ctx);
-  } catch (error) {
-    warn(
-      host,
-      `dsh-better-edit: preset tool policy probe failed, installing the full tool set: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-    return fallbackProbe(policy, "probe-failed");
-  }
   if (typeof presetId !== "string" || presetId.length === 0) {
     warn(
       host,

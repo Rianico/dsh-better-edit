@@ -27,7 +27,11 @@ import {
   sectionsForToolset,
   UNCONDITIONAL_TOOLSET,
   type HashlineToolset,
+  type ToolPolicy,
+  type ToolsetProbe,
 } from "./preset-toolset.js";
+import { recordInstallDiagnostic } from "./install-diagnostics.js";
+import { toolPolicyFrom } from "./tool-policy.js";
 import { getAgentScopedToolLayer, registerWithReclaim } from "./reclaim.js";
 import { initHasher } from "./hashline/hash-assign.js";
 import {
@@ -128,9 +132,12 @@ async function resolveAgentSections(rootCtx: Context, agent: Agent): Promise<Sec
   }
 }
 
-function installAgentTools(rootCtx: Context, agent: Agent): Promise<undefined> {
+function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): Promise<undefined> {
   let disposed = false;
   let toolset: HashlineToolset = UNCONDITIONAL_TOOLSET;
+  let probe: ToolsetProbe | undefined;
+  let readInstalled = false;
+  const installed = new Map<string, unknown>();
   const disposers: Array<() => void> = [];
   const registerDisposer = (dispose: (() => void) | undefined): void => {
     if (!dispose) return;
@@ -149,9 +156,9 @@ function installAgentTools(rootCtx: Context, agent: Agent): Promise<undefined> {
     const toolsSvc = rootCtx.get("tools");
     const io = ctxFsIO(rootCtx.fs as FileSystem, rootCtx);
     const sandbox = new FsSandboxController(rootCtx);
-    const installed = new Map<string, unknown>();
 
-    toolset = probeToolset(rootCtx, agent).toolset;
+    probe = probeToolset(rootCtx, agent, policy);
+    toolset = probe.toolset;
 
     const registerTool = (name: string, def: unknown): boolean => {
       try {
@@ -176,7 +183,7 @@ function installAgentTools(rootCtx: Context, agent: Agent): Promise<undefined> {
     };
 
     const layerHas = (name: string, def: unknown): boolean => {
-      const layer = getAgentScopedToolLayer(toolsSvc, agent);
+      const layer = getAgentScopedToolLayer(toolsSvc, agent, agent.ctx);
       return (layer?.get?.(name) ?? layer?.data?.get(name)) === def;
     };
 
@@ -184,14 +191,15 @@ function installAgentTools(rootCtx: Context, agent: Agent): Promise<undefined> {
       rootCtx.logger.warn(message),
     );
     registerTool("read", hashReadDef);
-    let readInstalled = layerHas("read", hashReadDef);
+    registerTool("read", hashReadDef);
+    readInstalled = layerHas("read", hashReadDef);
     if (!readInstalled) {
       registerTool("read", hashReadDef);
       readInstalled = layerHas("read", hashReadDef);
     }
     if (!readInstalled) {
       rootCtx.logger.warn(
-        `dsh-better-edit: hashline read did not install for agent ${agent.id}; retried once and gave up (#123)`,
+        `dsh-better-edit: install incomplete for agent ${agent.id}: read is missing after one retry`,
       );
     }
 
@@ -284,7 +292,6 @@ function installAgentTools(rootCtx: Context, agent: Agent): Promise<undefined> {
       );
     };
   });
-
   return (async () => {
     try {
       const sections = sectionsForToolset(await resolveAgentSections(rootCtx, agent), toolset);
@@ -295,6 +302,20 @@ function installAgentTools(rootCtx: Context, agent: Agent): Promise<undefined> {
     } catch (error) {
       rootCtx.logger.warn(
         `dsh-better-edit: failed to register system prompt guidance: ${error instanceof Error ? error.message : String(error)} (#123)`,
+      );
+    } finally {
+      recordInstallDiagnostic(
+        {
+          agent: agent.id,
+          preset: probe?.presetId ?? null,
+          boundKey: probe?.boundKey ?? false,
+          policy,
+          probe: probe?.answers ?? null,
+          tools: [...installed.keys()].sort(),
+          fallback: probe?.fallback ?? null,
+          read: readInstalled,
+        },
+        rootCtx.logger,
       );
     }
   })()
@@ -307,7 +328,8 @@ function installAgentTools(rootCtx: Context, agent: Agent): Promise<undefined> {
 }
 
 /** Mount the bundle: initialize the store, then install tools per agent. */
-export function apply(rootCtx: Context): void {
+export function apply(rootCtx: Context, config?: unknown): void {
+  const policy = toolPolicyFrom(config);
   queueMicrotask(() => {
     onAppStart().catch((e) =>
       rootCtx.logger.warn(
@@ -341,7 +363,7 @@ export function apply(rootCtx: Context): void {
     );
     if (registered.has(agent)) return;
     registered.add(agent);
-    return installAgentTools(rootCtx, agent).catch((error) => {
+    return installAgentTools(rootCtx, agent, policy).catch((error) => {
       rootCtx.logger.warn(
         `dsh-better-edit: failed to install tools for agent ${agent.id}: ${error instanceof Error ? error.message : String(error)}`,
       );
@@ -365,4 +387,11 @@ export function apply(rootCtx: Context): void {
 }
 
 export { releaseHashStore } from "./store/index.js";
+export { Config, TOOL_POLICY_ENV, toolPolicyFrom } from "./tool-policy.js";
+export {
+  installDiagnosticFor,
+  installDiagnostics,
+  type InstallDiagnostic,
+} from "./install-diagnostics.js";
+export type { ToolPolicy } from "./preset-toolset.js";
 export type { AgentTools };

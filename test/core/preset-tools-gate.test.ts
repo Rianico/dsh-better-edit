@@ -1,6 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { apply } from "../../src/index.js";
+import { apply, installDiagnosticFor, installDiagnostics } from "../../src/index.js";
+import { clearInstallDiagnosticsForTests } from "../../src/install-diagnostics.js";
+import { getAgentScopedToolLayer } from "../../src/reclaim.js";
+import { TOOL_POLICY_ENV, toolPolicyFrom } from "../../src/tool-policy.js";
 import {
   probeToolset,
   resolveToolset,
@@ -55,6 +58,7 @@ function createHost(options: {
   toolsGetThrows?: boolean;
   builtinEdit?: boolean;
   currentTools?: readonly string[];
+  readRegisterFails?: boolean;
 }): Host {
   const registrations = new Map<string, unknown>();
   const registerCounts = new Map<string, number>();
@@ -125,6 +129,9 @@ function createHost(options: {
   const agentCtx = {
     tools: {
       register(def: { name: string }) {
+        if (options.readRegisterFails && def.name === "read") {
+          throw new Error("read exploded");
+        }
         registrations.set(def.name, def);
         registerCounts.set(def.name, (registerCounts.get(def.name) ?? 0) + 1);
         return () => registrations.delete(def.name);
@@ -212,9 +219,9 @@ function createHost(options: {
 }
 
 /** Mount the plugin on a stub host exactly as the harness does. */
-async function mount(options: Parameters<typeof createHost>[0]): Promise<Host> {
+async function mount(options: Parameters<typeof createHost>[0], config?: unknown): Promise<Host> {
   const host = createHost(options);
-  apply(host.rootCtx as never);
+  apply(host.rootCtx as never, config);
   await host.rootListeners.get("agent/created")!({ agent: host.agent });
   await host.settled();
   return host;
@@ -231,6 +238,10 @@ function mountStarted(options: Parameters<typeof createHost>[0]): Host {
 function registeredNames(host: Host): string[] {
   return [...host.registrations.keys()].sort();
 }
+
+beforeEach(() => {
+  clearInstallDiagnosticsForTests();
+});
 
 describe("bound-generation preset probe", () => {
   it("reads the generation the agent joined, never the definition's current one", () => {
@@ -360,6 +371,33 @@ describe("bound-generation preset probe", () => {
       sectionsForToolset(sections, UNCONDITIONAL_TOOLSET).map((section) => section.name),
     ).toEqual(["tool:read", "tool:edit", "tool:undo_last_edit"]);
   });
+
+  it("provide installs the unconditional set without consulting the composition", () => {
+    const host = createHost({
+      mode: "preset",
+      preset: { id: "readonly", tools: ["read"] },
+      toolsGetThrows: true,
+    });
+
+    const result = probeToolset(host.rootCtx as never, host.agent as never, "provide");
+
+    expect(result.presetId).toBe("readonly");
+    expect(result.boundKey).toBe(true);
+    expect(result.answers).toBeUndefined();
+    expect(result.toolset).toEqual(UNCONDITIONAL_TOOLSET);
+    expect(result.fallback).toBeUndefined();
+    expect(host.warnCalls).toEqual([]);
+  });
+
+  it("reads the policy from config and lets the environment win", () => {
+    expect(toolPolicyFrom(undefined, {})).toBe("shadow");
+    expect(toolPolicyFrom({ toolPolicy: "provide" }, {})).toBe("provide");
+    expect(toolPolicyFrom({ toolPolicy: "bogus" }, {})).toBe("shadow");
+    expect(toolPolicyFrom({ toolPolicy: "shadow" }, { [TOOL_POLICY_ENV]: "provide" })).toBe(
+      "provide",
+    );
+    expect(toolPolicyFrom(undefined, { [TOOL_POLICY_ENV]: "SHADOW" })).toBe("shadow");
+  });
 });
 
 describe("preset toolset policy (install)", () => {
@@ -449,7 +487,9 @@ describe("preset toolset policy (install)", () => {
     host.agentListeners.get("tools/change")!();
     await flushMicrotasks();
     expect(registeredNames(host)).toEqual(["read"]);
-    expect(host.warnCalls).toEqual([]);
+    expect(
+      host.warnCalls.filter((message) => !message.startsWith("dsh-better-edit: tool set ")),
+    ).toEqual([]);
   });
 
   it("a preset-free composition installs the same four tools as today", async () => {
@@ -486,6 +526,93 @@ describe("preset toolset policy (install)", () => {
     expect(registeredNames(host)).toEqual([]);
     expect(host.sections).toEqual([]);
     expect(host.agentListeners.size).toBe(0);
+  });
+
+  it("provide installs the full set including edit for a read-only preset", async () => {
+    const host = await mount(
+      { mode: "preset", preset: { id: "readonly", tools: ["read"] } },
+      { toolPolicy: "provide" },
+    );
+    expect(registeredNames(host)).toEqual(["edit", "read", "str_replace_editor", "undo_last_edit"]);
+  });
+
+  it("the environment override behaves like provide", async () => {
+    const previous = process.env[TOOL_POLICY_ENV];
+    process.env[TOOL_POLICY_ENV] = "provide";
+    try {
+      const host = await mount({ mode: "preset", preset: { id: "readonly", tools: ["read"] } });
+      expect(registeredNames(host)).toEqual([
+        "edit",
+        "read",
+        "str_replace_editor",
+        "undo_last_edit",
+      ]);
+    } finally {
+      if (previous === undefined) delete process.env[TOOL_POLICY_ENV];
+      else process.env[TOOL_POLICY_ENV] = previous;
+    }
+  });
+
+  it("emits one structured line naming the install decision", async () => {
+    const host = await mount({
+      mode: "preset",
+      preset: { id: "standard", tools: ["read", "edit"] },
+    });
+
+    const prefix = "dsh-better-edit: tool set ";
+    const line = host.warnCalls.find((message) => message.startsWith(prefix));
+    expect(line).toBeDefined();
+    const record = JSON.parse(line!.slice(prefix.length));
+
+    expect(record).toEqual({
+      agent: "agent-1",
+      preset: "standard",
+      boundKey: true,
+      policy: "shadow",
+      probe: { edit: true, strReplaceEditor: false, write: false },
+      tools: ["edit", "read", "undo_last_edit"],
+      fallback: null,
+      read: true,
+    });
+    expect(installDiagnosticFor("agent-1")).toEqual(record);
+    expect(installDiagnostics()).toEqual([record]);
+  });
+
+  it("retries a missing read once and logs the install as incomplete", async () => {
+    const host = await mount({
+      mode: "preset",
+      preset: { id: "readonly", tools: ["read"] },
+      readRegisterFails: true,
+    });
+
+    expect(host.warnCalls.some((message) => message.includes("install incomplete"))).toBe(true);
+    expect(installDiagnosticFor("agent-1")).toMatchObject({ read: false, tools: [] });
+  });
+
+  it("resolves the scoped layer by the agent scope key and by the agent object", () => {
+    const definition = { name: "edit" };
+    const layer = {
+      get: (name: string) => (name === "edit" ? definition : undefined),
+      data: new Map([["edit", definition]]),
+    };
+    const agent = { id: "agent-1" };
+    const scopeKey = {};
+
+    expect(
+      getAgentScopedToolLayer(
+        { layers: { scoped: new Map([[scopeKey, { tools: layer }]]) } },
+        agent,
+        { [Symbol("dsh.scope")]: scopeKey },
+      ),
+    ).toBe(layer);
+
+    expect(
+      getAgentScopedToolLayer(
+        { layers: { scoped: new Map([[agent, { tools: layer }]]) } },
+        agent,
+        {},
+      ),
+    ).toBe(layer);
   });
 });
 
