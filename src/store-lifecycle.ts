@@ -12,12 +12,18 @@
  */
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { readdir, rm, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { resolveDshHome } from "@deepseek-ai/dsh-home-paths";
 import { loadConfig } from "./store-config.js";
 import { errCode } from "./utils.js";
-import { HASH_STORE_BUSY_TIMEOUT, SERVED_TTL_MS } from "./constants.js";
+import { HASH_STORE_BUSY_TIMEOUT, HASH_STORE_VERSION, SERVED_TTL_MS } from "./constants.js";
+import {
+  isStoreFileName,
+  storeFileNameFor,
+  storeFileNameVersion,
+  storeFileSiblings,
+} from "./store-tenancy.js";
 import { reportVacuum } from "./snapshot-store/index.js";
 import type { VacuumResult } from "./snapshot-store/index.js";
 
@@ -100,6 +106,104 @@ function handleGitPollution(storePath: string): void {
   }
 }
 
+interface StoreDirInfo {
+  name: string;
+  dir: string;
+  mtimeMs: number;
+  totalBytes: number;
+  live: boolean;
+  files: string[];
+}
+
+async function readDirStoreFiles(dir: string): Promise<string[]> {
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return [];
+  }
+  const files = names
+    .filter((name) => storeFileNameVersion(name) !== undefined)
+    .map((name) => join(dir, name));
+  if (names.includes(".wsPath")) files.push(join(dir, ".wsPath"));
+  return files;
+}
+
+async function dirBytes(files: string[]): Promise<number> {
+  let total = 0;
+  for (const file of files) {
+    try {
+      total += (await stat(file)).size;
+    } catch {
+      // HACK: a missing WAL/SHM sibling is normal: the file contributes no bytes
+    }
+  }
+  return total;
+}
+
+async function checkpointStoreFile(dbPath: string): Promise<void> {
+  if (!existsSync(dbPath)) return;
+  try {
+    const db = new DatabaseSync(dbPath, { timeout: HASH_STORE_BUSY_TIMEOUT });
+    try {
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } catch (error) {
+      console.warn(
+        `dsh-better-edit: wal_checkpoint failed for ${dbPath}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    } finally {
+      try {
+        db.close();
+      } catch (error) {
+        console.warn(
+          `dsh-better-edit: close failed for ${dbPath}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+  } catch (error) {
+    console.warn(
+      `dsh-better-edit: checkpoint open failed for ${dbPath}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+async function checkpointStores(files: string[]): Promise<void> {
+  for (const file of files) {
+    if (isStoreFileName(basename(file))) await checkpointStoreFile(file);
+  }
+}
+
+async function pruneOlderGenerations(
+  info: StoreDirInfo,
+  overdue: boolean,
+  pressure: boolean,
+): Promise<void> {
+  if (!overdue && !pressure) return;
+  const currentName = storeFileNameFor(HASH_STORE_VERSION);
+  const older = info.files
+    .map((path) => basename(path))
+    .filter((name) => isStoreFileName(name) && name !== currentName)
+    .map((name) => ({ name, version: storeFileNameVersion(name) }))
+    .filter(
+      (entry): entry is { name: string; version: number } =>
+        typeof entry.version === "number" && entry.version < HASH_STORE_VERSION,
+    )
+    .sort((a, b) => b.version - a.version);
+  for (const { name } of older.slice(1)) {
+    const path = join(info.dir, name);
+    await checkpointStoreFile(path);
+    for (const sibling of storeFileSiblings(path)) {
+      try {
+        await rm(sibling, { force: true });
+      } catch (error) {
+        console.warn(
+          `dsh-better-edit: could not prune ${sibling}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+  }
+}
+
 export async function runCentralJanitorIfDue(): Promise<void> {
   const now = Date.now();
   if (now - lastJanitorMs < JANITOR_THROTTLE_MS) return;
@@ -144,27 +248,21 @@ export async function runCentralJanitorIfDue(): Promise<void> {
     }
   }
 
-  const infos: { name: string; dir: string; mtimeMs: number; totalBytes: number }[] = [];
+  const infos: StoreDirInfo[] = [];
   for (const name of entries) {
-    if (liveDirs.has(name)) continue;
     const dir = join(runtimeDir, name);
     try {
       const st = await stat(dir);
       if (!st.isDirectory()) continue;
-      let totalBytes = 0;
-      for (const file of [
-        "hash-store.sqlite",
-        "hash-store.sqlite-wal",
-        "hash-store.sqlite-shm",
-        ".wsPath",
-      ] as const) {
-        try {
-          totalBytes += (await stat(join(dir, file))).size;
-        } catch {
-          // HACK: a missing WAL/SHM sibling is normal: the file contributes no bytes
-        }
-      }
-      infos.push({ name, dir, mtimeMs: st.mtimeMs, totalBytes });
+      const files = await readDirStoreFiles(dir);
+      infos.push({
+        name,
+        dir,
+        mtimeMs: st.mtimeMs,
+        totalBytes: await dirBytes(files),
+        live: liveDirs.has(name),
+        files,
+      });
     } catch (error) {
       console.warn(
         `dsh-better-edit: stat failed for central dir ${dir}: ${error instanceof Error ? error.message : String(error)}`,
@@ -175,12 +273,10 @@ export async function runCentralJanitorIfDue(): Promise<void> {
   infos.sort((a, b) => a.mtimeMs - b.mtimeMs);
 
   const maxAgeMs = cfg.storeMaxAgeS * 1000;
-  const toDelete: typeof infos = [];
-  for (const info of infos) {
-    if (now - info.mtimeMs > maxAgeMs) toDelete.push(info);
-  }
+  const evictable = infos.filter((info) => !info.live);
+  const toDelete = evictable.filter((info) => now - info.mtimeMs > maxAgeMs);
 
-  let remaining = infos.filter((info) => !toDelete.includes(info));
+  let remaining = evictable.filter((info) => !toDelete.includes(info));
   let currentCount = liveDirs.size + remaining.length + toDelete.length;
   let currentBytes = [...remaining, ...toDelete].reduce((sum, info) => sum + info.totalBytes, 0);
 
@@ -194,29 +290,19 @@ export async function runCentralJanitorIfDue(): Promise<void> {
 
   for (const info of toDelete) {
     try {
-      const dbPath = join(info.dir, "hash-store.sqlite");
-      if (existsSync(dbPath)) {
-        const tmpDb = new DatabaseSync(dbPath, { timeout: HASH_STORE_BUSY_TIMEOUT });
-        try {
-          tmpDb.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-        } catch (error) {
-          console.warn(
-            `dsh-better-edit: wal_checkpoint failed for ${dbPath}: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        } finally {
-          try {
-            tmpDb.close();
-          } catch (error) {
-            console.warn(
-              `dsh-better-edit: close failed for ${dbPath}: ${error instanceof Error ? error.message : String(error)}`,
-            );
-          }
-        }
-      }
+      await checkpointStores(info.files);
       await rm(info.dir, { recursive: true, force: true });
     } catch (error) {
       console.error("central janitor delete failed for", info.dir, error);
     }
+  }
+
+  const pressure =
+    infos.reduce((sum, info) => sum + info.totalBytes, 0) >= cfg.storeMaxTotalBytes ||
+    infos.length >= 100;
+  for (const info of infos) {
+    if (toDelete.includes(info)) continue;
+    await pruneOlderGenerations(info, now - info.mtimeMs > maxAgeMs, pressure);
   }
 }
 

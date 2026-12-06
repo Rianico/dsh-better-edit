@@ -18,6 +18,7 @@ import { snapshotEpochKey } from "../../src/snapshot-store/epoch.js";
 import { snapshotHashFor } from "../../src/snapshot-store/lineage-store.js";
 import { initHasher } from "../../src/hashline/hash-assign.js";
 import { getWritableTempRoot } from "../support/fixtures.js";
+import { hashStorePath } from "../../src/store-tenancy.js";
 
 beforeAll(async () => {
   await initHasher();
@@ -41,8 +42,8 @@ function configHome(home: string): string {
   return join(home, ".dsh", "plugins", "dsh-better-edit");
 }
 
-function sqlitePath(home: string): string {
-  return join(configHome(home), "hash-store.sqlite");
+function sqlitePath(_home: string): string {
+  return hashStorePath();
 }
 
 /**

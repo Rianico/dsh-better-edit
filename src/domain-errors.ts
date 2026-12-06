@@ -286,6 +286,8 @@ export interface ErrorPayloadMap {
     path: string;
     storedVersion: number;
     supportedVersion: number;
+    storeDir: string;
+    configPath: string;
   };
 }
 
@@ -704,10 +706,10 @@ export const ERROR_REGISTRY: { [K in DomainErrorCode]: CodeSpec<ErrorPayloadMap[
   },
   E_STORE_NEWER_VERSION: {
     audience: "MODEL",
-    format: ({ path, storedVersion, supportedVersion }) =>
-      `The hash store at ${path} was written by a newer dsh-better-edit (store schema ${storedVersion}; this build supports ${supportedVersion}). Nothing was written — this build refuses to touch a newer store. Upgrade dsh-better-edit to the newer version, or point the store at a different directory.`,
+    format: ({ path, storedVersion, supportedVersion, storeDir, configPath }) =>
+      `The hash store at ${path} was written by a newer dsh-better-edit (store schema ${storedVersion}; this build supports ${supportedVersion}). Nothing was written — this build refuses to touch a newer store. Upgrade dsh-better-edit to the newer version, or relocate the store: its directory is ${storeDir}, set by storeDir in ${configPath} or by the DSH_BETTER_EDIT_STORE_DIR environment variable.`,
     remedy:
-      "Upgrade dsh-better-edit to the newer version, or point the store at a different directory.",
+      "Upgrade dsh-better-edit to the newer version, or relocate the store with the storeDir setting in the plugin config.yaml or the DSH_BETTER_EDIT_STORE_DIR environment variable.",
   },
 };
 

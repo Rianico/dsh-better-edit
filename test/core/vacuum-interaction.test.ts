@@ -438,20 +438,23 @@ describe("vacuum — interaction with lineage, leases and the tools", () => {
     await withTempFile("cell24.txt", DISK_CONTENT, async ({ cwd, path }) => {
       const it = setupIntegrationTest(cwd);
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      const db = new DatabaseSync(hashStorePath(cwd));
       try {
         await it.readTool.execute("c", { path });
         expect(warn).toHaveBeenCalledWith(expect.stringContaining("skipped"));
         expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("soft overflow"));
 
-        const anchors = readRowHashes(getText(await it.readTool.execute("c", { path })));
-        await pinnedBulk(db, cwd, "c24", 3);
-        warn.mockClear();
-        await it.editTool.execute("c", { path, edits: [[anchors[0]!, anchors[0]!, "ALPHA"]] });
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining("soft overflow"));
+        const db = new DatabaseSync(hashStorePath(cwd));
+        try {
+          const anchors = readRowHashes(getText(await it.readTool.execute("c", { path })));
+          await pinnedBulk(db, cwd, "c24", 3);
+          warn.mockClear();
+          await it.editTool.execute("c", { path, edits: [[anchors[0]!, anchors[0]!, "ALPHA"]] });
+          expect(warn).toHaveBeenCalledWith(expect.stringContaining("soft overflow"));
+        } finally {
+          db.close();
+        }
       } finally {
         warn.mockRestore();
-        db.close();
       }
     });
   });

@@ -1,7 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import { join, dirname, resolve } from "node:path";
 import { defaultDshHome } from "@deepseek-ai/dsh-home-paths";
-import { configDir, hashStorePath, hashStoreDir } from "../../src/store-tenancy.js";
+import {
+  configDir,
+  hashStorePath,
+  hashStoreDir,
+  isStoreFileName,
+  storeConfigFilePath,
+  storeFileNameFor,
+  storeFileNameVersion,
+  storeFileSiblings,
+  unversionedStorePath,
+} from "../../src/store-tenancy.js";
+import { HASH_STORE_VERSION } from "../../src/constants.js";
 
 describe("configDir", () => {
   it("returns the store dir under the default DSH home when DSH_HOME is unset", () => {
@@ -41,7 +52,40 @@ describe("configDir", () => {
 describe("hashStorePath", () => {
   it("returns the hash store file path", () => {
     const path = hashStorePath();
-    expect(path).toBe(join(configDir(), "hash-store.sqlite"));
+    expect(path).toBe(join(configDir(), storeFileNameFor(HASH_STORE_VERSION)));
+  });
+});
+
+describe("store generation file names", () => {
+  it("names one file per schema version and rejects a non-positive version", () => {
+    expect(storeFileNameFor(11)).toBe("hash-store-v11.sqlite");
+    expect(() => storeFileNameFor(0)).toThrow();
+    expect(() => storeFileNameFor(1.5)).toThrow();
+  });
+
+  it("parses generation and legacy names plus their sidecars", () => {
+    expect(storeFileNameVersion("hash-store-v11.sqlite")).toBe(11);
+    expect(storeFileNameVersion("hash-store.sqlite")).toBe("legacy");
+    expect(storeFileNameVersion("hash-store-v9.sqlite-wal")).toBe(9);
+    expect(storeFileNameVersion("hash-store.sqlite-shm")).toBe("legacy");
+    expect(storeFileNameVersion("hash-store-v11.sqlite.tmp-1")).toBeUndefined();
+    expect(storeFileNameVersion(".wsPath")).toBeUndefined();
+    expect(isStoreFileName("hash-store-v11.sqlite")).toBe(true);
+    expect(isStoreFileName("hash-store-v11.sqlite-wal")).toBe(false);
+  });
+
+  it("keeps the legacy file in the same tenancy directory", () => {
+    expect(unversionedStorePath()).toBe(join(configDir(), "hash-store.sqlite"));
+    expect(storeFileSiblings(hashStorePath())).toEqual([
+      hashStorePath(),
+      `${hashStorePath()}-wal`,
+      `${hashStorePath()}-shm`,
+      `${hashStorePath()}-journal`,
+    ]);
+  });
+
+  it("resolves the config file under the harness home", () => {
+    expect(storeConfigFilePath()).toBe(join(configDir(), "config.yaml"));
   });
 });
 

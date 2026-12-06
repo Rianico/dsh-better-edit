@@ -145,7 +145,7 @@ let cachedEnvSpanMode: string | undefined;
 let cachedEnvEol: string | undefined;
 let cachedEnvAllowEncodingMigration: string | undefined;
 
-function configYamlPath(): string {
+export function configFilePath(): string {
   return join(resolveDshHome(), "plugins", "dsh-better-edit", "config.yaml");
 }
 
@@ -212,7 +212,7 @@ export async function ensureDefaultConfig(homeDir?: string): Promise<void> {
 }
 
 function fsAdapter(): Partial<StoreConfig> {
-  const yamlPath = configYamlPath();
+  const yamlPath = configFilePath();
   try {
     const raw = readFileSync(yamlPath, "utf-8");
     const parsed = parseSimpleYaml(raw);
@@ -499,7 +499,7 @@ function complementMissingFieldsSync(yamlPath: string, yamlPartial: Partial<Stor
   }
 }
 export function loadConfig(): StoreConfig {
-  const yamlPath = configYamlPath();
+  const yamlPath = configFilePath();
   let mtime: number | undefined;
   try {
     mtime = statSync(yamlPath).mtimeMs;

@@ -267,6 +267,18 @@ _Avoid_: store shutdown (the process close-all), store eviction
 The host-level close over one store path or all of them (`releaseHashStore(cwd?, { force? })`), graceful or forced. It reports whether every targeted path settled its drain and closed — a refusal while an agent still holds the path reads `false`. See [ADR-0057](docs/adr/0057-session-scoped-per-workspace-store-lifecycle.md).
 _Avoid_: detach (that is the agent claim)
 
+**store generation**:
+One schema's `hash-store-v<schema>.sqlite` file plus its `-wal`/`-shm`/`-journal` sidecars inside a tenancy directory. Each build opens only its own generation, so two builds never share a SQLite file; a rollback opens its own file instead of refusing a newer one. See [ADR-0062](docs/adr/0062-versioned-store-files.md) and [ADR-0016](docs/adr/0016-store-version-flap-guard.md).
+_Avoid_: store version, schema file, store shard
+
+**copy-forward**:
+The upgrade path used when this build's generation file is absent: `VACUUM INTO` snapshots the newest source this build supports into a temp beside the destination, installs it as the current generation (`link`, or `*.install-lock` + atomic rename), then migrates the copy forward. The source is never renamed, rewritten, or deleted, so a rollback still finds its pre-upgrade store. See [ADR-0062](docs/adr/0062-versioned-store-files.md).
+_Avoid_: migrate in place, store merge, schema upgrade
+
+**install lock**:
+The `*.install-lock` directory that serializes the no-hardlink copy-forward fallback. The holder writes a `${pid}:${nonce}` owner token and re-checks the token and directory identity immediately before the atomic rename; a waiter reclaims only a lock older than the stale threshold and otherwise abandons the install after the bounded wait. See [ADR-0062](docs/adr/0062-versioned-store-files.md).
+_Avoid_: file lock, rename lock, lockfile
+
 **cut transaction**:
 A foreign `text_ref` cut that retires a span in one file while landing its bytes in another: the target insert renames before the source retires under one shared `transaction_id`, with a durable `cut_intent` row that repairs a half-applied cut on the next live apply. Undo of a member reverts every member or none — a single-file undo of a member refuses instead of splitting the pair. See [ADR-0061](docs/adr/0061-foreign-text-ref-cut-as-correlated-transaction.md).
 _Avoid_: cross-file cut (the cut is one transaction, not two edits)
