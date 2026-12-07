@@ -204,20 +204,15 @@ export function editRequestFrom(input: unknown): NormalizedEditRequest | undefin
   for (const key of Object.keys(rec)) {
     if (!ROOT_INPUT_KS.has(key)) return undefined;
   }
-  const { file, file_path, path, edits, mode, dry_run, allow_encoding_migration } = rec as {
-    file?: unknown;
-    file_path?: unknown;
-    path?: unknown;
+  const { edits, mode, dry_run, allow_encoding_migration } = rec as {
     edits?: unknown;
     mode?: unknown;
     dry_run?: unknown;
     allow_encoding_migration?: unknown;
   };
-  let effectiveFile: unknown;
-  if (file !== undefined) effectiveFile = file;
-  else if (path !== undefined) effectiveFile = path;
-  else if (file_path !== undefined) effectiveFile = file_path;
-  else return undefined;
+  const selected = selectFileSpelling(rec);
+  if (!selected.named) return undefined;
+  const effectiveFile = selected.value;
   if (typeof effectiveFile !== "string") return undefined;
   const effectivePath = sanitizePath(effectiveFile);
   if (effectivePath === null) return undefined;
@@ -378,6 +373,21 @@ export function prepareEditArguments(args: unknown): Record<string, unknown> {
 /** The spellings a caller may name the target with, in payload precedence order. */
 const FILE_SPELLINGS = ["file", "path", "file_path"] as const;
 
+/**
+ * The payload precedence for naming the target file: `file` > `path` > `file_path`.
+ * Values are carried verbatim — `null`, `""`, and non-strings included — so the
+ * refusal owners downstream see exactly what the caller sent. One owner for the
+ * contract parser and the wire-boundary fold.
+ */
+type SelectedFile = { readonly named: true; readonly value: unknown } | { readonly named: false };
+
+export function selectFileSpelling(record: Record<string, unknown>): SelectedFile {
+  for (const spelling of FILE_SPELLINGS) {
+    const value = record[spelling];
+    if (value !== undefined) return { named: true, value };
+  }
+  return { named: false };
+}
 /** The exact refusal ADR-0031 quotes; one sentence, one owner. */
 const FILE_REQUIRED_MESSAGE =
   "Edit request file must be a non-empty string; name the file to edit.";
