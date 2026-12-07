@@ -1,14 +1,14 @@
 /**
- * Historical seed ledger: the identity of every guidance body this plugin has
- * shipped from v0.3.1 onward (0.2.1–0.3.0 predate the ledger; issue #288), so an
- * old compiled default is still recognised as "refresh", not customization.
+ * Historical seed ledger: the identity of every guidance body shipped from
+ * v0.2.1 onward, so an old compiled default classifies "refresh", not "preserve".
  *
  * Provenance: each body was rendered from that tag's own `src/prompts.ts` plus
- * `src/guidance/resolve.ts` (its `order` default), read via `git show`, then
- * projected with the v1 projection and hashed with `seedHash` from
- * `./seed.js`. Seeding was preset-independent at every tag — the rendered body
- * does not depend on the preset id — so bodies are keyed by `<tag>/<file>`
- * with no preset level, and every preset maps to the same per-file array.
+ * its `order` default (`src/guidance/resolve.ts`, or `src/guidance.ts` before
+ * the v0.3.0 split) via `git show`; the v0.2.1 body is that tag's fenced
+ * `EDIT_GUIDANCE`, the bytes `0.2.1`–`0.3.0` seed. Bodies were projected with
+ * the v1 projection and hashed with `seedHash` from `./seed.js`; seeding never
+ * depended on the preset id, so bodies are keyed by `<tag>/<file>` and every
+ * preset maps to the same per-file array.
  */
 import type { GuidanceFile } from "./seed.js";
 
@@ -20,6 +20,7 @@ const READ_HISTORY: readonly string[] = [
 ];
 
 const EDIT_HISTORY: readonly string[] = [
+  "e580f4a65bc443784239241e4acb3be28ba4b109fb3983019d248f8302706485",
   "4f452892e9cc90740ed436c313648b6b733957af781fde2169edd57ddac9e3db",
   "5b9e9e0163242730b5b731b236da63ac5f9b7d2b3092df2bc25a47c44e5fd51b",
   "5304264b819a027ad953e2d6ebd0f90c6f7a4be2ce20357198e31d1b3f0dca40",

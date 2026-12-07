@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { KNOWN_HISTORICAL_SEEDS } from "../src/guidance/seed-history.js";
-import { seedHash } from "../src/guidance/seed.js";
+import { decideSeededFile, seedHash } from "../src/guidance/seed.js";
 
 const FIXTURE_ROOT = fileURLToPath(new URL("./fixtures/guidance-seeds/", import.meta.url));
 
@@ -17,7 +17,7 @@ const FILES: readonly SeededFileName[] = ["read.md", "edit.md", "undo_last_edit.
 
 const EXPECTED_DISTINCT_PER_FILE: Readonly<Record<SeededFileName, number>> = {
   "read.md": 4,
-  "edit.md": 16,
+  "edit.md": 17,
   "undo_last_edit.md": 4,
 };
 
@@ -64,14 +64,14 @@ function ledgerFor(preset: (typeof PRESETS)[number], file: SeededFileName): read
 }
 
 describe("guidance seed history — fixtures", () => {
-  it("ships exactly 24 fixtures", () => {
-    expect(FIXTURES.length).toBe(24);
+  it("ships exactly 25 fixtures", () => {
+    expect(FIXTURES.length).toBe(25);
   });
 
-  it("has no duplicate (tag, file) fixture and exactly 24 distinct hashes", () => {
+  it("has no duplicate (tag, file) fixture and exactly 25 distinct hashes", () => {
     const paths = FIXTURES.map((fixture) => fixture.path);
     expect(new Set(paths).size).toBe(paths.length);
-    expect(new Set(FIXTURES.map((fixture) => fixture.hash)).size).toBe(24);
+    expect(new Set(FIXTURES.map((fixture) => fixture.hash)).size).toBe(25);
   });
 
   it("has the expected distinct count per file", () => {
@@ -91,8 +91,8 @@ describe("guidance seed history — ledger", () => {
     );
   });
 
-  it("holds exactly 24 distinct hashes", () => {
-    expect(LEDGER_HASHES.size).toBe(24);
+  it("holds exactly 25 distinct hashes", () => {
+    expect(LEDGER_HASHES.size).toBe(25);
   });
 
   it("backs every ledger hash with a fixture (no orphan ledger entries)", () => {
@@ -131,5 +131,30 @@ describe("guidance seed history — ledger", () => {
         expect(hash.startsWith("f3d4890"), `${key}: ${hash}`).toBe(false);
       }
     }
+  });
+});
+
+describe("guidance seed history — the v0.2.1 first-tag seed", () => {
+  const v021Edit = readFileSync(join(FIXTURE_ROOT, "v0.2.1", "edit.md"), "utf8");
+  const currentDefault = readFileSync(join(FIXTURE_ROOT, "v2.0.0", "edit.md"), "utf8");
+  const historical = KNOWN_HISTORICAL_SEEDS["standard/edit.md"];
+
+  it("pins the shipped 0.2.1 body identity", () => {
+    expect(seedHash(v021Edit)).toBe(
+      "e580f4a65bc443784239241e4acb3be28ba4b109fb3983019d248f8302706485",
+    );
+  });
+
+  it("refreshes the body 0.2.1 through 0.3.0 seeded under no recorded hash", () => {
+    expect(
+      decideSeededFile({ content: v021Edit, recorded: undefined, currentDefault, historical }),
+    ).toBe("refresh");
+  });
+
+  it("preserves a customization derived from that same body", () => {
+    const customized = `${v021Edit}\n- my own rule\n`;
+    expect(
+      decideSeededFile({ content: customized, recorded: undefined, currentDefault, historical }),
+    ).toBe("preserve");
   });
 });

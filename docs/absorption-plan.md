@@ -333,7 +333,7 @@ Cursor UNCHANGED (`0b1934c`).
 
 **What changed.** `EDIT_DESCRIPTION` drops "`[USER]` is human-only" and keeps the token as informational; the `[TO MODEL]` bullet is unchanged apart from that clause; the `E_STALE_ANCHOR` / echoed-rows bullet is deleted (13 bullets, was 14). A `replace_with` refusal no longer restates the item shape the description already shows, which keeps the description under its 800-character pin (786).
 
-**Seed ledger.** v1.8.0 body: hash `44cea6e334bb32454b0cc0d0559c21dc48a5555329f3978dad2acf66bd336526` (regenerated in place by #275 from `86132db6…` after the retired payload spellings left the live body) with fixture `test/fixtures/guidance-seeds/v1.8.0/edit.md`; `test/guidance-prompt-parity.test.ts` checks the live body against v1.8.0 and the retired v1.7.0 body `6c78bfa1…` as `refresh`. ADR-0052 §6 counts are 24 identities / 24 fixtures / 16 `edit.md` versions after the #275 merge.
+**Seed ledger.** v1.8.0 body: hash `44cea6e334bb32454b0cc0d0559c21dc48a5555329f3978dad2acf66bd336526` (regenerated in place by #275 from `86132db6…` after the retired payload spellings left the live body) with fixture `test/fixtures/guidance-seeds/v1.8.0/edit.md`; `test/guidance-prompt-parity.test.ts` checks the live body against v1.8.0 and the retired v1.7.0 body `6c78bfa1…` as `refresh`. ADR-0052 §6 counts are 25 identities / 25 fixtures / 17 `edit.md` versions after the #288 merge — the added identity is `e580f4a6…` with fixture `test/fixtures/guidance-seeds/v0.2.1/edit.md`, the one body `0.2.1` through `0.3.0` all seed.
 
 **Divergence.** D-34 (the E4 text-rule row) carries the trim: the rule is unchanged, only the framing above it.
 

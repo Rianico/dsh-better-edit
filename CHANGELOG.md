@@ -13,6 +13,8 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
+* **guidance:** ledger the pre-ledger `edit.md` seed that `0.2.1`–`0.3.0` shipped (`e580f4a6…`) with a `v0.2.1` fixture, so an unedited `0.2.x`/`0.3.0` override refreshes instead of counting as customization; ADR-0052 §6 counts and its first-tag list are corrected, and a genuine customization still stays `preserve`. No store migration (closes #288). (#312)
+
 * **install:** probe the agent's bound preset generation and register the decided tool set once — `read` is unconditional and the mutating tools follow the composition the agent actually joined, never the preset definition's current generation; the claim/reconcile gate is gone, so no advertised tool is removed after a step resolved. Adds explicit `toolPolicy: shadow | provide` (or `DSH_BETTER_EDIT_TOOL_POLICY`), one structured install record per agent, and a post-install `read` assertion. No store or anchor migration. (#310)
 
 * **store:** give each schema generation its own `hash-store-v<schema>.sqlite` inside the unchanged tenancy directory, copy the newest store this build understands forward with `VACUUM INTO` (the source stays byte-identical), start an empty current generation when only a newer one exists, count every generation in the janitor while retaining the current plus previous in live directories, and name `storeDir`, `DSH_BETTER_EDIT_STORE_DIR` and the config path in `E_STORE_NEWER_VERSION`. (#304)
