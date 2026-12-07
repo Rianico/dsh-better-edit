@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-07
+
 ### Bug Fixes
 
 * **install:** accept the bundle row's absent `config` — the object-level default keeps a plain `dsh plugin add` (and every existing profile whose patch row carries no `config`) mountable instead of failing cordis validation, so the hashline tools install again; `toolPolicy` still defaults to `shadow` and the env override is unchanged. No store or anchor migration. (#315)
