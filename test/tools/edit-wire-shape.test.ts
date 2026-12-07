@@ -175,6 +175,10 @@ const payload = {
 describe("edit payload wire shape — dry_run root field", () => {
   it("declares dry_run beside file and edits; admits boolean, null, and absent", () => {
     const params = paramsOf(false);
+    expect(Object.keys(params.properties ?? {})).toEqual(
+      expect.arrayContaining(["file", "edits", "dry_run"]),
+    );
+    expect(params.required).toEqual(expect.arrayContaining(["file", "edits"]));
     const dryRun = params.properties?.dry_run;
     expect(dryRun?.oneOf?.map((branch) => branch.type)).toEqual(["boolean", "null"]);
 

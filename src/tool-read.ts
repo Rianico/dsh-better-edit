@@ -8,6 +8,7 @@
 
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { normalizeRequest as normReq, assertReadRequest, pathSchema } from "./contract.js";
+import { foldReadRootAliases, wrapToolWithRootAliasFold } from "./root-alias-fold.js";
 
 import { readAndServe } from "./read-and-serve.js";
 import { READ_DESCRIPTION } from "./prompts.js";
@@ -31,11 +32,11 @@ import { withWorkspace } from "./workspace-context.js";
  * @returns the exact disposer that unregisters the tool.
  */
 export function buildReadTool(io: FileIO) {
-  return defineTool({
+  const def = defineTool({
     name: "read",
     description: READ_DESCRIPTION,
     parameters: {
-      path: pathSchema,
+      path: { ...pathSchema, required: true },
       offset: {
         type: "number",
         description: "Line number to start reading from (1-indexed)",
@@ -166,4 +167,5 @@ export function buildReadTool(io: FileIO) {
       });
     },
   });
+  return wrapToolWithRootAliasFold(def, foldReadRootAliases);
 }
