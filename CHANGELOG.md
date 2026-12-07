@@ -15,6 +15,8 @@ All notable changes to this project will be documented in this file.
 
 * **install:** accept the bundle row's absent `config` — the object-level default keeps a plain `dsh plugin add` (and every existing profile whose patch row carries no `config`) mountable instead of failing cordis validation, so the hashline tools install again; `toolPolicy` still defaults to `shadow` and the env override is unchanged. No store or anchor migration. (#315)
 
+* **e2e:** seed the live rig's workspace registry entry with the path's real location, because the harness refuses a session whose cwd resolves away from it (`/tmp` vs `/private/tmp` on macOS), and remove both spellings on teardown. Tooling only; no package change. (#316)
+
 ## [1.5.1] - 2026-12-07
 
 ### Bug Fixes
