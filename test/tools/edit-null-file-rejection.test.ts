@@ -109,7 +109,7 @@ describe("edit admission: file: null (#117)", () => {
     });
   });
 
-  it("rejects an absent file with the exact unnamed-file refusal", async () => {
+  it("rejects an absent file at the host argument gate (INVALID_ARGS)", async () => {
     await withTempFile("only.txt", "a\nb\nc\n", async ({ cwd, path }) => {
       const harness = setupIntegrationTest(cwd);
       const read = await harness.readTool.execute("read", { path: "only.txt" });
@@ -119,12 +119,11 @@ describe("edit admission: file: null (#117)", () => {
         harness.editTool.execute("edit", { edits: [[hash, hash, "B"]] } as never),
       );
 
-      expect(error).toMatchObject({ code: "E_BAD_PAYLOAD" });
-      expect((error as Error).message).toBe(UNNAMED_FILE_REFUSAL);
+      expect(error).toMatchObject({ code: "INVALID_ARGS" });
+      expect((error as Error).message).toContain('missing required property "file"');
       expect(await readFile(path, "utf-8")).toBe("a\nb\nc\n");
     });
   });
-
   it("rejects a two-item batch with file: null and writes neither item", async () => {
     await withTempFile("only.txt", "a\nb\nc\n", async ({ cwd, path }) => {
       const harness = setupIntegrationTest(cwd);

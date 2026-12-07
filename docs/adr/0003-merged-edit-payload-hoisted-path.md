@@ -63,3 +63,11 @@ No store migration — `HASH_STORE_VERSION` stays 10. The engine seam keeps `rep
 Consequences: a minor (1.5.0), not a major — E2 strictly widens admission (every E1-shaped item still validates), the sole caller adopts the schema at once, and nothing persisted migrates.
 
 Two-stage `file: ""` refusal: the live schema admits it (dsh value-schemas carry no `minLength`), so the contract fold refuses it with `E_BAD_PAYLOAD` naming the shape line.
+
+## Amendment (2026-12-07) — absent path is host-voiced
+
+[ADR-0063](0063-wire-root-requiredness-with-boundary-alias-fold.md) declares `edit.file` required
+in the live wire schema. The Consequences line's "tolerate `null` paths" still holds for an
+explicit `null`; an **absent** key now refuses at the host gate (`INVALID_ARGS`) before the plugin
+body, so a pre-validation hook sees a shape error rather than a null path. The `path`/`file_path`
+alias folds stay pre-validation, now applied inside `execute` ahead of the host gate.

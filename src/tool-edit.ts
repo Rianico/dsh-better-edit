@@ -19,6 +19,7 @@ import {
   textRefModeSchema,
   editAtSchema,
 } from "./contract.js";
+import { foldEditRootAliases, wrapToolWithRootAliasFold } from "./root-alias-fold.js";
 import type { EditPlacement } from "./contract.js";
 import { abortIf } from "./utils.js";
 import { execute } from "./mutation.js";
@@ -45,7 +46,7 @@ function wrapUnexpected(error: unknown, signal: AbortSignal | undefined): never 
 }
 
 export function buildEditTool(io: FileIO, sandbox: FsSandboxController) {
-  return defineTool({
+  const def = defineTool({
     name: "edit",
     description: EDIT_DESCRIPTION,
     parameters: {
@@ -54,9 +55,11 @@ export function buildEditTool(io: FileIO, sandbox: FsSandboxController) {
           { type: "string", description: "Text file to edit (a file, never a directory)" },
           { type: "null" },
         ],
+        required: true,
       },
       edits: {
         type: "array",
+        required: true,
         description:
           "Ordered list of edit items — one edit per item, single-file atomic; each item is a named object { anchor_from, anchor_to, text | text_ref, at? } with exactly one payload, legacy tuples still fold pre-validation",
         items: {
@@ -253,4 +256,5 @@ export function buildEditTool(io: FileIO, sandbox: FsSandboxController) {
       });
     },
   });
+  return wrapToolWithRootAliasFold(def, foldEditRootAliases);
 }

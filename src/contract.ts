@@ -204,20 +204,15 @@ export function editRequestFrom(input: unknown): NormalizedEditRequest | undefin
   for (const key of Object.keys(rec)) {
     if (!ROOT_INPUT_KS.has(key)) return undefined;
   }
-  const { file, file_path, path, edits, mode, dry_run, allow_encoding_migration } = rec as {
-    file?: unknown;
-    file_path?: unknown;
-    path?: unknown;
+  const { edits, mode, dry_run, allow_encoding_migration } = rec as {
     edits?: unknown;
     mode?: unknown;
     dry_run?: unknown;
     allow_encoding_migration?: unknown;
   };
-  let effectiveFile: unknown;
-  if (file !== undefined) effectiveFile = file;
-  else if (path !== undefined) effectiveFile = path;
-  else if (file_path !== undefined) effectiveFile = file_path;
-  else return undefined;
+  const selected = selectFileSpelling(rec);
+  if (!selected.named) return undefined;
+  const effectiveFile = selected.value;
   if (typeof effectiveFile !== "string") return undefined;
   const effectivePath = sanitizePath(effectiveFile);
   if (effectivePath === null) return undefined;
@@ -378,6 +373,21 @@ export function prepareEditArguments(args: unknown): Record<string, unknown> {
 /** The spellings a caller may name the target with, in payload precedence order. */
 const FILE_SPELLINGS = ["file", "path", "file_path"] as const;
 
+/**
+ * The payload precedence for naming the target file: `file` > `path` > `file_path`.
+ * Values are carried verbatim — `null`, `""`, and non-strings included — so the
+ * refusal owners downstream see exactly what the caller sent. One owner for the
+ * contract parser and the wire-boundary fold.
+ */
+type SelectedFile = { readonly named: true; readonly value: unknown } | { readonly named: false };
+
+export function selectFileSpelling(record: Record<string, unknown>): SelectedFile {
+  for (const spelling of FILE_SPELLINGS) {
+    const value = record[spelling];
+    if (value !== undefined) return { named: true, value };
+  }
+  return { named: false };
+}
 /** The exact refusal ADR-0031 quotes; one sentence, one owner. */
 const FILE_REQUIRED_MESSAGE =
   "Edit request file must be a non-empty string; name the file to edit.";
@@ -573,13 +583,7 @@ export const pathSchema = {
   description: "File path",
 } as const;
 
-export const editPathSchema = {
-  type: "string",
-  minLength: 1,
-  description: "Text file to edit (a file, never a directory)",
-} as const;
-
-/** One owner for the `dry_run` wire member: the live parameters and this literal both reference it. */
+/** One owner for the `dry_run` wire member: the live `edit` parameters spread it. */
 export const dryRunSchema = {
   oneOf: [
     {
@@ -591,18 +595,10 @@ export const dryRunSchema = {
   ],
 } as const;
 
-export const editTupleSchema = {
-  type: "array",
-  prefixItems: [anchorFromSchema, anchorToSchema, textSchema],
-  minItems: 3,
-  maxItems: 3,
-  description: "[anchor_from, anchor_to, text] (legacy tuple form)",
-} as const;
-
 /**
- * Single owner for the `text_ref` mode vocabulary: the validator literal below and the
- * live `edit` parameters both spread this, so `mode: "move"` is refused at the gate
- * instead of falling through to the generic malformed arm.
+ * Single owner for the `text_ref` mode vocabulary: the live `edit` parameters spread this,
+ * so `mode: "move"` is refused at the gate instead of falling through to the generic
+ * malformed arm.
  */
 export const textRefModeSchema = {
   type: "string",
@@ -615,57 +611,3 @@ export const textRefFileDescription =
 
 export const textRefDescription =
   "{ anchor_from, anchor_to, file?, mode } — the bytes of a served span";
-
-export const textRefSchema = {
-  type: "object",
-  additionalProperties: false,
-  required: ["anchor_from", "anchor_to", "mode"],
-  properties: {
-    anchor_from: anchorFromSchema,
-    anchor_to: anchorToSchema,
-    file: {
-      type: "string",
-      minLength: 1,
-      description: textRefFileDescription,
-    },
-    mode: textRefModeSchema,
-  },
-  description: textRefDescription,
-} as const;
-
-export const editObjectSchema = {
-  type: "object",
-  additionalProperties: false,
-  required: ["anchor_from", "anchor_to"] as const,
-  properties: {
-    anchor_from: anchorFromSchema,
-    anchor_to: anchorToSchema,
-    text: textSchema,
-    text_ref: textRefSchema,
-    at: editAtSchema,
-  },
-  description: "{anchor_from, anchor_to, text | text_ref, at?} — exactly one payload",
-} as const;
-
-export const editItemSchema = {
-  anyOf: [editTupleSchema, editObjectSchema],
-  description:
-    "Edit entry — either tuple or object form (mixed batches allowed); an object item carries exactly one payload, text or text_ref",
-} as const;
-export const editToolSchema = {
-  type: "object",
-  additionalProperties: false,
-  required: ["file", "edits"] as const,
-  properties: {
-    file: editPathSchema,
-    edits: {
-      type: "array",
-      description:
-        "Ordered list of edit entries — each entry is a named object {anchor_from, anchor_to, text | text_ref, at?} (legacy tuples still fold pre-validation)",
-      minItems: 1,
-      maxItems: EDITS_MAX_ITEMS,
-      items: editItemSchema,
-    },
-    dry_run: dryRunSchema,
-  },
-} as const;
