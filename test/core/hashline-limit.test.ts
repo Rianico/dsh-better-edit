@@ -114,7 +114,9 @@ describe("read tool line cap", () => {
         );
       expect(message).toContain("[E_LARGE_FILE]");
       expect(message).toContain("huge.ts has 200001 lines, exceeding the 200000-line read limit");
-      expect(message).toContain("Read serves source-sized files");
+      expect(message).toContain("A served read holds one anchor per line");
+      expect(message).not.toContain("write");
+      expect(message).not.toContain("split");
       expect(message).not.toContain("Cannot allocate a unique hash anchor");
     });
   });
@@ -178,22 +180,60 @@ describe("E_LARGE_FILE names the tool whose cap refused", () => {
     });
     expect(message).toContain("200000-line edit limit");
     expect(message).toContain("use write or a non-line-based approach");
-    expect(message).not.toContain("Read serves source-sized files");
+    expect(message).not.toContain("A served read holds one anchor per line");
   });
 
-  it("defaults to the edit remedy when no context is threaded", () => {
+  it("names no arm and no remedy when no context is threaded", () => {
     const message = eLargeFileMsg("huge.ts", SERVED_MAX_LINES + 1, SERVED_MAX_LINES);
-    expect(message).toContain("200000-line edit limit");
-    expect(message).toContain("use write or a non-line-based approach");
+    expect(message).toContain("200000-line limit for hash-anchored rows");
+    expect(message).not.toContain("read limit");
+    expect(message).not.toContain("edit limit");
+    expect(message).not.toContain("write");
+    expect(message).not.toContain("split");
+    expect(message).not.toContain("non-line-based");
   });
 
-  it("keeps the hash-space remedy independent of the tool", () => {
+  it("ends the hash-space sentence at the anchor width and carries no remedy", () => {
     const message = formatError("E_LARGE_FILE", {
       limitKind: "hash-space",
       limit: MAX_HASH_LINES,
       context: "read",
     });
     expect(message).toContain("Cannot allocate a unique hash anchor");
+    expect(message).toContain(`${MAX_HASH_LINES}-line limit for 4-char hashline anchors.`);
+    expect(message.endsWith("anchors.")).toBe(true);
+    expect(message).not.toContain("write");
     expect(message).not.toContain("read limit");
+  });
+});
+
+describe("E_LARGE_FILE arms never inherit another arm's remedy", () => {
+  const lineCap = (context?: "read" | "edit") =>
+    formatError("E_LARGE_FILE", {
+      path: "huge.ts",
+      lineCount: SERVED_MAX_LINES + 1,
+      limit: SERVED_MAX_LINES,
+      limitKind: "lines",
+      context,
+    });
+
+  it("pins read/edit/neutral arms side by side", () => {
+    const read = lineCap("read");
+    const edit = lineCap("edit");
+    const neutral = lineCap();
+
+    expect(read).toContain("read limit");
+    expect(read).toContain("A served read holds one anchor per line");
+    expect(read).not.toContain("write");
+    expect(read).not.toContain("split");
+
+    expect(edit).toContain("edit limit");
+    expect(edit).toContain("use write or a non-line-based approach");
+    expect(edit).not.toContain("A served read holds one anchor per line");
+
+    expect(neutral).toContain("limit for hash-anchored rows");
+    expect(neutral).not.toContain("read limit");
+    expect(neutral).not.toContain("edit limit");
+    expect(neutral).not.toContain("write");
   });
 });
