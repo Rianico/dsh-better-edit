@@ -375,6 +375,38 @@ cold replay re-derives the identical card.
 ADR-0059, [`toolview-extension-checklist.md`](toolview-extension-checklist.md),
 `test/arch/toolview-decline-matrix.test.ts`, `test/arch/client-bundle.test.ts`.
 
+### U-18 Wire root requiredness with a boundary alias fold
+
+**Problem.** `defineTool` compiles the `parameters` declaration into the model-visible schema and
+enforces it before the tool body. A root the contract cannot act without but the declaration leaves
+optional trains the model to omit it, costing a full round trip — and adding `required` alone would
+break the documented `path`/`file_path` spellings, because the host gate runs before the contract
+fold.
+
+**Design.** The live builders mark `edit.file`, `edit.edits`, and `read.path` required (file stays
+nullable), then decorate the built definition's `execute` in place with `wrapToolWithRootAliasFold`.
+The edit fold rewrites `path`/`file_path` to `file` through one shared precedence owner
+(`selectFileSpelling`, also consumed by `editRequestFrom`); read reuses `normalizeFilePath`. The fold
+runs before the host gate and inside `execute` only.
+
+**Invariants.**
+
+- Order is store attach → fold → host validate → body; the fold stays in the builders because direct
+  builder callers bypass registration.
+- An absent required root is host-voiced `INVALID_ARGS`; an explicit `null`/`""` target stays our
+  actionable `E_BAD_PAYLOAD` sentence.
+- Folds copy (arguments may be frozen), pass non-records through, carry values verbatim, and are
+  idempotent.
+- The builder declaration is the single wire owner; no second documentary schema literal exists.
+- The alias spellings are never declared in the wire schema, so the model is not taught them.
+
+**Evidence.** `src/root-alias-fold.ts`, `src/contract.ts` (`selectFileSpelling`), `src/tool-edit.ts`,
+`src/tool-read.ts`, ADR-0063, `test/arch/wire-required-root-guard.test.ts`,
+`test/contract/root-alias-fold.test.ts`.
+
+**Upstream has no equivalent.** The compiled pre-body argument gate and its required-root array are
+dsh seam; upstream validates inside the tool, so this fail-fast split is host-only.
+
 ## 8. Undo
 
 ### U-16 Undo as a transaction, at the edit's EOL, naming the abandoned codec

@@ -88,6 +88,16 @@ error tiers say the opposite thing about the same call.
 - `pnpm run typecheck` and `pnpm test` — green: `Test Files 167 passed (167)`,
   `Tests 1728 passed (1728)`.
 
+## Amendment (2026-12-07) — absent vs unnamed at the wire gate
+
+[ADR-0063](0063-wire-root-requiredness-with-boundary-alias-fold.md) declares `edit.file`,
+`edit.edits`, and `read.path` required in the live wire schema and folds the `path`/`file_path`
+aliases at the tool boundary, before dsh validates arguments. Decision 3's `null` branch stands:
+an explicit `null` (and `""`) is still admissible and still reaches our `E_BAD_PAYLOAD` sentence.
+An **absent** key is now the host's shape refusal (`INVALID_ARGS`), so Decision 1's "null or
+absent" splits by shape vs content. Decision 4's "pre-validation" folds stay, now inside
+`execute` ahead of the host gate.
+
 ## References
 
 - [ADR-0003](0003-merged-edit-payload-hoisted-path.md) — hoisted path payload; §Amendment (2026-11-16)
