@@ -79,17 +79,18 @@ gates an immediate body write (the pre-#206 named helper is now inline in the ma
 the healed file is recorded.
 
 **6. The historical ledger makes an old seed recognizable.** `KNOWN_HISTORICAL_SEEDS` holds 12
-`<preset>/<file>` keys backed by 24 distinct seed identities rendered from first-tag fixtures
-`v0.3.1 … v2.0.0`: `edit.md` has 16 versions (first tags `v0.3.1`, `v0.5.0`, `v0.7.0`, `v0.8.0`,
-`v1.0.0`, `v1.1.0`, `v1.2.4`, `v1.2.7`, `v1.3.0`, `v1.3.1`, `v1.4.0`, `v1.5.0`, `v1.6.0`, `v1.7.0`,
-`v1.8.0`, `v2.0.0`), `read.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.7`), and
+`<preset>/<file>` keys backed by 25 distinct seed identities rendered from first-tag fixtures
+`v0.2.1 … v2.0.0`: `edit.md` has 17 versions (first tags `v0.2.1`, `v0.3.1`, `v0.5.0`, `v0.7.0`,
+`v0.8.0`, `v1.0.0`, `v1.1.0`, `v1.2.4`, `v1.2.7`, `v1.3.0`, `v1.3.1`, `v1.4.0`, `v1.5.0`, `v1.6.0`,
+`v1.7.0`, `v1.8.0`, `v2.0.0`), `read.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.7`), and
 `undo_last_edit.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.4`). Bodies were preset-independent at
-every tag, so all four presets share each file's array. Fixtures live at
-`test/fixtures/guidance-seeds/<first-tag>/<file>` (24 files);
+every tag, so all four presets share each file's array; the `v0.2.1` entry is the body `0.2.1`,
+`0.2.2`, and `0.3.0` all seed, and `v0.2.0` ships no guidance materializer. Fixtures live at
+`test/fixtures/guidance-seeds/<first-tag>/<file>` (25 files);
 `test/guidance-seed-history.test.ts` re-hashes them and fails on drift in both directions (an
 orphan ledger hash, or a fixture no preset lists). Provenance method: render each tag's own
 `src/prompts.ts` + `src/guidance/resolve.ts` values into the seeded content, project, hash. Those
-first-tag labels are not all tags: `v0.3.1 … v1.4.0` are real git tags, while `v1.5.0` and later
+first-tag labels are not all tags: `v0.2.1 … v1.4.0` are real git tags, while `v1.5.0` and later
 are planned release labels for bodies first shipped on `main` after `v1.4.0`, not tags.
 
 **7. Customizations are protected and reported once.** A shipped file that is customized or
@@ -223,7 +224,9 @@ and its #116 amendment only gains a pointer to this record.
 
 **(c) The reported `f3d4890…` hash is NOT allowlisted.** It is absent from the ledger, and no published
 tarball in `0.3.1 … 1.4.0` renders it. The earlier `0.2.1`, `0.2.2`, and `0.3.0` packages seed a
-different pre-ledger `edit.md` (`e580f4a6…`), absent from the 24-hash ledger and tracked by issue #288.
+different pre-ledger `edit.md` (`e580f4a6…`), superseded by §Amendment (#288, 2026-12-07) below: that
+identity is now ledgered from the `v0.2.1` first tag, so every published version `0.2.1 … 1.4.0`
+renders a ledgered `edit.md` identity, and none starts `f3d4890`.
 The evidence is scoped to published packages in this range, not every tag or object: every version npm
 published from `0.3.1` through `1.4.0` (27 tarballs, `0.4.0-rc.1` included) was fetched with `npm pack`
 and its `edit.md` identity recomputed from its own compiled defaults — the packaged materializer for
@@ -245,3 +248,43 @@ v1.8.0 body first shipped on `main` after `v1.4.0` and never reached a published
 from the live body, that identity moved from `86132db6…` to `44cea6e3…` in place and §6's label list
 gained `v1.8.0`. The `v1.7.0` body keeps `6c78bfa…` exactly as main recorded it, and the branch's
 earlier in-place v1.7.0 regeneration (`8702f0f3…`) is reverted together with that fixture.
+
+## Amendment (#288, 2026-12-07 — the pre-ledger v0.2.1 identity is ledgered)
+
+The three oldest published releases seed a body the ledger never carried, so an install booted at
+`0.2.1`, `0.2.2`, or `0.3.0` classified its `edit.md` as a customization and kept it forever. That
+identity is ledgered here; §6's counts and first-tag list above are corrected in place.
+
+**(a) The gap and how it was verified.** `EDIT_HISTORY` began at `v0.3.1`, the first tag the #177
+ledger sweep covered, so nothing recorded what the pre-ledger releases shipped. Verification ran on
+the artefacts rather than on a reading of the source: each of `0.2.1`, `0.2.2`, and `0.3.0` was
+fetched with `npm pack`, its own packaged `lib/guidance.js` `ensurePresetGuidance(home)` was
+invoked, and the `standard/edit.md` it wrote was hashed — all three produce one identity,
+`e580f4a65bc443784239241e4acb3be28ba4b109fb3983019d248f8302706485`. `v0.2.1` is the first label in
+that line because `0.2.0` ships no `lib/guidance.js` at all: it seeds nothing, so no such file exists
+to recognize. A tag-source cross-check renders the same bytes independently: `git show
+v0.2.1:src/prompts.ts` (`EDIT_GUIDANCE`) plus `v0.2.1:src/guidance.ts` (`defaultOrder: 131`) produce
+the fenced body, with no trailing newline at EOF.
+
+**(b) The ledger entry.** The identity is the FIRST `EDIT_HISTORY` entry, backed by
+`test/fixtures/guidance-seeds/v0.2.1/edit.md` (the shipped bytes, missing trailing newline
+included); the array stays chronological, oldest first. §6 above now reads 25 identities / 25
+fixtures / 17 `edit.md` versions. An unedited `0.2.x` or `0.3.0` override therefore decides `refresh`
+and upgrades instead of counting as customization, while a body derived from that same fixture (one
+appended line) still decides `preserve`, because `decideSeededFile` is unchanged — the entry widens
+`historical`, nothing more.
+
+**(c) What this supersedes.** The #275 amendment's §(c) clause that `e580f4a6…` was "absent from the
+24-hash ledger and tracked by issue #288" is superseded by this amendment. The rest of §(c) — that
+the reported `f3d4890…` hash is not allowlisted and still waits on the reporter's confirmation —
+is untouched and stays the open claim. The absolute statement can now be made in full: every
+published version `0.2.1 … 1.4.0` renders a ledgered `edit.md` identity, and none starts `f3d4890`.
+The dated evidence in
+[docs/evidence/2026-12-04-275-seed-sweep.md](../evidence/2026-12-04-275-seed-sweep.md) keeps its
+2026-12-04 text (it was accurate when written) and carries a superseded-by note pointing here.
+
+**(d) The `batch_edit.md` body is deliberately ignored.** Those releases also seeded `batch_edit.md`
+(`019839e6a1d1ad4522b27e72894a077b6b869d9f738fe29604d4109f35576c17`), likewise absent from the
+ledger and deliberately left out. The live surface has no `tool:batch_edit` section, so the file
+never resolves and no override can ever be classified against it; the ledger stays the 12 seeded
+keys. There is no cleanup and no follow-up issue: recognizing a body nothing reads buys nothing.
