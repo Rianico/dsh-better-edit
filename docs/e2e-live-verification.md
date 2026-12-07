@@ -17,7 +17,9 @@ scripts/e2e-live.sh down   # stop server, remove profile and workspace registry 
 ```
 
 `up` prints the tokenized URL and the workspace path; everything it creates is throwaway.
-The profile is recreated from the shipped `web` template on every `up`. Env overrides:
+The profile is recreated from the shipped `web` template on every `up`. The workspace registry entry
+is the path's real location (`/private/tmp` on macOS), because the harness refuses to attach a
+session whose cwd resolves elsewhere; `down` removes both spellings. Env overrides:
 
 | Variable            | Default                       | Meaning                                           |
 | ------------------- | ----------------------------- | ------------------------------------------------- |
