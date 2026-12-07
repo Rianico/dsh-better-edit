@@ -13,7 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
-* **read:** stop `E_LARGE_FILE` carrying another arm's remedy — a `read` refusal names the read limit and the one-anchor-per-line capability, pointing at a non-line-based reader, while `edit` keeps "use write"; the allocator's `hash-space` arm is tool-blind and the context-free default names no arm. No cap change.
+* **read:** stop `E_LARGE_FILE` carrying another arm's remedy — a `read` refusal names the read limit and the one-anchor-per-line capability, pointing at a non-line-based reader, while `edit` keeps "use write"; the allocator's `hash-space` arm is tool-blind and the context-free default names no arm. No cap change. (#319)
 
 ## [1.5.2] - 2026-12-07
 
