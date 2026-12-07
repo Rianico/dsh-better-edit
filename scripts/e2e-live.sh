@@ -27,9 +27,12 @@ die() {
 need() {
   command -v "$1" >/dev/null 2>&1 || die "$1 not found on PATH"
 }
+real_path() {
+  python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"
+}
 
 seed_workspace() {
-  python3 - "$REGISTRY" "$WS" <<'PY'
+  python3 - "$REGISTRY" "$1" <<'PY'
 import datetime
 import json
 import sys
@@ -64,7 +67,7 @@ PY
 
 drop_workspace() {
   [[ -f "$REGISTRY" ]] || return 0
-  python3 - "$REGISTRY" "$WS" <<'PY'
+  python3 - "$REGISTRY" "$1" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -101,7 +104,9 @@ up() {
 
   mkdir -p "$WS"
   printf 'alpha\nbeta\ngamma\n' >"$WS/notes.txt"
-  seed_workspace >"$STATE/workspace-id"
+  local ws_real
+  ws_real="$(real_path "$WS")"
+  seed_workspace "$ws_real" >"$STATE/workspace-id"
 
   (
     cd /tmp
@@ -146,7 +151,10 @@ down() {
   fi
   rm -rf "$PROFILE_DIR" "$WS"
   rm -f "$STATE/url" "$STATE/pid"
-  drop_workspace
+  drop_workspace "$WS"
+  if [[ "$(real_path "$WS")" != "$WS" ]]; then
+    drop_workspace "$(real_path "$WS")"
+  fi
   echo "e2e-live: down (profile and workspace removed)"
 }
 
