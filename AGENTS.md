@@ -12,6 +12,18 @@ Prefer issues + pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) for Conven
 - **DeepSeek Harness**: dev baseline `@deepseek-ai/dsh-*@0.2.1-rc.2` + `@deepseek-ai/cordis@4.0.5` (#82). No peer range and no runtime probing — compatibility rides the plugin surface plus optional-service fallbacks (`workingDirectory`, `agentPresets`, `systemPrompt.getSectionOrder`). Keep the `dsh-plugin-guidelines` skill version-pinned with the baseline. When runtime-probing agent assembly, call `assembleContextFor(agent)` / `assemble({ agent, scope: agent })` (`assemble({ agent })` alone shows the global view and hides per-agent tool shadows).
 - **0.2.2 admission pin**: the test-only alias `@deepseek-ai/dsh-tools-next` (`npm:@deepseek-ai/dsh-tools@0.2.2-rc.5`) drives the real `ToolsService.resolve` identity re-validation. `pnpm-workspace.yaml` sets `autoInstallPeers: true` so its peer links exist; its agent/session/system-prompt/scope peers resolve to the 0.2.1 baseline, so `pnpm peers check` warns. The pin covers admission identity, not peer-level scope/session identity. Keep `pnpm install --frozen-lockfile` clean.
 
+### Live E2E (release gate)
+
+The unit suite cannot see a cordis row that fails validation, a `dsh plugin add` that installs nothing, or a toolview card that never renders. The live check installs the built package into a throwaway `web` profile and drives read/edit/undo through the browser UI. Runbook, prompts, and the latest run: [docs/e2e-live-verification.md](docs/e2e-live-verification.md). Rig: `scripts/e2e-live.sh up` then `down` (operator-run; needs a dsh credential and `ego-browser`).
+
+## Release
+
+Run the gate in this order before dispatching semantic-release:
+
+1. `pnpm run verify && pnpm run build`
+2. **Live E2E first** — `scripts/e2e-live.sh up`, walk the browser checklist, `scripts/e2e-live.sh down`
+3. `gh-router` → `gh-release`: check → verify → preview → dispatch → confirm
+
 ## Upstream sync — absorbing `pi-better-edit`
 
 - **Upstream**: <https://github.com/Rianico/pi-better-edit> — local checkout `../pi-better-edit` if present (`git remote add upstream https://github.com/Rianico/pi-better-edit.git` when needed).
@@ -36,4 +48,5 @@ Prefer issues + pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) for Conven
 - **Domain model & ADRs**: [GLOSSARY.md](GLOSSARY.md), `docs/adr/`, [docs/agents/domain.md](docs/agents/domain.md), [docs/README.md](docs/README.md).
 - **Comment grammar & arch guards**: [docs/agents/comment-grammar.md](docs/agents/comment-grammar.md) (`harness/no-comments`, ADR-0056), [docs/agents/arch-guard-inventory.md](docs/agents/arch-guard-inventory.md).
 - **Toolchain**: [docs/agents/toolchain.md](docs/agents/toolchain.md).
+- **Live E2E**: [docs/e2e-live-verification.md](docs/e2e-live-verification.md) + `scripts/e2e-live.sh` — run before any semantic-release dispatch.
 - **Changelog & hooks**: `.husky` runs `commit-msg` + `pre-commit`. `CHANGELOG.md` `## [Unreleased]` is a curated ledger enforced by `.github/workflows/changelog-check.yml` via `scripts/changelog-gate.py` ([ADR-0024](docs/adr/0024-changelog-prepush-guard-retired-gate-owns-boundaries.md)). Local checks: `python3 scripts/changelog-gate.py ticket` and `python3 scripts/changelog-gate.py ledger`; leave new entries unattributed in-lane so `pr-land` stamps `(#PR)`.

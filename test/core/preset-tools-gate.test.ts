@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { apply, installDiagnosticFor, installDiagnostics } from "../../src/index.js";
 import { clearInstallDiagnosticsForTests } from "../../src/install-diagnostics.js";
 import { getAgentScopedToolLayer } from "../../src/reclaim.js";
-import { TOOL_POLICY_ENV, toolPolicyFrom } from "../../src/tool-policy.js";
+import { Config, TOOL_POLICY_ENV, toolPolicyFrom } from "../../src/tool-policy.js";
 import {
   probeToolset,
   resolveToolset,
@@ -418,6 +418,14 @@ describe("bound-generation preset probe", () => {
       "provide",
     );
     expect(toolPolicyFrom(undefined, { [TOOL_POLICY_ENV]: "SHADOW" })).toBe("shadow");
+  });
+
+  it("accepts the unconfigured bundle row cordis validates with undefined", () => {
+    expect(Config["~standard"].validate(undefined)).toEqual({ value: { toolPolicy: "shadow" } });
+    expect(Config["~standard"].validate({ toolPolicy: "provide" })).toEqual({
+      value: { toolPolicy: "provide" },
+    });
+    expect(Config["~standard"].validate({ toolPolicy: "bogus" })).toHaveProperty("issues");
   });
 });
 
