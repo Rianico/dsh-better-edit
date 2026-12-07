@@ -3,12 +3,12 @@
  * v0.2.1 onward, so an old compiled default classifies "refresh", not "preserve".
  *
  * Provenance: each body was rendered from that tag's own `src/prompts.ts` plus
- * `src/guidance/resolve.ts` (its `order` default) via `git show`; the v0.2.1
- * body is that tag's fenced `EDIT_GUIDANCE`, the bytes `0.2.1`–`0.3.0` seed.
- * Bodies were projected with the v1 projection and hashed with `seedHash` from
- * `./seed.js`. Seeding was preset-independent at every tag — the rendered body
- * does not depend on the preset id — so bodies are keyed by `<tag>/<file>`
- * with no preset level, and every preset maps to the same per-file array.
+ * its `order` default (`src/guidance/resolve.ts`, or `src/guidance.ts` before
+ * the v0.3.0 split) via `git show`; the v0.2.1 body is that tag's fenced
+ * `EDIT_GUIDANCE`, the bytes `0.2.1`–`0.3.0` seed. Bodies were projected with
+ * the v1 projection and hashed with `seedHash` from `./seed.js`; seeding never
+ * depended on the preset id, so bodies are keyed by `<tag>/<file>` and every
+ * preset maps to the same per-file array.
  */
 import type { GuidanceFile } from "./seed.js";
 

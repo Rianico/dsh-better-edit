@@ -139,6 +139,12 @@ describe("guidance seed history — the v0.2.1 first-tag seed", () => {
   const currentDefault = readFileSync(join(FIXTURE_ROOT, "v2.0.0", "edit.md"), "utf8");
   const historical = KNOWN_HISTORICAL_SEEDS["standard/edit.md"];
 
+  it("pins the shipped 0.2.1 body identity", () => {
+    expect(seedHash(v021Edit)).toBe(
+      "e580f4a65bc443784239241e4acb3be28ba4b109fb3983019d248f8302706485",
+    );
+  });
+
   it("refreshes the body 0.2.1 through 0.3.0 seeded under no recorded hash", () => {
     expect(
       decideSeededFile({ content: v021Edit, recorded: undefined, currentDefault, historical }),

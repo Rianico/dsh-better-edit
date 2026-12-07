@@ -79,19 +79,22 @@ gates an immediate body write (the pre-#206 named helper is now inline in the ma
 the healed file is recorded.
 
 **6. The historical ledger makes an old seed recognizable.** `KNOWN_HISTORICAL_SEEDS` holds 12
-`<preset>/<file>` keys backed by 25 distinct seed identities rendered from first-tag fixtures
+`<preset>/<file>` keys backed by 25 distinct seed identities rendered from fixtures labelled
 `v0.2.1 … v2.0.0`: `edit.md` has 17 versions (first tags `v0.2.1`, `v0.3.1`, `v0.5.0`, `v0.7.0`,
 `v0.8.0`, `v1.0.0`, `v1.1.0`, `v1.2.4`, `v1.2.7`, `v1.3.0`, `v1.3.1`, `v1.4.0`, `v1.5.0`, `v1.6.0`,
 `v1.7.0`, `v1.8.0`, `v2.0.0`), `read.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.7`), and
-`undo_last_edit.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.4`). Bodies were preset-independent at
-every tag, so all four presets share each file's array; the `v0.2.1` entry is the body `0.2.1`,
-`0.2.2`, and `0.3.0` all seed, and `v0.2.0` ships no guidance materializer. Fixtures live at
-`test/fixtures/guidance-seeds/<first-tag>/<file>` (25 files);
+`undo_last_edit.md` 4 (`v0.3.1`, `v1.0.0`, `v1.1.0`, `v1.2.4`). Those two bodies already shipped in
+the `0.2.1` package; their fixtures keep the `v0.3.1` label the #177 sweep gave them. Bodies were
+preset-independent at every tag, so all four presets share each file's array; the `v0.2.1` entry is
+the body `0.2.1`, `0.2.2`, and `0.3.0` all seed, and `v0.2.0` ships no guidance materializer.
+Fixtures live at `test/fixtures/guidance-seeds/<tag>/<file>` (25 files);
 `test/guidance-seed-history.test.ts` re-hashes them and fails on drift in both directions (an
 orphan ledger hash, or a fixture no preset lists). Provenance method: render each tag's own
-`src/prompts.ts` + `src/guidance/resolve.ts` values into the seeded content, project, hash. Those
-first-tag labels are not all tags: `v0.2.1 … v1.4.0` are real git tags, while `v1.5.0` and later
-are planned release labels for bodies first shipped on `main` after `v1.4.0`, not tags.
+`src/prompts.ts` plus that tag's order default (`src/guidance/resolve.ts`, or `src/guidance.ts`
+before the v0.3.0 split) into the seeded content, project, hash; where a tag does not reproduce its
+own tarball (`v0.3.0`), the package is the source (amendment #288 below). Those labels are not all
+tags: `v0.2.1 … v1.5.0` are real git tags, while `v1.6.0` and later are planned release labels for
+bodies first shipped on `main` after `v1.5.0`, not tags.
 
 **7. Customizations are protected and reported once.** A shipped file that is customized or
 malformed is untouched. A custom preset directory is detect-only: never refreshed, never fabricated
@@ -251,7 +254,7 @@ earlier in-place v1.7.0 regeneration (`8702f0f3…`) is reverted together with t
 
 ## Amendment (#288, 2026-12-07 — the pre-ledger v0.2.1 identity is ledgered)
 
-The three oldest published releases seed a body the ledger never carried, so an install booted at
+The three oldest seed-bearing releases seed a body the ledger never carried, so an install booted at
 `0.2.1`, `0.2.2`, or `0.3.0` classified its `edit.md` as a customization and kept it forever. That
 identity is ledgered here; §6's counts and first-tag list above are corrected in place.
 
@@ -265,6 +268,11 @@ that line because `0.2.0` ships no `lib/guidance.js` at all: it seeds nothing, s
 to recognize. A tag-source cross-check renders the same bytes independently: `git show
 v0.2.1:src/prompts.ts` (`EDIT_GUIDANCE`) plus `v0.2.1:src/guidance.ts` (`defaultOrder: 131`) produce
 the fenced body, with no trailing newline at EOF.
+
+The `v0.3.0` tag does not reproduce its own package, though: `v0.3.0` and `v0.3.1` carry
+byte-identical `EDIT_GUIDANCE`, so that tag renders the `v0.3.1` identity `4f452892…`, not the
+`e580f4a6…` its published tarball writes. The fixture is therefore labelled `v0.2.1`, the tag whose
+tree matches its own artefact, and the package is the provenance source wherever a tag does not.
 
 **(b) The ledger entry.** The identity is the FIRST `EDIT_HISTORY` entry, backed by
 `test/fixtures/guidance-seeds/v0.2.1/edit.md` (the shipped bytes, missing trailing newline
@@ -287,4 +295,7 @@ The dated evidence in
 (`019839e6a1d1ad4522b27e72894a077b6b869d9f738fe29604d4109f35576c17`), likewise absent from the
 ledger and deliberately left out. The live surface has no `tool:batch_edit` section, so the file
 never resolves and no override can ever be classified against it; the ledger stays the 12 seeded
-keys. There is no cleanup and no follow-up issue: recognizing a body nothing reads buys nothing.
+keys. The materializer already unlinks `<preset>/batch_edit.md` at boot — for the shipped presets
+and for every custom preset directory alike — so deletion, not a ledger entry, is what retires the
+file. That unlink is unconditional and pre-dates this record: a customized `batch_edit.md` goes
+with it. Recognizing a body nothing reads buys nothing, so no cleanup or follow-up issue is owed.
