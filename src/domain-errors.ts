@@ -371,7 +371,7 @@ function largeFileFormat(payload: ErrorPayloadMap["E_LARGE_FILE"]): string {
   if (payload.limitKind === "hash-space") {
     return (
       `Cannot allocate a unique hash anchor: the file exceeds the ${payload.limit}-line limit ` +
-      `for ${ANCHOR_WIDTH}-char hashline anchors. For very large files use write or a non-line-based approach.`
+      `for ${ANCHOR_WIDTH}-char hashline anchors.`
     );
   }
   const observed =
@@ -380,13 +380,17 @@ function largeFileFormat(payload: ErrorPayloadMap["E_LARGE_FILE"]): string {
   if (payload.context === "read") {
     return (
       `${where} has ${observed} lines, exceeding the ${payload.limit}-line read limit. ` +
-      `Read serves source-sized files; split the file or use a non-hashline tool for very large files.`
+      `A served read holds one anchor per line, so a file this size has no served read; ` +
+      `read it with a non-line-based tool (a shell command).`
     );
   }
-  return (
-    `${where} has ${observed} lines, exceeding the ${payload.limit}-line edit limit. ` +
-    `Hashline editing targets source-sized files; for very large files use write or a non-line-based approach.`
-  );
+  if (payload.context === "edit") {
+    return (
+      `${where} has ${observed} lines, exceeding the ${payload.limit}-line edit limit. ` +
+      `Hashline editing targets source-sized files; for very large files use write or a non-line-based approach.`
+    );
+  }
+  return `${where} has ${observed} lines, exceeding the ${payload.limit}-line limit for hash-anchored rows.`;
 }
 
 function staleAnchorFormat(payload: ErrorPayloadMap["E_STALE_ANCHOR"]): string {
@@ -671,7 +675,6 @@ export const ERROR_REGISTRY: { [K in DomainErrorCode]: CodeSpec<ErrorPayloadMap[
   E_LARGE_FILE: {
     audience: "MODEL",
     format: largeFileFormat,
-    remedy: "Use write or a non-line-based approach for very large files.",
   },
   E_UNSERVED_RANGE: {
     audience: "MODEL",
