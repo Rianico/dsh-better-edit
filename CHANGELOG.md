@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-07
+
 ### Bug Fixes
 
 * **guidance:** ledger the pre-ledger `edit.md` seed that `0.2.1`–`0.3.0` shipped (`e580f4a6…`) with a `v0.2.1` fixture, so an unedited `0.2.x`/`0.3.0` override refreshes instead of counting as customization; ADR-0052 §6 counts and its first-tag list are corrected, and a genuine customization still stays `preserve`. No store migration (closes #288). (#312)
