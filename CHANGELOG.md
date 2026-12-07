@@ -21,7 +21,7 @@ All notable changes to this project will be documented in this file.
 
 * **store:** give the adoption install fallback an owner token and a bounded, non-stealing wait, and treat a zero-length generation file as crash residue only when it is older than the crash threshold; add subprocess flap and hot-WAL evidence. (#309)
 
-* **edit:** declare the root targets the contract cannot act without — `edit.file`, `edit.edits`, `read.path` — in the live wire schema and fold the documented `path`/`file_path` spellings inside `execute` before the host argument gate, so an omitted target fails fast as `INVALID_ARGS` while legacy aliases keep working; an explicit `null`/`""` still refuses with our `E_BAD_PAYLOAD` sentence, and the dead documentary schema literal is deleted (ADR-0063).
+* **edit:** declare the root targets the contract cannot act without — `edit.file`, `edit.edits`, `read.path` — in the live wire schema and fold the documented `path`/`file_path` spellings inside `execute` before the host argument gate, so an omitted target fails fast as `INVALID_ARGS` while legacy aliases keep working; an explicit `null`/`""` still refuses with our `E_BAD_PAYLOAD` sentence, and the dead documentary schema literal is deleted (ADR-0063). (#314)
 
 ## [1.5.0] - 2026-12-05
 
