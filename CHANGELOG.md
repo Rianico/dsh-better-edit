@@ -11,6 +11,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+
+* **read:** accept upstream's read payload members this host can honour — `mode: "served" | "verbatim"` (verbatim renders plain rows, allocates no anchors, records no served rows and leaves reported drift alone) and `around_anchor` windows resolved through the session's served lease, centred on the anchor's current line and clamped to the file, with `limit`/`radius` defaulting to 50/10; an unresolved anchor omits only its window and warns once in request order, the union merge still runs after resolution, and `outline` is not advertised (ADR-0064, ADR-0029 amendment). (#331)
+
 ### Bug Fixes
 
 * **tooling:** add the suite-wide `testTimeout`/`hookTimeout` that #328's message described but did not merge, so the rest of the I/O-bound arch-guard class measured at 5.1-6.4 s on a loaded runner stops running against vitest's 5 s unit-test default; the slowest guard keeps its own explicit budget. (#329)

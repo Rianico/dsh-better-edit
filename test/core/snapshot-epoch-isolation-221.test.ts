@@ -14,7 +14,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import type { InternalHashStore } from "../../src/hash-store.js";
 import { loadHashStore } from "../../src/hash-store.js";
-import { makeLeaseSource } from "../../src/mutation/engine.js";
+import { makeLeaseSource } from "../../src/lease-source.js";
 import {
   ANCHOR_GENERATION,
   CANON_VERSION,

@@ -13,6 +13,8 @@
 import { stat as fsStat } from "fs/promises";
 import { MAX_READ_LINE_BYTES, eLargeFileMsg } from "./constants.js";
 import { lineHashes, fmtRegion, canon, HASH_SEP } from "./hashline/index.js";
+import { ANCHOR_LEN } from "./hashline/geometry.js";
+import type { LeaseSpanSource } from "./hashline/served-evidence.js";
 import { SERVED_MAX_LINES } from "./hashline/hash-assign.js";
 import { visLines, abortIf, splitLines } from "./utils.js";
 import { DomainError } from "./domain-errors.js";
@@ -208,6 +210,8 @@ export async function normFromText(input: {
   largeFileContext?: "read" | "edit";
   hadUtf8DecodeErrors?: boolean;
   previous?: { content: string; hashes: string[]; removedHashes?: Set<string> };
+  /** Verbatim reads: no anchor allocation, no reservation, no retirement (hashless end to end). */
+  hashless?: boolean;
 }): Promise<NormFile> {
   const { absolutePath, displayPath, signal } = input;
   abortIf(signal);
@@ -224,6 +228,7 @@ export async function normFromText(input: {
     }
   }
   const mirrorHolds =
+    input.hashless !== true &&
     input.previous !== undefined &&
     input.previous.content ===
       splitLines(normalized)
@@ -231,16 +236,19 @@ export async function normFromText(input: {
         .join("\n");
   const previous = mirrorHolds ? input.previous : undefined;
   const alignedRetired = new Set<string>();
-  const fileHashes = await lineHashes(
-    normalized,
-    absolutePath,
-    previous,
-    input.store,
-    input.noPersist !== true,
-    input.reservedHashes,
-    input.retiredHashes,
-    input.alignOnMiss === true ? { enabled: true, retired: alignedRetired } : undefined,
-  );
+  const fileHashes =
+    input.hashless === true
+      ? []
+      : await lineHashes(
+          normalized,
+          absolutePath,
+          previous,
+          input.store,
+          input.noPersist !== true,
+          input.reservedHashes,
+          input.retiredHashes,
+          input.alignOnMiss === true ? { enabled: true, retired: alignedRetired } : undefined,
+        );
   return {
     absolutePath,
     normalized,
@@ -253,14 +261,24 @@ export async function normFromText(input: {
   };
 }
 
-function normPosInt(value: number | undefined, name: string): number | undefined {
+function normPosInt(value: unknown, name: string): number | undefined {
   if (value === undefined) return undefined;
-  if (!Number.isInteger(value) || value < 1) {
+  if (!Number.isInteger(value) || (value as number) < 1) {
     throw new DomainError("E_BAD_PAYLOAD", {
       message: `Read request field "${name}" must be a positive integer.`,
     });
   }
-  return value;
+  return value as number;
+}
+
+function reqPosInt(value: unknown, name: string): number {
+  const normalized = normPosInt(value, name);
+  if (normalized === undefined) {
+    throw new DomainError("E_BAD_PAYLOAD", {
+      message: `Read request field "${name}" must be a positive integer.`,
+    });
+  }
+  return normalized;
 }
 
 /** One requested line range of a multi-window read (FU-6, port of pi-better-edit@2334352). */
@@ -269,15 +287,53 @@ export interface ReadWindow {
   limit: number;
 }
 
-function normReqInt(value: unknown, name: string): number {
-  const normalized = normPosInt(value as number | undefined, name);
-  if (normalized === undefined) {
-    throw new DomainError("E_BAD_PAYLOAD", {
-      message: `Read request field "${name}" must be a positive integer.`,
-    });
-  }
-  return normalized;
+/** One anchor-centred window on the wire (the anchor is a bare 4-char hash). */
+export interface AnchorWindow {
+  around_anchor: string;
+  radius?: number;
 }
+
+/** A window as the wire accepts it: a line range or an anchor-centred range. */
+export type WireWindow = ReadWindow | AnchorWindow;
+
+/** Render mode of one read: `served` (anchored rows) or `verbatim` (plain rows, nothing served). */
+export type ReadMode = "served" | "verbatim";
+
+/**
+ * The one stable E_BAD_PAYLOAD sentence the direct-call path speaks for an unsupported mode.
+ * The live schema gate (an enum without `outline`) refuses the same value first as INVALID_ARGS.
+ */
+export const READ_MODE_REFUSAL =
+  'Read request field "mode" must be "served" or "verbatim"; outline mode is not supported.';
+
+/** One row a read page rendered: the single card source for both modes. */
+export interface ShownRow {
+  position: number;
+  text: string;
+}
+
+/** One admitted window: a line range, or an anchor-centred range not yet resolved to one. */
+export type RequestedWindow =
+  | { kind: "offset"; offset: number; limit: number }
+  | { kind: "anchor"; anchor: string; radius: number };
+
+/** The lazy lease source the read seam resolves anchor windows against. */
+export type LeaseSpanSourceFactory = (
+  absolutePath: string,
+  normalized: string,
+) => Promise<LeaseSpanSource | undefined>;
+
+/** Default `limit` for a `{ offset }` window that names none (upstream parity). */
+export const DEFAULT_WINDOW_LIMIT = 50;
+/** Default `radius` for a `{ around_anchor }` window that names none (upstream parity). */
+export const DEFAULT_ANCHOR_RADIUS = 10;
+
+/** The one sentence a `windows` value that is not an array speaks. */
+export const WINDOWS_ARRAY_CONTRACT =
+  "windows must be an array of windows: [{ offset, limit }] or [{ around_anchor, radius }]";
+
+const WINDOW_SHAPE =
+  "must be a line window { offset, limit? } or an anchor window { around_anchor, radius? }";
 
 /**
  * The windows rule, owned here so the preview and the serve-side full-read contract
@@ -289,34 +345,150 @@ function normReqInt(value: unknown, name: string): number {
  * empty array silently skips the drift clear that a full read owes. A non-empty multi-window
  * read serves sparse rows, never the full file.
  */
-export function hasRequestedWindows(
-  windows: readonly ReadWindow[] | undefined,
-): windows is readonly ReadWindow[] {
+export function hasRequestedWindows<W>(windows: readonly W[] | undefined): windows is readonly W[] {
   return windows !== undefined && windows.length > 0;
 }
 
 /**
- * Validates a `windows` request; the `undefined`/`[]` → no-windows mapping is owned by
- * `hasRequestedWindows`.
+ * Fold a raw `windows` value to the array admission validates: a JSON-stringified array parses
+ * (upstream parity for callers that bypass the live schema), and anything else present that is not
+ * an array refuses with the one window-shape sentence instead of a `TypeError`.
  */
-function normWindows(windows: ReadWindow[] | undefined): ReadWindow[] | undefined {
-  if (!hasRequestedWindows(windows)) return undefined;
+export function windowsValueOf(raw: unknown): unknown[] | undefined {
+  if (typeof raw !== "string") {
+    if (raw === undefined) return undefined;
+    if (!Array.isArray(raw)) {
+      throw new DomainError("E_BAD_PAYLOAD", { message: WINDOWS_ARRAY_CONTRACT });
+    }
+    return raw;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed;
+  } catch {
+    // HACK: a malformed string is just a non-array value — the contract sentence is the remedy.
+  }
+  throw new DomainError("E_BAD_PAYLOAD", { message: WINDOWS_ARRAY_CONTRACT });
+}
+
+/**
+ * Admit a `windows` request. The dsh schema subset declares shape only, so every bound lives
+ * here: positive integers, a four-character anchor, the cap over mixed kinds, and the upstream
+ * defaults (`limit` 50, `radius` 10). `undefined`/`[]` mean "no windows" (`hasRequestedWindows`).
+ */
+export function admitWindows(raw: unknown): RequestedWindow[] | undefined {
+  const windows = windowsValueOf(raw);
+  if (windows === undefined) return undefined;
+  if (windows.length === 0) return undefined;
   if (windows.length > MAX_READ_WINDOWS) {
     throw new DomainError("E_BAD_PAYLOAD", {
       message: `Read request accepts at most ${MAX_READ_WINDOWS} windows.`,
     });
   }
-  return windows.map((window, index) => {
-    if (window === null || typeof window !== "object") {
+  return windows.map((window, index) => admitWindow(window, `windows[${index}]`));
+}
+
+function admitWindow(window: unknown, label: string): RequestedWindow {
+  if (window === null || typeof window !== "object") {
+    throw new DomainError("E_BAD_PAYLOAD", {
+      message: `Read request field "${label}" ${WINDOW_SHAPE}.`,
+    });
+  }
+  const raw = window as Record<string, unknown>;
+  const hasOffset = raw.offset !== undefined;
+  const hasAnchor = raw.around_anchor !== undefined;
+  if (hasOffset === hasAnchor) {
+    throw new DomainError("E_BAD_PAYLOAD", {
+      message: `Read request field "${label}" ${WINDOW_SHAPE}.`,
+    });
+  }
+  if (hasAnchor) {
+    const anchor = raw.around_anchor;
+    if (typeof anchor !== "string" || anchor.length !== ANCHOR_LEN) {
       throw new DomainError("E_BAD_PAYLOAD", {
-        message: `Read request field "windows[${index}]" must be an object with offset and limit.`,
+        message: `Read request field "${label}.around_anchor" must be a ${ANCHOR_LEN}-character anchor.`,
       });
     }
     return {
-      offset: normReqInt(window.offset, `windows[${index}].offset`),
-      limit: normReqInt(window.limit, `windows[${index}].limit`),
+      kind: "anchor",
+      anchor,
+      radius:
+        raw.radius === undefined ? DEFAULT_ANCHOR_RADIUS : reqPosInt(raw.radius, `${label}.radius`),
     };
-  });
+  }
+  return {
+    kind: "offset",
+    offset: reqPosInt(raw.offset, `${label}.offset`),
+    limit: raw.limit === undefined ? DEFAULT_WINDOW_LIMIT : reqPosInt(raw.limit, `${label}.limit`),
+  };
+}
+
+/** What one request's windows became: the line windows to render, the warnings, and the flags. */
+interface WindowResolvePlan {
+  windows: ReadWindow[] | undefined;
+  warnings: string[];
+  omittedAll: boolean;
+}
+
+interface WindowResolveContext {
+  normalized: string;
+  totalLines: number;
+  path: string | undefined;
+  leaseSource: LeaseSpanSourceFactory | undefined;
+}
+
+function anchorWarning(anchor: string): string {
+  return `[Window warning: Anchor '${anchor}' not found; window omitted]`;
+}
+
+/**
+ * Resolve the admitted windows into plain line windows BEFORE the union merge (ADR-0029): an
+ * anchor window centres on its lease's current line and clamps to the file, and an anchor that no
+ * longer resolves (missing, retired, foreign, stale epoch, empty file) omits only its own window
+ * with one warning in request order. The lease source is built lazily, and only when an anchor
+ * window actually needs it.
+ */
+async function resolveWindows(
+  requested: readonly RequestedWindow[],
+  ctx: WindowResolveContext,
+): Promise<WindowResolvePlan> {
+  const resolved: ReadWindow[] = [];
+  const warnings: string[] = [];
+  let source: LeaseSpanSource | undefined;
+  let sourceBuilt = false;
+  for (const window of requested) {
+    if (window.kind === "offset") {
+      resolved.push({ offset: window.offset, limit: window.limit });
+      continue;
+    }
+    if (ctx.totalLines === 0) {
+      warnings.push(anchorWarning(window.anchor));
+      continue;
+    }
+    if (!sourceBuilt) {
+      sourceBuilt = true;
+      if (ctx.path !== undefined && ctx.leaseSource !== undefined) {
+        source = await ctx.leaseSource(ctx.path, ctx.normalized);
+      }
+    }
+    const lease = source?.leaseFor(window.anchor);
+    const line =
+      lease === undefined || lease.retiredAt !== null
+        ? undefined
+        : source?.rebasedLineOf(lease.lineId);
+    if (line === undefined) {
+      warnings.push(anchorWarning(window.anchor));
+      continue;
+    }
+    const start = Math.max(1, line - window.radius);
+    const end = Math.min(ctx.totalLines, line + window.radius);
+    resolved.push({ offset: start, limit: end - start + 1 });
+  }
+  return {
+    windows: resolved.length > 0 ? resolved : undefined,
+    warnings,
+    omittedAll: resolved.length === 0 && warnings.length > 0,
+  };
 }
 
 export function formatPaginationHint(
@@ -358,7 +530,14 @@ function buildOversizedPreview(params: {
   hintRemainder?: boolean;
   /** Cite only the oversized rows the shown prefix reached (multi-window sections). */
   listedWithinShownPrefix?: boolean;
-}): { text: string; truncation?: TruncationResult; nextOffset?: number; served: ServedRow[] } {
+  verbatim: boolean;
+}): {
+  text: string;
+  truncation?: TruncationResult;
+  nextOffset?: number;
+  served: ServedRow[];
+  shown: ShownRow[];
+} {
   const {
     rowSizes,
     selected,
@@ -372,8 +551,8 @@ function buildOversizedPreview(params: {
   const oversized = rowSizes.filter((row) => row.bytes > maxLineBytes);
   const rows = rowSizes.map((row, index) =>
     row.bytes > maxLineBytes
-      ? `[Line ${row.lineNumber}: ${formatSize(row.bytes)}; not shown.]`
-      : fmtRegion([selectedHashes[index]!], [selected[index]!]),
+      ? oversizedRowPlaceholder(row)
+      : fmtLines([selectedHashes[index]!], [selected[index]!], params.verbatim),
   );
   const skippedTruncation = truncateHead(rows.join("\n"), {
     maxBytes: remainingBytes,
@@ -404,12 +583,14 @@ function buildOversizedPreview(params: {
     preview += warningBlock;
   }
   const served: ServedRow[] = [];
-  for (let index = 0; index < shownRowCount; index++) {
-    if (rowSizes[index]!.bytes <= maxLineBytes) {
-      served.push({
-        position: startLine - 1 + index,
-        hash: selectedHashes[index]!,
-      });
+  if (!params.verbatim) {
+    for (let index = 0; index < shownRowCount; index++) {
+      if (rowSizes[index]!.bytes <= maxLineBytes) {
+        served.push({
+          position: startLine - 1 + index,
+          hash: selectedHashes[index]!,
+        });
+      }
     }
   }
   return {
@@ -417,6 +598,7 @@ function buildOversizedPreview(params: {
     truncation: skippedTruncation.truncated ? skippedTruncation : undefined,
     ...(nextOffset !== undefined ? { nextOffset } : {}),
     served,
+    shown: shownOf(rowSizes, selected, startLine, shownRowCount, maxLineBytes, params.verbatim),
   };
 }
 
@@ -427,16 +609,27 @@ function buildNormalPreview(params: {
   totalLines: number;
   maxBytes: number;
   maxTruncLines: number;
+  selected: string[];
   selectedHashes: string[];
   hintRemainder?: boolean;
+  verbatim: boolean;
 }): {
   preview: string;
   nextOffset?: number;
   truncation: ReturnType<typeof truncateHead>;
   served: ServedRow[];
+  shown: ShownRow[];
 } {
-  const { formatted, startLine, endIdx, totalLines, maxBytes, maxTruncLines, selectedHashes } =
-    params;
+  const {
+    formatted,
+    startLine,
+    endIdx,
+    totalLines,
+    maxBytes,
+    maxTruncLines,
+    selected,
+    selectedHashes,
+  } = params;
   const truncation = truncateHead(formatted, { maxBytes, maxLines: maxTruncLines });
   let preview = truncation.content;
   let nextOffset: number | undefined;
@@ -453,17 +646,76 @@ function buildNormalPreview(params: {
     preview += `\n\n${formatPaginationHint(startLine, endIdx, totalLines, nextOffset)}`;
   }
   const served: ServedRow[] = [];
-  for (let index = 0; index < truncation.outputLines; index++) {
-    served.push({
-      position: startLine - 1 + index,
-      hash: selectedHashes[index]!,
-    });
+  if (!params.verbatim) {
+    for (let index = 0; index < truncation.outputLines; index++) {
+      served.push({
+        position: startLine - 1 + index,
+        hash: selectedHashes[index]!,
+      });
+    }
   }
-  return { preview, nextOffset, truncation, served };
+  return {
+    preview,
+    nextOffset,
+    truncation,
+    served,
+    shown: shownOf(
+      Array.from({ length: selected.length }, (_, index) => ({
+        lineNumber: startLine + index,
+        bytes: params.verbatim
+          ? Buffer.byteLength(selected[index]!, "utf-8")
+          : Buffer.byteLength(`${selectedHashes[index]!}${HASH_SEP}${selected[index]!}`, "utf-8"),
+      })),
+      selected,
+      startLine,
+      truncation.outputLines,
+      maxBytes,
+      params.verbatim,
+    ),
+  };
 }
 
 function windowHeader(startLine: number, endLine: number, totalLines: number): string {
   return `=== Lines ${startLine}-${endLine} of ${totalLines} ===`;
+}
+
+/** Render rows in the request's mode: anchored `HASH│content` rows, or plain text. */
+function fmtLines(hashes: readonly string[], lines: readonly string[], verbatim: boolean): string {
+  if (!verbatim) return fmtRegion([...hashes], [...lines]);
+  const joined = lines.join("\n");
+  return joined === "" && lines.length > 0 ? "[1 empty line]" : joined;
+}
+
+/** One row's rendered size — the verbatim budget excludes the anchor prefix by construction. */
+function rowBytes(hash: string | undefined, line: string, verbatim: boolean): number {
+  return Buffer.byteLength(verbatim ? line : `${hash}${HASH_SEP}${line}`, "utf-8");
+}
+
+/** The placeholder a row too long for the intrinsic cap renders as. */
+function oversizedRowPlaceholder(row: { lineNumber: number; bytes: number }): string {
+  return `[Line ${row.lineNumber}: ${formatSize(row.bytes)}; not shown.]`;
+}
+
+/** The rows a page rendered, in position order, as the card source. */
+function shownOf(
+  rowSizes: readonly { lineNumber: number; bytes: number }[],
+  selected: readonly string[],
+  startLine: number,
+  shownRowCount: number,
+  maxLineBytes: number,
+  verbatim: boolean,
+): ShownRow[] {
+  const shown: ShownRow[] = [];
+  for (let index = 0; index < shownRowCount; index++) {
+    const row = rowSizes[index]!;
+    const oversized = row.bytes > maxLineBytes;
+    if (oversized && !verbatim) continue;
+    shown.push({
+      position: startLine - 1 + index,
+      text: oversized ? oversizedRowPlaceholder(row) : selected[index]!,
+    });
+  }
+  return shown;
 }
 
 /** One rendered section of a multi-window read: a merged run, or a window past EOF. */
@@ -528,7 +780,8 @@ function buildWindowSection(params: {
   remainingBytes: number;
   /** The line budget left for this section's rows. */
   remainingLines: number;
-}): { text: string; truncation?: TruncationResult; served: ServedRow[] } {
+  verbatim: boolean;
+}): { text: string; truncation?: TruncationResult; served: ServedRow[]; shown: ShownRow[] } {
   const {
     rowSizes,
     selected,
@@ -544,11 +797,12 @@ function buildWindowSection(params: {
   if (firstRow !== undefined && firstRow.bytes <= maxLineBytes && firstRow.bytes > remainingBytes) {
     return {
       text: `[Section does not fit in the remaining ${formatSize(remainingBytes)} read budget; not shown. Re-read it on its own.]`,
-      truncation: truncateHead(fmtRegion(selectedHashes, selected), {
+      truncation: truncateHead(fmtLines(selectedHashes, selected, params.verbatim), {
         maxBytes: remainingBytes,
         maxLines: remainingLines,
       }),
       served: [],
+      shown: [],
     };
   }
   if (rowSizes.some((row) => row.bytes > maxLineBytes)) {
@@ -563,22 +817,26 @@ function buildWindowSection(params: {
       maxTruncLines: remainingLines,
       hintRemainder: false,
       listedWithinShownPrefix: true,
+      verbatim: params.verbatim,
     });
   }
   const normal = buildNormalPreview({
-    formatted: fmtRegion(selectedHashes, selected),
+    formatted: fmtLines(selectedHashes, selected, params.verbatim),
     startLine,
     endIdx,
     totalLines,
     maxBytes: remainingBytes,
     maxTruncLines: remainingLines,
+    selected,
     selectedHashes,
     hintRemainder: false,
+    verbatim: params.verbatim,
   });
   return {
     text: normal.preview,
     truncation: normal.truncation.truncated ? normal.truncation : undefined,
     served: normal.served,
+    shown: normal.shown,
   };
 }
 
@@ -593,16 +851,22 @@ function buildWindowSection(params: {
  */
 function buildWindowedPreview(params: {
   windows: ReadWindow[];
+  /** Anchor-miss warnings, rendered as one leading block in request order. */
+  warnings: readonly string[];
   allLines: string[];
   allHashes: string[];
   totalLines: number;
   /** The full single-read line cap, shared with every section's intrinsic oversized check. */
   maxLineBytes: number;
   maxTruncLines: number;
-}): { text: string; truncation?: TruncationResult; served: ServedRow[] } {
-  const { windows, allLines, allHashes, totalLines, maxLineBytes, maxTruncLines } = params;
+  verbatim: boolean;
+}): { text: string; truncation?: TruncationResult; served: ServedRow[]; shown: ShownRow[] } {
+  const { windows, warnings, allLines, allHashes, totalLines, maxLineBytes, maxTruncLines } =
+    params;
+  const blocks: string[] = warnings.length > 0 ? [warnings.join("\n\n")] : [];
   const sections: string[] = [];
   const servedRows: ServedRow[] = [];
+  const shownRows: ShownRow[] = [];
   let truncation: TruncationResult | undefined;
   let remainingBytes = maxLineBytes;
   let remainingLines = maxTruncLines;
@@ -621,7 +885,7 @@ function buildWindowedPreview(params: {
       sections.push(
         `${header}\n[Read budget exhausted; this section is not shown. Re-read it on its own.]`,
       );
-      const skipped = truncateHead(fmtRegion(selectedHashes, selected), {
+      const skipped = truncateHead(fmtLines(selectedHashes, selected, params.verbatim), {
         maxBytes: Math.max(0, remainingBytes),
         maxLines: Math.max(0, remainingLines),
       });
@@ -630,7 +894,7 @@ function buildWindowedPreview(params: {
     }
     const rowSizes = selected.map((line, index) => ({
       lineNumber: plan.startLine + index,
-      bytes: Buffer.byteLength(`${selectedHashes[index]}${HASH_SEP}${line}`, "utf-8"),
+      bytes: rowBytes(selectedHashes[index], line, params.verbatim),
     }));
     const built = buildWindowSection({
       rowSizes,
@@ -642,24 +906,35 @@ function buildWindowedPreview(params: {
       maxLineBytes,
       remainingBytes,
       remainingLines,
+      verbatim: params.verbatim,
     });
     sections.push(`${header}\n${built.text}`);
     for (const row of built.served) servedRows.push(row);
+    for (const row of built.shown) shownRows.push(row);
     remainingLines -= built.text === "" ? 0 : built.text.split("\n").length;
     remainingBytes -= Buffer.byteLength(`${built.text}${header}`, "utf-8");
     if (truncation === undefined && built.truncation) truncation = built.truncation;
   }
 
   return {
-    text: sections.join("\n\n"),
+    text: [...blocks, ...sections].join("\n\n"),
     ...(truncation ? { truncation } : {}),
     served: [...servedRows].sort((left, right) => left.position - right.position),
+    shown: [...shownRows].sort((left, right) => left.position - right.position),
   };
 }
 
 export async function fmtReadPreview(
   text: string,
-  options: { offset?: number; limit?: number; windows?: ReadWindow[] },
+  options: {
+    offset?: number;
+    limit?: number;
+    windows?: unknown;
+    /** Resolve `around_anchor` windows through the shared read-only lease source. */
+    leaseSource?: LeaseSpanSourceFactory;
+    /** true renders plain rows: no anchors, nothing served, prefix-free size accounting. */
+    verbatim?: boolean;
+  },
   precomputedHashes?: string[],
   path?: string,
   maxLineBytes = MAX_READ_LINE_BYTES,
@@ -669,55 +944,78 @@ export async function fmtReadPreview(
   truncation?: TruncationResult;
   nextOffset?: number;
   served: ServedRow[];
+  shown: ShownRow[];
 }> {
   const allLines = visLines(text);
   const totalLines = allLines.length;
   const startLine = normPosInt(options.offset, "offset") ?? 1;
-  const windows = normWindows(options.windows);
+  const verbatim = options.verbatim === true;
+  const requested = admitWindows(options.windows);
+  const plan = hasRequestedWindows(requested)
+    ? await resolveWindows(requested, {
+        normalized: text,
+        totalLines,
+        path,
+        leaseSource: options.leaseSource,
+      })
+    : undefined;
+  const leading = plan?.warnings ?? [];
+  if (plan?.omittedAll) {
+    return { text: leading.join("\n\n"), served: [], shown: [] };
+  }
+  const lead = leading.length > 0 ? `${leading.join("\n\n")}\n\n` : "";
   if (totalLines === 0) {
-    const emptyStart = windows?.[0]?.offset ?? startLine;
+    if (verbatim) return { text: `${lead}[File is empty.]`, served: [], shown: [] };
+    const emptyStart = plan?.windows?.[0]?.offset ?? startLine;
     if (emptyStart === 1) {
       const allHashes =
         precomputedHashes ?? (await (path ? lineHashes(text, path) : lineHashes(text)));
       const emptyLineHash = allHashes[0]!;
       return {
-        text: `${emptyLineHash}${HASH_SEP}\n[File is empty. Use edit to insert content.]`,
+        text: `${lead}${emptyLineHash}${HASH_SEP}\n[File is empty. Use edit to insert content.]`,
         served: [{ position: 0, hash: emptyLineHash }],
+        shown: [],
       };
     }
     return {
-      text: `Offset ${emptyStart} is beyond end of file (0 lines total). The file is empty. Use edit to insert content.`,
+      text: `${lead}Offset ${emptyStart} is beyond end of file (0 lines total). The file is empty. Use edit to insert content.`,
       served: [],
+      shown: [],
     };
   }
-  if (windows) {
+  if (plan?.windows) {
     const allHashes =
-      precomputedHashes ?? (await (path ? lineHashes(text, path) : lineHashes(text)));
+      precomputedHashes ??
+      (verbatim ? [] : await (path ? lineHashes(text, path) : lineHashes(text)));
     return buildWindowedPreview({
-      windows,
+      windows: plan.windows,
+      warnings: leading,
       allLines,
       allHashes,
       totalLines,
       maxLineBytes,
       maxTruncLines,
+      verbatim,
     });
   }
   if (startLine > totalLines) {
     return {
       text: `Offset ${startLine} is beyond end of file (${totalLines} lines total). Use offset=1 to read from the start, or offset=${totalLines} to read the last line.`,
       served: [],
+      shown: [],
     };
   }
   const limit = normPosInt(options.limit, "limit");
   const endIdx = limit ? Math.min(startLine - 1 + limit, totalLines) : totalLines;
   const selected = allLines.slice(startLine - 1, endIdx);
-  const allHashes = precomputedHashes ?? (await (path ? lineHashes(text, path) : lineHashes(text)));
+  const allHashes =
+    precomputedHashes ?? (verbatim ? [] : await (path ? lineHashes(text, path) : lineHashes(text)));
   const selectedHashes = allHashes.slice(startLine - 1, endIdx);
-  const formatted = fmtRegion(selectedHashes, selected);
+  const formatted = fmtLines(selectedHashes, selected, verbatim);
   const maxBytes = maxLineBytes;
   const rowSizes = selected.map((line, index) => ({
     lineNumber: startLine + index,
-    bytes: Buffer.byteLength(`${selectedHashes[index]}${HASH_SEP}${line}`, "utf-8"),
+    bytes: rowBytes(selectedHashes[index], line, verbatim),
   }));
   if (rowSizes.some((row) => row.bytes > maxBytes)) {
     return buildOversizedPreview({
@@ -729,6 +1027,7 @@ export async function fmtReadPreview(
       maxLineBytes: maxBytes,
       remainingBytes: maxBytes,
       maxTruncLines,
+      verbatim,
     });
   }
   const normal = buildNormalPreview({
@@ -738,13 +1037,16 @@ export async function fmtReadPreview(
     totalLines,
     maxBytes,
     maxTruncLines,
+    selected,
     selectedHashes,
+    verbatim,
   });
   return {
     text: normal.preview,
     truncation: normal.truncation.truncated ? normal.truncation : undefined,
     ...(normal.nextOffset !== undefined ? { nextOffset: normal.nextOffset } : {}),
     served: normal.served,
+    shown: normal.shown,
   };
 }
 
@@ -752,6 +1054,8 @@ export interface FileView {
   text: string;
   hashes: string[];
   served: ServedRow[];
+  /** The rows the page rendered, post-cap and position-sorted — the card source for both modes. */
+  shown: ShownRow[];
   absolutePath: string;
   truncation?: TruncationResult;
   nextOffset?: number;
@@ -784,8 +1088,8 @@ export interface FileView {
 export interface PreviewOpts {
   offset?: number;
   limit?: number;
-  /** FU-6 (2334352): disjoint ranges in one call; wins over offset/limit when non-empty. */
-  windows?: ReadWindow[];
+  /** FU-6 (2334352) + anchor windows: wins over offset/limit when non-empty; admitted downstream. */
+  windows?: unknown;
 }
 
 export interface ReadViewOpts extends PreviewOpts {
@@ -794,6 +1098,10 @@ export interface ReadViewOpts extends PreviewOpts {
   reservedHashes?: ReadonlySet<string>;
   retiredHashes?: ReadonlySet<string>;
   previous?: { content: string; hashes: string[]; removedHashes?: Set<string> };
+  /** Resolve `around_anchor` windows through the shared read-only lease source. */
+  leaseSource?: LeaseSpanSourceFactory;
+  /** Render mode; absent means `served`. `verbatim` is hashless and serves nothing. */
+  mode?: ReadMode;
 }
 
 export async function readView(
@@ -803,6 +1111,7 @@ export async function readView(
   opts: ReadViewOpts = {},
 ): Promise<FileView> {
   const { signal } = opts;
+  const verbatim = opts.mode === "verbatim";
   const absolutePath = await io.resolve(path, cwd, signal);
   const rawText = await io.readText(absolutePath, signal, opts.encoding);
   const {
@@ -824,22 +1133,31 @@ export async function readView(
     retiredHashes: opts.retiredHashes,
     alignOnMiss: true,
     previous: opts.previous,
+    hashless: verbatim,
   });
   const r = await fmtReadPreview(
     normalized,
-    { offset: opts.offset, limit: opts.limit, windows: opts.windows },
+    {
+      offset: opts.offset,
+      limit: opts.limit,
+      windows: opts.windows,
+      leaseSource: opts.leaseSource,
+      verbatim,
+    },
     fileHashes,
     absolutePath,
   );
+  const admitted = admitWindows(opts.windows);
   const fullRead =
     opts.offset === undefined &&
     opts.limit === undefined &&
-    !hasRequestedWindows(opts.windows) &&
+    !hasRequestedWindows(admitted) &&
     !r.truncation?.truncated;
   return {
     text: r.text,
     hashes: fileHashes,
     served: r.served,
+    shown: r.shown,
     absolutePath,
     truncation: r.truncation,
     nextOffset: r.nextOffset,
