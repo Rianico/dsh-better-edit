@@ -95,7 +95,7 @@
     "@semantic-release/github": "^12.0.10",
     "@types/node": "^24.0.0",
     "@types/react": "^18.3.32",
-    "@vitest/coverage-v8": "^4.1.10",
+    "@vitest/coverage-v8": "^4.1.12",
     "conventional-changelog-conventionalcommits": "^8.0.0",
     "husky": "^9.1.7",
     "js-tiktoken": "1.0.21",
