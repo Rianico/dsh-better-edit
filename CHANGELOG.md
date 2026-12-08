@@ -17,6 +17,8 @@ All notable changes to this project will be documented in this file.
 
 * **tooling:** run `vitest` and `@vitest/coverage-v8` at one version (the tool itself refused the mixed pair as unsupported), take the arch suite off the 5 s unit-test default measured at 5.1-6.4 s on a loaded runner, add `scripts/flake-probe.sh` for a load-only repro, and make the two anchor/row goldens name the store, epoch and pairing decision when they break. No served message and no coverage threshold changes. (#328)
 
+* **vacuum:** report an expected in-transaction deferral as a counted pass with one debug breadcrumb instead of a warning, key materialization reports by store identity so files in one workspace share a context, and bound the deferral counter with the existing report-ledger cap; genuine pressure and failing sweeps still warn with their payload. No store schema, budget, pin, eviction, or transaction change. (#330)
+
 * **read:** stop `E_LARGE_FILE` carrying another arm's remedy — a `read` refusal names the read limit and the one-anchor-per-line capability, pointing at a non-line-based reader, while `edit` keeps "use write"; the allocator's `hash-space` arm is tool-blind and the context-free default names no arm. No cap change. (#319)
 
 ## [1.5.2] - 2026-12-07

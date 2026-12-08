@@ -135,33 +135,50 @@ function perPathRetention(newestLineCount: number): number {
 
 export const REPORT_CONTEXT_CAP = 256;
 const overflowReported = new Map<string, true>();
-const skipReported = new Map<string, true>();
+const deferralPasses = new Map<string, number>();
 
-/** Insert `context` into a capped ledger, dropping the oldest entry once the cap is reached. */
-function rememberReported(ledger: Map<string, true>, context: string): void {
-  if (ledger.size >= REPORT_CONTEXT_CAP) {
+/**
+ * The one bounded insert both ledgers share: once the cap is reached the oldest-inserted key is
+ * dropped, so a repeat of a live key never refreshes its position and never evicts anyone else.
+ */
+function insertCapped<Value>(ledger: Map<string, Value>, context: string, value: Value): void {
+  if (!ledger.has(context) && ledger.size >= REPORT_CONTEXT_CAP) {
     const oldest = ledger.keys().next();
     if (oldest.done !== true) ledger.delete(oldest.value);
   }
-  ledger.set(context, true);
+  ledger.set(context, value);
+}
+
+/** Retrievable debug surface: the deferred-pass counter, live contexts only, insertion order. */
+export function deferredVacuumPasses(): ReadonlyArray<{ context: string; passes: number }> {
+  return [...deferralPasses].map(([context, passes]) => ({ context, passes }));
+}
+
+/** Test helper: drop both report ledgers so process-global state cannot leak between cases. */
+export function clearVacuumReportForTests(): void {
+  overflowReported.clear();
+  deferralPasses.clear();
 }
 
 /**
  * The single report owner for a vacuum pass: every trigger calls this with the module's result and
- * its stable context. A `skippedInTransaction` pass is reported as a skip — never as a zero
- * result — so "0 bytes deferred" can never be read as "nothing to do". A swept pass is reported
- * when it deferred bytes or crossed the soft cap. Never throws: a diagnostic failure must not fail
- * the caller.
+ * its stable context. A `skippedInTransaction` pass is an expected deferral, not a zero result and
+ * not a warning: it increments the bounded per-context pass counter and emits one debug breadcrumb
+ * on first sight. A swept pass warns when it deferred bytes or crossed the soft cap. Never throws:
+ * a diagnostic failure must not fail the caller.
  */
 export function reportVacuum(result: VacuumResult, context: string): void {
   try {
     if (result.skippedInTransaction) {
-      if (skipReported.has(context)) return;
-      rememberReported(skipReported, context);
-      console.warn(
-        `dsh-better-edit: snapshot vacuum skipped inside an open transaction (${context}) — the ` +
-          `sweep owns its transaction and runs at the next outermost boundary.`,
-      );
+      const first = !deferralPasses.has(context);
+      const passes = (deferralPasses.get(context) ?? 0) + 1;
+      insertCapped(deferralPasses, context, passes);
+      if (first) {
+        console.debug(
+          `dsh-better-edit: snapshot vacuum deferred inside an open transaction (${context}); ` +
+            `pass ${passes} recorded on the bounded deferral counter.`,
+        );
+      }
       return;
     }
     if (result.deferredBytes <= 0 && !result.overSoftOverflow) {
@@ -169,7 +186,7 @@ export function reportVacuum(result: VacuumResult, context: string): void {
       return;
     }
     if (overflowReported.has(context)) return;
-    rememberReported(overflowReported, context);
+    insertCapped(overflowReported, context, true);
     console.warn(
       `dsh-better-edit: snapshot vacuum soft overflow (${context}): ` +
         `totalBytes=${result.totalBytes} pinnedBytes=${result.pinnedBytes} ` +

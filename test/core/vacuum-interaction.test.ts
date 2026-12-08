@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { loadHashStore, type InternalHashStore } from "../../src/hash-store.js";
-import { hashStorePath } from "../../src/store-tenancy.js";
+import { hashStorePath, storeIdentityFor } from "../../src/store-tenancy.js";
 import { onStoreOpen } from "../../src/store-lifecycle.js";
 import { snapshotHashFor } from "../../src/snapshot-store/lineage-store.js";
+import { clearVacuumReportForTests, deferredVacuumPasses } from "../../src/snapshot-store/index.js";
 import { initHasher, lineHashes } from "../../src/hashline/index.js";
 import { codeOf } from "../../src/utils.js";
 import { SERVED_TTL_MS } from "../../src/constants.js";
@@ -434,14 +435,21 @@ describe("vacuum — interaction with lineage, leases and the tools", () => {
     });
   });
 
-  it("cell 24 report at materialization: the overflow and the skip are surfaced by the trigger", async () => {
+  it("cell 24 report at materialization: the soft overflow is loud and the deferral is quiet", async () => {
     await withTempFile("cell24.txt", DISK_CONTENT, async ({ cwd, path }) => {
       const it = setupIntegrationTest(cwd);
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+      clearVacuumReportForTests();
+      const second = join(cwd, "cell24-second.txt");
+      await writeFile(second, "delta\necho\nfoxtrot");
       try {
         await it.readTool.execute("c", { path });
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining("skipped"));
-        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("soft overflow"));
+        await it.readTool.execute("c", { path: second });
+        expect(warn).not.toHaveBeenCalledWith(expect.stringMatching(/deferred|skipped/));
+        expect(debug).toHaveBeenCalledTimes(1);
+        const context = `materialize ${storeIdentityFor(hashStorePath(cwd))}`;
+        expect(deferredVacuumPasses()).toEqual([{ context, passes: 2 }]);
 
         const db = new DatabaseSync(hashStorePath(cwd));
         try {
@@ -454,6 +462,7 @@ describe("vacuum — interaction with lineage, leases and the tools", () => {
           db.close();
         }
       } finally {
+        debug.mockRestore();
         warn.mockRestore();
       }
     });

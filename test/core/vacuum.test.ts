@@ -8,6 +8,8 @@ import {
   type LineageStore,
 } from "../../src/snapshot-store/lineage-store.js";
 import {
+  clearVacuumReportForTests,
+  deferredVacuumPasses,
   reportVacuum,
   vacuumSnapshots,
   REPORT_CONTEXT_CAP,
@@ -700,6 +702,82 @@ describe("vacuum — pins", () => {
       }
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  it("cell 30 an expected deferral is quiet: no warning, one debug breadcrumb, a counted pass", () => {
+    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const deferred: VacuumResult = {
+      evicted: 0,
+      totalBytes: 0,
+      pinnedBytes: 0,
+      deferredBytes: 0,
+      overSoftOverflow: false,
+      skippedInTransaction: true,
+    };
+    clearVacuumReportForTests();
+    try {
+      reportVacuum(deferred, "cell 30");
+      expect(warn).not.toHaveBeenCalled();
+      expect(debug).toHaveBeenCalledTimes(1);
+      expect(deferredVacuumPasses()).toEqual([{ context: "cell 30", passes: 1 }]);
+
+      reportVacuum(deferred, "cell 30");
+      expect(warn).not.toHaveBeenCalled();
+      expect(debug).toHaveBeenCalledTimes(1);
+      expect(deferredVacuumPasses()).toEqual([{ context: "cell 30", passes: 2 }]);
+      expect(String(debug.mock.calls[0]![0])).toContain("deferred");
+      expect(String(debug.mock.calls[0]![0])).not.toContain("next outermost boundary");
+    } finally {
+      debug.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it("cell 31 the deferral counter cap evicts the oldest context, which restarts at one", () => {
+    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+    const deferred: VacuumResult = {
+      evicted: 0,
+      totalBytes: 0,
+      pinnedBytes: 0,
+      deferredBytes: 0,
+      overSoftOverflow: false,
+      skippedInTransaction: true,
+    };
+    clearVacuumReportForTests();
+    const K = 3;
+    try {
+      for (let index = 0; index < REPORT_CONTEXT_CAP + K; index++) {
+        reportVacuum(deferred, `cell 31 ${index}`);
+      }
+      const live = deferredVacuumPasses();
+      const oldest = Array.from({ length: K }, (_, index) => `cell 31 ${index}`);
+      const newest = Array.from(
+        { length: K },
+        (_, index) => `cell 31 ${REPORT_CONTEXT_CAP + index}`,
+      );
+      for (const context of oldest) {
+        expect(live.some((entry) => entry.context === context)).toBe(false);
+      }
+      for (const context of newest) {
+        expect(live.find((entry) => entry.context === context)?.passes).toBe(1);
+      }
+
+      const debugBefore = debug.mock.calls.length;
+      for (const context of oldest) {
+        reportVacuum(deferred, context);
+        expect(deferredVacuumPasses().find((entry) => entry.context === context)?.passes).toBe(1);
+      }
+      expect(debug.mock.calls.length).toBe(debugBefore + K);
+
+      for (const context of newest) {
+        reportVacuum(deferred, context);
+        expect(deferredVacuumPasses().find((entry) => entry.context === context)?.passes).toBe(2);
+      }
+      expect(debug.mock.calls.length).toBe(debugBefore + K);
+    } finally {
+      debug.mockRestore();
     }
   });
 });

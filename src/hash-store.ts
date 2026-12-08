@@ -14,7 +14,7 @@
 import { rename, mkdir, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { hashStorePath, storeConfigFilePath } from "./store-tenancy.js";
+import { hashStorePath, storeConfigFilePath, storeIdentityFor } from "./store-tenancy.js";
 import { adoptIfNeeded, storedVersion } from "./store-adoption.js";
 import { onStoreOpen, setStoresGetter } from "./store-lifecycle.js";
 import {
@@ -1064,7 +1064,7 @@ function makeDomainStore(
         db,
         protectId === undefined ? {} : { protectSnapshotIds: [protectId] },
       );
-      reportVacuum(result, `materialize ${path}`);
+      reportVacuum(result, `materialize ${storeIdentityFor(storePath)}`);
     } catch (error) {
       console.warn(
         `dsh-better-edit: snapshot vacuum failed after materializing ${path}: ${
