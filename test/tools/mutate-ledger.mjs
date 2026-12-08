@@ -214,6 +214,12 @@ const T5 = {
     "cell 28 legacy-only upsert: no v7 materialization means no sweep and no failure",
   reportCap:
     "cell 29 the report ledger cap evicts the oldest context, which is then reported again",
+  quietDeferralUnit:
+    "cell 30 an expected deferral is quiet: no warning, one debug breadcrumb, a counted pass",
+  deferralCounterCap:
+    "cell 31 the deferral counter cap evicts the oldest context, which restarts at one",
+  quietDeferral: "two files in one workspace stay quiet and share one counter context",
+  pressureLoud: "genuine pressure still warns with its payload and no path",
 };
 const VACUUM = "src/snapshot-store/vacuum.ts";
 const LINEAGE_STORE = "src/snapshot-store/lineage-store.ts";
@@ -222,6 +228,7 @@ const STORE_LIFECYCLE = "src/store-lifecycle.ts";
 const SESSION_VIEW = "src/session-view.ts";
 const VACUUM_UNIT = "test/core/vacuum.test.ts";
 const VACUUM_INTERACTION = "test/core/vacuum-interaction.test.ts";
+const VACUUM_DEFERRAL = "test/integration/vacuum-deferral-reporting.test.ts";
 const ARCH_SCAN = "test/support/arch-scan.ts";
 
 /** Shared pre-edit for the three `recordServed` mutants. */
@@ -938,7 +945,7 @@ const MUTANTS = {
     edits: [
       {
         file: HASH_STORE,
-        old: "      reportVacuum(result, `materialize ${path}`);",
+        old: "      reportVacuum(result, `materialize ${storeIdentityFor(storePath)}`);",
         new: "      // mutant: the trigger drops the result",
       },
     ],
@@ -1008,8 +1015,15 @@ const MUTANTS = {
   },
   T5M29: {
     what: "the serve write stops materializing the v7 family (serve-write dependency)",
-    scope: [VACUUM_INTERACTION],
-    expected: [T5.rematerialize, T5.evictedTarget, T5.undoPinSurvives, T5.reportAtMaterialization],
+    scope: [VACUUM_INTERACTION, VACUUM_DEFERRAL],
+    expected: [
+      T5.rematerialize,
+      T5.evictedTarget,
+      T5.undoPinSurvives,
+      T5.reportAtMaterialization,
+      T5.quietDeferral,
+      T5.pressureLoud,
+    ],
     edits: [
       {
         file: SESSION_VIEW,
@@ -1019,14 +1033,28 @@ const MUTANTS = {
     ],
   },
   T5M30: {
-    what: "the report ledger never evicts (the cap check is disabled)",
-    scope: [VACUUM_UNIT],
-    expected: [T5.reportCap],
+    what: "the shared bounded insert never evicts (the cap check is disabled)",
+    scope: [VACUUM_UNIT, VACUUM_DEFERRAL],
+    expected: [T5.reportCap, T5.deferralCounterCap],
     edits: [
       {
         file: VACUUM,
-        old: "  if (ledger.size >= REPORT_CONTEXT_CAP) {",
+        old: "  if (!ledger.has(context) && ledger.size >= REPORT_CONTEXT_CAP) {",
         new: "  if (false) {",
+      },
+    ],
+  },
+  T5M31: {
+    what: "restores warning-level skip reporting (an expected deferral must stay quiet)",
+    scope: [VACUUM_DEFERRAL, VACUUM_UNIT],
+    expected: [T5.quietDeferral, T5.quietDeferralUnit],
+    edits: [
+      {
+        file: VACUUM,
+        old: "      const first = !deferralPasses.has(context);",
+        new:
+          "      console.warn(`dsh-better-edit: snapshot vacuum skipped (${context})`);\n" +
+          "      const first = !deferralPasses.has(context);",
       },
     ],
   },

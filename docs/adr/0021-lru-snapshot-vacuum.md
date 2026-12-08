@@ -289,7 +289,7 @@ items 4–6 by a measured GREEN with its diagnosis:
 
 ## Reproduce
 
-The mutation ledger for this ADR lives in `test/tools/mutate-ledger.mjs` (`T5M1`–`T5M30`). Recipe:
+The mutation ledger for this ADR lives in `test/tools/mutate-ledger.mjs` (`T5M1`–`T5M31`). Recipe:
 archive HEAD into a temp tree, apply the mutant to exactly one site, run the scoped corpus, compare
 the failing cells, discard the tree. Every expected set is verified at the revision the run asserts —
 the run prints that revision (`revision <sha>`, `worktree clean`) and `--expect-rev=<sha>` refuses
@@ -339,7 +339,8 @@ node test/tools/mutate-ledger.mjs T5M2 --keep     # keep the temp tree and the v
 | T5M27  | `vacuum.ts`: the sweep's transaction wrapper (one atomic unit)                      |
 | T5M28  | `hash-store.ts`: `getSnapshot`'s lineage-first branch                               |
 | T5M29  | `session-view.ts`: the serve write's v7 materialization                             |
-| T5M30  | `vacuum.ts`: the report-ledger cap check (eviction)                                 |
+| T5M30  | `vacuum.ts`: the shared bounded insert (report-ledger cap)                          |
+| T5M31  | `vacuum.ts`: the expected-deferral warning (a deferral must stay quiet)             |
 
 A GREEN verdict is possible for four reasons: (1) a real gap, (2) the mutation did not apply, (3) the
 claim was too strong, (4) another mechanism covered the effect. Which reason applies to which mutant is
