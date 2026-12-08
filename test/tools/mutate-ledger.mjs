@@ -204,7 +204,7 @@ const T5 = {
     "cell 22 in-flight protection: the sweep never targets the row a materialization just wrote",
   reportAtOpen: "cell 23 report at store open: the open trigger surfaces the deferred state",
   reportAtMaterialization:
-    "cell 24 report at materialization: the overflow and the skip are surfaced by the trigger",
+    "cell 24 report at materialization: the soft overflow is loud and the deferral is quiet",
   overBroadPin:
     "cell 25 over-broad pin: a file_undo row for another path does not pin the candidate",
   crashMidPair:

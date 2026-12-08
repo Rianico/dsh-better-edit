@@ -20,7 +20,12 @@ export function isValidHashList(value: unknown): value is string[] {
   return true;
 }
 
-export { reportVacuum, vacuumSnapshots } from "./vacuum.js";
+export {
+  clearVacuumReportForTests,
+  deferredVacuumPasses,
+  reportVacuum,
+  vacuumSnapshots,
+} from "./vacuum.js";
 export type { VacuumOptions, VacuumResult } from "./vacuum.js";
 export {
   VACUUM_GLOBAL_BUDGET_BYTES,
