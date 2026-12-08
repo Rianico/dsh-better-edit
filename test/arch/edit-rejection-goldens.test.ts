@@ -6,6 +6,9 @@ import { initHasher } from "../../src/hashline/hash-assign.js";
 import { seededHashes } from "../support/anchors.js";
 import { _resetConfigCache } from "../../src/store-config.js";
 import { getText, setupIntegrationTest, withTempFile } from "../support/fixtures.js";
+import { loadHashStore } from "../../src/hash-store.js";
+import { hashStorePath } from "../../src/store-tenancy.js";
+import { snapshotEpochKey } from "../../src/snapshot-store/epoch.js";
 
 beforeAll(async () => {
   await initHasher();
@@ -63,6 +66,15 @@ async function capture(run: () => Promise<unknown>): Promise<string> {
     return String((error as Error).message);
   }
   throw new Error("expected a refusal");
+}
+
+async function lineageEvidence(cwd: string, path: string): Promise<string> {
+  const rows = (await loadHashStore(cwd)).latestLineageFor(path) ?? [];
+  return [
+    `store: ${hashStorePath(cwd)}`,
+    `epoch key: ${snapshotEpochKey()}`,
+    `latest-lineage rows: ${rows.length}`,
+  ].join("\n");
 }
 
 describe("edit rejection goldens (#218)", () => {
@@ -265,10 +277,13 @@ describe("edit rejection goldens (#218)", () => {
       );
       const hashes = await seededHashes(disk.trimEnd(), path);
       const lines = disk.split("\n").slice(0, -1);
-      expect(message).toBe(
+      const evidence = await lineageEvidence(cwd, path);
+      const onDisk = await readFile(path, "utf-8");
+      expect(message, `${evidence}\non-disk bytes: ${JSON.stringify(onDisk)}`).toBe(
         `[TO MODEL] [E_STALE_RANGE] line 2 in s6.txt no longer resolves to the line identity ` +
           `it was served with.\n${rowBlock("Current range:", hashes, lines, "")}`,
       );
+      expect(onDisk).toBe(disk);
     });
   });
 
