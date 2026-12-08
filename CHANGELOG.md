@@ -11,11 +11,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+
+* **read:** accept upstream's read payload members this host can honour — `mode: "served" | "verbatim"` (verbatim renders plain rows, allocates no anchors, records no served rows and leaves reported drift alone) and `around_anchor` windows resolved through the session's served lease, centred on the anchor's current line and clamped to the file, with `limit`/`radius` defaulting to 50/10; an unresolved anchor omits only its window and warns once in request order, the union merge still runs after resolution, and `outline` is not advertised (ADR-0064, ADR-0029 amendment). (#331)
+
 ### Bug Fixes
 
 * **anchors:** start a taken base's probe at that base's own stride-chain position instead of a per-run cursor that began at index 0, so a fresh line can no longer be served the alphabet's first spelling (`AAAA`) when its base is carried; `lineHashesAligned`, `lineHashesPure` and `mapStableHashes` share the per-base cursor, and uniqueness, stride and pairing are unchanged. (#332)
+* **tooling:** add the suite-wide `testTimeout`/`hookTimeout` that #328's message described but did not merge, so the rest of the I/O-bound arch-guard class measured at 5.1-6.4 s on a loaded runner stops running against vitest's 5 s unit-test default; the slowest guard keeps its own explicit budget. (#329)
 
 * **tooling:** run `vitest` and `@vitest/coverage-v8` at one version (the tool itself refused the mixed pair as unsupported), take the arch suite off the 5 s unit-test default measured at 5.1-6.4 s on a loaded runner, add `scripts/flake-probe.sh` for a load-only repro, and make the two anchor/row goldens name the store, epoch and pairing decision when they break. No served message and no coverage threshold changes. (#328)
+
+* **vacuum:** report an expected in-transaction deferral as a counted pass with one debug breadcrumb instead of a warning, key materialization reports by store identity so files in one workspace share a context, and bound the deferral counter with the existing report-ledger cap; genuine pressure and failing sweeps still warn with their payload. No store schema, budget, pin, eviction, or transaction change. (#330)
 
 * **read:** stop `E_LARGE_FILE` carrying another arm's remedy — a `read` refusal names the read limit and the one-anchor-per-line capability, pointing at a non-line-based reader, while `edit` keeps "use write"; the allocator's `hash-space` arm is tool-blind and the context-free default names no arm. No cap change. (#319)
 

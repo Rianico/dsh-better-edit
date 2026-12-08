@@ -144,6 +144,16 @@ describe("coverage-agent-g undo-edit and store-tenancy", () => {
     expect(mod.tenancyFor("/tmp/ws3").mode).toBe("custom");
     spy3.mockRestore();
     expect(mod.tenancyFor("/").dir).toBeDefined();
+    const centralSpy = vi.spyOn(sc, "loadConfig").mockReturnValue({ storeDir: "central" } as any);
+    const centralPath = mod.hashStorePath("/tmp/ws2");
+    centralSpy.mockRestore();
+    expect(mod.storeIdentityFor(centralPath)).toMatch(/^ws2-[0-9a-f]{8}$/);
+    expect(mod.storeIdentityFor("/srv/stores/ws3-deadbeef/hash-store-v7.sqlite")).toBe(
+      "ws3-deadbeef",
+    );
+    expect(mod.storeIdentityFor(join("/tmp/ws", ".dsh_better_edit", "hash-store-v7.sqlite"))).toBe(
+      ".dsh_better_edit",
+    );
     expect(true).toBe(true);
   });
 });

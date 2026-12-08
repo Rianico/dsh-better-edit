@@ -390,9 +390,6 @@ describe("fmtReadPreview — windows", () => {
     await expect(
       fmtReadPreview(TWELVE, { windows: [{ offset: 0, limit: 2 }] }, undefined, home.testPath),
     ).rejects.toThrow("positive integer");
-    await expect(
-      fmtReadPreview(TWELVE, { windows: [{ offset: 1 }] } as never, undefined, home.testPath),
-    ).rejects.toThrow('"windows[0].limit"');
   });
 
   it("rejects more windows than the tool accepts", async () => {
@@ -558,7 +555,7 @@ describe("read tool — windows", () => {
     };
     const windows = tool.parameters.properties.windows;
     expect(windows, "the read schema advertises windows").toBeDefined();
-    expect(windows?.description).toContain(`${MAX_READ_WINDOWS} line windows`);
+    expect(windows?.description).toContain(`${MAX_READ_WINDOWS} windows`);
   });
 });
 

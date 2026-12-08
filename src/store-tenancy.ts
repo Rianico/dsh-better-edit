@@ -6,8 +6,7 @@
  * central keeps static prepare() and isolated WAL; no PID level.
  * @module dsh-better-edit/store-tenancy
  */
-import { join, parse } from "node:path";
-import { resolve as resolvePath } from "node:path";
+import { basename, dirname, join, parse, resolve as resolvePath } from "node:path";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolveDshHome } from "@deepseek-ai/dsh-home-paths";
@@ -97,6 +96,16 @@ export function tenancyFor(cwd?: string): Tenancy {
 
 export function configDir(cwd?: string): string {
   return tenancyFor(cwd).dir;
+}
+
+/**
+ * The store's report identity: the tenancy directory's name, never an absolute path. Central and
+ * custom stores are phrased `<name>-<hash8>`, so the token names the workspace; a workspace-mode
+ * store's directory is the fixed `.dsh_better_edit`, so two such stores in one process share the
+ * token. Pure and non-throwing for any path the store opener can produce.
+ */
+export function storeIdentityFor(storePath: string): string {
+  return basename(dirname(storePath));
 }
 
 const STORE_FILE_NAME_RE = /^hash-store(?:-v(\d+))?\.sqlite(?:-(wal|shm|journal))?$/;

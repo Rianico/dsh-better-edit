@@ -2,6 +2,7 @@
 
 Date: 2026-09-25
 Status: accepted
+Amended by: [ADR-0064](0064-vacuum-deferral-reporting-severity.md)
 Related: `src/snapshot-store/vacuum.ts` (new), `src/snapshot-store/index.ts` (re-exports),
 `src/snapshot-store/lineage-store.ts` (`snapshotIdFor`), `src/hash-store.ts` (`upsertSnapshot`,
 `commitSnapshot`, `vacuumSnapshots`), `src/store-lifecycle.ts` (`onStoreOpen`),
@@ -102,7 +103,7 @@ broken (`lineageLessSnapshots = 1`) even after the caller's COMMIT, while the sa
 outermost boundary rolls the whole sweep back. One sweep is therefore one atomic unit, and putting
 the guard in the sweep rather than at the call site makes `HashStore.vacuumSnapshots()` safe from
 any call site by construction. `skippedInTransaction` is what keeps the zero counters from reading
-as "swept, nothing to reclaim": `reportVacuum` reports a skip as a skip.
+as "swept, nothing to reclaim": `reportVacuum` records a skip as an expected deferral, never as a zero sweep.
 
 The materialization trigger passes `{ protectSnapshotIds: [justCommittedId] }`, resolved through the
 new `lineageStore.snapshotIdFor(path, snapshotHashFor(content))`. This is load-bearing, not
@@ -113,7 +114,7 @@ application in the sweep (T5M7), turns cells RED. The measured reachable shape i
 hash materialization (outermost, the `hash.ts` write), not the edit path, whose v7 write is the
 serve write inside `recordServed`'s `withStore` and therefore defers.
 
-### One report owner: payload coverage, a reported skip, a bounded throttle
+### One report owner: payload coverage, a quiet counted deferral, a bounded throttle
 
 `deferredBytes = max(0, totalBytes − VACUUM_GLOBAL_BUDGET_BYTES)` and
 `overSoftOverflow = deferredBytes > VACUUM_SOFT_OVERFLOW_BYTES − VACUUM_GLOBAL_BUDGET_BYTES`.
@@ -124,9 +125,13 @@ warning carries the payload — `totalBytes`, `pinnedBytes`, `deferredBytes` —
 assertion is not a claim about what an operator can see: the report-payload cell asserts the exact
 numbers on an
 over-budget, under-soft-cap pass, where r1's `overSoftOverflow`-only reporter was silent. A
-`skippedInTransaction` result is reported as a skip, so "0 bytes deferred" can never be read as
-`skippedInTransaction` result is reported as a skip, so "0 bytes deferred" can never be read as
-"nothing to do" (the materialization-report cell). A pin is the only copy of the lineage a live anchor
+`skippedInTransaction` result is an expected deferral: it is **not** a warning. It increments a
+bounded per-context pass counter and, on first sight, emits one debug breadcrumb, so "0 bytes
+deferred" can never be read as "nothing to do": the counter is retrievable in-process
+(`deferredVacuumPasses()`, internal rather than package API) and the breadcrumb is observable unless
+the host filters debug output
+([ADR-0064](0064-vacuum-deferral-reporting-severity.md)). A pin is the only copy of the lineage a
+live anchor
 resolves through, so
 the 100 MiB figure never unlocks eviction of pinned rows — it only decides when the warning fires.
 
@@ -135,9 +140,9 @@ stable site + store identity the triggers pass), each capped at `REPORT_CONTEXT_
 oldest-inserted eviction. An unthrottled warning would fire on every read and edit while the store
 stays over the soft cap; unbounded global state is the leak this project has already paid for. The
 overflow ledger re-arms when a pass reports no deferred bytes (the report-payload and report-re-arm
-cells pin both halves); the skip
-ledger reports once per context, because a skip is a property of the call site rather than of the
-store's byte state. The cost of the cap is stated: a process touching more than 256 contexts can
+cells pin both halves); the deferral
+counter increments in place on every deferred pass and records one debug line per context, restarting
+at one if the cap evicted the context. The cost of the cap is stated: a process touching more than 256 contexts can
 re-report an evicted context once — observability only. The ledgers are **process-global module
 state**, so a context must be unique per store _and_ per test: two callers reusing one context string
 share a single throttle entry. That is the declared limit of a module-level ledger, and it is the
@@ -201,7 +206,9 @@ The pass never touches, each for a stated reason:
 - Store open now also runs a retention sweep (best-effort, warned).
 - Every v7 materialization now triggers a retention sweep (best-effort, reported, deferring inside a
   caller-owned transaction), and `reportVacuum` covers `deferredBytes > 0 || overSoftOverflow` with
-  the payload, reports a skipped sweep as a skip, and throttles per context with a 256-entry cap.
+  the payload and throttles the overflow warning per context with a 256-entry cap; an expected
+  deferral is counted per context with one debug breadcrumb, never a warning
+  ([ADR-0064](0064-vacuum-deferral-reporting-severity.md)).
 - `HashStore.vacuumSnapshots()` returns `VacuumResult` (supersedes the void seam recorded in r1),
   and `reportVacuum(result, context)` is the single report owner both triggers call.
 
@@ -289,7 +296,7 @@ items 4–6 by a measured GREEN with its diagnosis:
 
 ## Reproduce
 
-The mutation ledger for this ADR lives in `test/tools/mutate-ledger.mjs` (`T5M1`–`T5M30`). Recipe:
+The mutation ledger for this ADR lives in `test/tools/mutate-ledger.mjs` (`T5M1`–`T5M31`). Recipe:
 archive HEAD into a temp tree, apply the mutant to exactly one site, run the scoped corpus, compare
 the failing cells, discard the tree. Every expected set is verified at the revision the run asserts —
 the run prints that revision (`revision <sha>`, `worktree clean`) and `--expect-rev=<sha>` refuses
@@ -339,7 +346,8 @@ node test/tools/mutate-ledger.mjs T5M2 --keep     # keep the temp tree and the v
 | T5M27  | `vacuum.ts`: the sweep's transaction wrapper (one atomic unit)                      |
 | T5M28  | `hash-store.ts`: `getSnapshot`'s lineage-first branch                               |
 | T5M29  | `session-view.ts`: the serve write's v7 materialization                             |
-| T5M30  | `vacuum.ts`: the report-ledger cap check (eviction)                                 |
+| T5M30  | `vacuum.ts`: the shared bounded insert (report-ledger cap)                          |
+| T5M31  | `vacuum.ts`: the expected-deferral warning (a deferral must stay quiet)             |
 
 A GREEN verdict is possible for four reasons: (1) a real gap, (2) the mutation did not apply, (3) the
 claim was too strong, (4) another mechanism covered the effect. Which reason applies to which mutant is

@@ -12,7 +12,8 @@
 import { EDITS_MAX_ITEMS } from "./constants.js";
 import { isEncodingMigrationConsent } from "./encoding-consent.js";
 import type { EncodingMigrationConsent } from "./encoding-consent.js";
-import type { ReadWindow } from "./file-view.js";
+import { admitWindows, READ_MODE_REFUSAL, windowsValueOf } from "./file-view.js";
+import type { ReadMode, WireWindow } from "./file-view.js";
 import type { EditMode } from "./edit-mode.js";
 import { isRec, normalizeFilePath, rejectUnknownFields } from "./utils.js";
 import { DomainError } from "./domain-errors.js";
@@ -82,7 +83,9 @@ export interface ReadParams {
    * Multi-window read — disjoint line ranges served in one call. Shape and count
    * (max MAX_READ_WINDOWS) are validated in file-view's normWindows.
    */
-  windows?: ReadWindow[];
+  windows?: WireWindow[];
+  /** Render mode: `served` (default) or `verbatim`; `outline` is not advertised. */
+  mode?: ReadMode;
 }
 
 export interface UndoParams {
@@ -315,7 +318,7 @@ const EDIT_KS = new Set([
   "sandbox_permissions",
   "justification",
 ]);
-const READ_KS = new Set(["path", "offset", "limit", "encoding", "windows"]);
+const READ_KS = new Set(["path", "offset", "limit", "encoding", "windows", "mode"]);
 const TEXT_ITEM_KS = new Set(["anchor_from", "anchor_to", "text", "at"]);
 const REF_ITEM_KS = new Set(["anchor_from", "anchor_to", "text_ref", "at"]);
 const LEGACY_ITEM_KS = new Set(["remove_from", "remove_to", "replacement_text"]);
@@ -541,6 +544,14 @@ export function assertReadRequest(request: unknown): asserts request is ReadPara
     throw new DomainError("E_BAD_PAYLOAD", {
       message: 'Read request requires a non-empty "path" string.',
     });
+  }
+  if ("windows" in request) {
+    const windows = windowsValueOf(request.windows);
+    admitWindows(windows);
+    if (windows !== undefined) request.windows = windows;
+  }
+  if (request.mode !== undefined && request.mode !== "served" && request.mode !== "verbatim") {
+    throw new DomainError("E_BAD_PAYLOAD", { message: READ_MODE_REFUSAL });
   }
 }
 

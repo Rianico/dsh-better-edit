@@ -18,7 +18,7 @@ import {
   type HashStore,
   type InternalHashStore,
 } from "../../src/hash-store.js";
-import { makeLeaseSource } from "../../src/mutation/engine.js";
+import { makeLeaseSource } from "../../src/lease-source.js";
 import { loadServed, loadServedCanons } from "../../src/session-view.js";
 import { hashStorePath } from "../../src/store-tenancy.js";
 import { readAndServe } from "../../src/read-and-serve.js";
