@@ -10,12 +10,15 @@ import {
   rawDigest,
   initHasher,
 } from "../../src/hashline/hash-assign.js";
-import { alignToLatestLineage, lineHashes } from "../../src/hashline/hash.js";
+import { alignToLatestLineage, fileAnchorSeed, lineHashes } from "../../src/hashline/hash.js";
 import { normFromText } from "../../src/file-view.js";
 import type { LineageRow } from "../../src/snapshot-store/lineage-store.js";
 import { useTestHome } from "../support/fixtures.js";
 import { seededHashes } from "../support/anchors.js";
 import { hashStorePath } from "../../src/store-tenancy.js";
+import { snapshotEpochKey } from "../../src/snapshot-store/epoch.js";
+import { pairLineage } from "../../src/snapshot-store/pairing.js";
+import { splitLines } from "../../src/utils.js";
 
 beforeAll(async () => {
   await initHasher();
@@ -29,6 +32,86 @@ function pathFor(name: string): string {
 
 function sqlitePath(): string {
   return hashStorePath();
+}
+
+interface LineageEvidence {
+  storePath: string;
+  epochKey: string;
+  seed: number;
+  rows: LineageRow[];
+}
+
+/**
+ * Snapshot the lineage the next alignment will read, before that read persists rows of its own.
+ */
+async function captureLineage(path: string): Promise<LineageEvidence> {
+  const rows = (await loadHashStore()).latestLineageFor(path) ?? [];
+  return {
+    storePath: sqlitePath(),
+    epochKey: snapshotEpochKey(),
+    seed: await fileAnchorSeed(path),
+    rows,
+  };
+}
+
+/**
+ * The failure evidence for a pairing mismatch: the store and epoch the alignment read, how many
+ * prior rows the latest lineage held, and — per moved line — a pair or a fresh allocation (#323).
+ */
+function pairingEvidence(
+  evidence: LineageEvidence,
+  content: string,
+  expected: readonly string[],
+  received: readonly string[],
+): string {
+  const prev = evidence.rows.map((row) => ({
+    lineNumber: row.lineNumber,
+    canonHash: row.canonHash,
+    rawHash: row.rawHash,
+  }));
+  const lines = splitLines(content);
+  const curr = lines.map((line, index) => ({
+    lineNumber: index + 1,
+    canonHash: canonDigest(line),
+    rawHash: rawDigest(line),
+  }));
+  const pairedTo = new Map<number, number>();
+  for (const [prevLine, currLine] of pairLineage(prev, curr)) pairedTo.set(currLine, prevLine);
+  const derived = lineHashesAligned(
+    content,
+    new Map<number, string>(),
+    new Set(),
+    undefined,
+    undefined,
+    evidence.seed,
+  );
+  const aligned = alignToLatestLineage(content, evidence.rows, new Set(), 0, 0, evidence.seed);
+  const rowFor = new Map(evidence.rows.map((row) => [row.lineNumber, row]));
+  const decisions = lines.flatMap((line, index) => {
+    if (expected[index] === received[index]) return [];
+    const prevLine = pairedTo.get(index + 1);
+    const row = prevLine === undefined ? undefined : rowFor.get(prevLine);
+    const decision =
+      prevLine === undefined
+        ? "allocated fresh (no prior line paired)"
+        : `paired to prior line ${prevLine} (anchor ${row?.anchor ?? "<missing>"}, ` +
+          `in-alphabet ${row !== undefined && HASH_RE.test(row.anchor)})`;
+    const expectedAnchor = expected[index];
+    const retired =
+      expectedAnchor !== undefined && aligned.retired.has(expectedAnchor) ? "yes" : "no";
+    return [
+      `  line ${index + 1} ${JSON.stringify(line)}: ${decision}`,
+      `    expected ${expectedAnchor ?? "<missing>"}, received ${received[index] ?? "<missing>"}, ` +
+        `raw-derived ${derived[index] ?? "<missing>"}, expected anchor retired: ${retired}`,
+    ];
+  });
+  return [
+    `store: ${evidence.storePath}`,
+    `epoch key: ${evidence.epochKey}`,
+    `latest-lineage rows: ${evidence.rows.length}`,
+    "pairing decisions:",
+    ...(decisions.length > 0 ? decisions : ["  none (every line matched)"]),
+  ].join("\n");
 }
 
 function lineageRows(anchors: string[], lines: string[]): LineageRow[] {
@@ -112,6 +195,7 @@ describe("checksum miss aligns against the latest committed lineage", () => {
   it("carries anchors across a pure reorder — the pairing, not the position, decides", async () => {
     const path = pathFor("reorder.txt");
     const prior = await lineHashes("a\nb\nc\n", path);
+    const lineage = await captureLineage(path);
 
     const reordered = await lineHashes(
       "b\na\nc\n",
@@ -124,7 +208,8 @@ describe("checksum miss aligns against the latest committed lineage", () => {
       ALIGN,
     );
 
-    expect(reordered).toEqual([prior[1], prior[0], prior[2]]);
+    const expected = [prior[1]!, prior[0]!, prior[2]!];
+    expect(reordered, pairingEvidence(lineage, "b\na\nc\n", expected, reordered)).toEqual(expected);
   });
 
   it("reports the retired twin through the alignment sink", async () => {

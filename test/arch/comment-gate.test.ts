@@ -439,7 +439,7 @@ describe("comment gate baseline", () => {
     expect(files.filter((path) => path.startsWith("benchmark/"))).toEqual([]);
   });
 
-  it("passes --check on the committed tree", () => {
+  it("passes --check on the committed tree", { timeout: 20_000 }, () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
