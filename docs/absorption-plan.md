@@ -461,6 +461,48 @@ Cursor UNCHANGED (`0b1934c`).
 
 Cursor UNCHANGED (`0b1934c`).
 
+## Targeted port 2026-12-08 — lane `read-paging` (spec #318): read payload `mode` + anchor windows
+
+**Basis:** `pi-better-edit@13b8496` (`docs/.archive_adrs/0041-read-payload-flat-file-target-with-windows-and-top-level-mode.md`,
+`src/file-content/admission.ts` — `admitWindow`, `resolveAnchorWindow`, `planWindows`,
+`anchorWarning`, `DEFAULT_WINDOW_LIMIT`, `DEFAULT_ANCHOR_RADIUS`, `WINDOWS_ARRAY_CONTRACT`;
+`src/file-content/preview.ts` — `fmtReadPreview`, `emptyFilePreview`, `fmtRows`). This is a
+**targeted port outside the absorbed cursor**: the cursor stays
+`0b1934ccd39dbabcb97ea9957e84b08d730391e7`, and no range is claimed.
+
+| Ticket    | Subject                                                                                                                        | Downstream commits |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------ |
+| #320 (T1) | anchor-centred `around_anchor` windows end to end (admission, lease resolution, merge-after-resolution, leading warning block) | this lane          |
+| #321 (T2) | `mode: "served" \| "verbatim"` end to end (hashless render, serve/drift gate, card from `shown`)                               | this lane          |
+| #322 (T3) | docs ledger: ADR-0064, ADR-0029 amendment, divergence D-11/D-18/D-24/D-36, this record, READMEs, CHANGELOG                     | this section       |
+
+**What ports.** Upstream's render `mode` and anchor-centred windows, adapted to this host's flat
+`path` target and kept additions: top-level `offset`/`limit` paging, `encoding`, and ADR-0029's
+union merge (which now runs after anchor resolution). `verbatim` is hashless end to end — no
+allocator call, `served: []`, no retirement persistence, no drift clear — while `FileView.fullRead`
+stays mode-free and `read-and-serve` owns the `!verbatim` serve/drift gate. Anchor windows resolve
+through the shared read-only lease source (`src/lease-source.ts`, moved out of the private
+mutation engine) and warn once in request order when they miss, never failing the call. Window
+defaults are upstream's (limit 50, radius 10) and the sixteen-window cap counts both kinds; the
+item union is an exact two-branch `oneOf` (host hardening over upstream's all-optional offset
+branch). The read card is built from the `shown` rows the page rendered, so served-mode rows stay
+byte-identical.
+
+**Declined.** `outline` mode and the read-expansion AST `SpanProvider` seam (divergence D-18),
+the selection-range note, bash views and page chrome (all upstream-only); cross-file `files[]`
+(removed upstream in ADR-0041); any `encoding`/codec change; a resolution-time lease-expiry
+predicate (not on this tree — read reuses the edit gate).
+
+**ADR.** New [ADR-0064](adr/0064-read-payload-mode-and-anchor-windows.md) records D1–D10
+and the module seam; [ADR-0029](adr/0029-windowed-read-projection.md) is amended for
+merge-after-resolution and warning placement.
+
+**Gate.** `pnpm run verify && pnpm run build` exit 0 at each ticket boundary; T3 is docs-only and
+checks `python3 scripts/changelog-gate.py ticket` exit 0 (the ledger entry stays unattributed
+in-lane; `pr-land` stamps `(#PR)`). No `.lane/` change, no commit in-lane.
+
+Cursor UNCHANGED (`0b1934c`).
+
 ## Checkpoint history & targeted-port ledger (archived from `AGENTS.md`)
 
 Moved out of `AGENTS.md` on 2026-12-03 so turn-0 context stays lean; `AGENTS.md` keeps the live cursor SHA (`0b1934ccd39dbabcb97ea9957e84b08d730391e7`) and sync procedure, while this section preserves every prior checkpoint and targeted port verbatim.

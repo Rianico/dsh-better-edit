@@ -15,9 +15,9 @@ import { READ_DESCRIPTION } from "./prompts.js";
 import { normalizeEncoding, SUPPORTED_ENCODINGS_LABEL } from "./encoding.js";
 import { DomainError } from "./domain-errors.js";
 import { MAX_READ_WINDOWS } from "./file-view.js";
+import { ANCHOR_LEN } from "./hashline/geometry.js";
 import { MAX_READ_LINE_BYTES } from "./constants.js";
 import { buildReadPresentation, capReadLine, langForPath } from "./presentation-meta.js";
-import { visLines } from "./utils.js";
 
 import type { FileIO } from "./fs-bridge.js";
 import { renderTextWarning } from "./render-text-warning.js";
@@ -47,28 +47,52 @@ export function buildReadTool(io: FileIO) {
       },
       windows: {
         type: "array",
-        description: `Optional array of up to ${MAX_READ_WINDOWS} line windows to read in a single turn; every window's rows are served, so anchors from all of them are usable in one edit; overlapping windows merge into the union of their line ranges (one section per merged run), while disjoint windows keep a section each`,
+        description: `Optional array of up to ${MAX_READ_WINDOWS} windows to read in a single turn; a window is a line range { offset, limit? } (limit defaults to 50) or an anchor-centred range { around_anchor, radius? } (radius defaults to 10) around an anchor this session served for this file; overlapping windows merge into the union of their line ranges (one section per merged run), while disjoint windows keep a section each`,
         items: {
-          type: "object",
-          additionalProperties: false,
-          properties: {
-            offset: {
-              type: "number",
-              required: true,
-              description: "Line number to start reading from (1-indexed)",
+          oneOf: [
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                offset: {
+                  type: "number",
+                  required: true,
+                  description: "Line number to start reading from (1-indexed)",
+                },
+                limit: {
+                  type: "number",
+                  description: "Maximum number of lines to read (defaults to 50)",
+                },
+              },
             },
-            limit: {
-              type: "number",
-              required: true,
-              description: "Maximum number of lines to read",
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                around_anchor: {
+                  type: "string",
+                  required: true,
+                  description: `Bare ${ANCHOR_LEN}-char anchor this session served for this file`,
+                },
+                radius: {
+                  type: "number",
+                  description: "Lines before and after the anchor's current line (defaults to 10)",
+                },
+              },
             },
-          },
+          ],
         },
       },
       encoding: {
         type: "string",
         description:
           "Text encoding for Reopen with Encoding (e.g. gbk, shift_jis, windows-1251). Case-insensitive.",
+      },
+      mode: {
+        type: "string",
+        enum: ["served", "verbatim"],
+        description:
+          'Render mode: "served" (default) shows anchored HASH│ rows and records them as served; "verbatim" shows plain text, allocates no anchors and records nothing',
       },
     },
     output: {
@@ -132,7 +156,7 @@ export function buildReadTool(io: FileIO) {
         assertReadRequest(canonical);
         const rawPath = canonical.path;
 
-        const { text, absolutePath, warning, served, normalized, totalLines } = await readAndServe(
+        const { text, absolutePath, warning, shown, totalLines } = await readAndServe(
           io,
           rawPath,
           cwd,
@@ -142,19 +166,16 @@ export function buildReadTool(io: FileIO) {
             offset: canonical.offset,
             limit: canonical.limit,
             windows: canonical.windows,
+            mode: canonical.mode,
             encoding: encoding as string | undefined,
           },
         );
         await io.emitObserved(absolutePath, exec, signal);
 
-        const fileLines = visLines(normalized);
-        const lines = [...served]
-          .sort((a, b) => a.position - b.position)
-          .filter((row) => row.position < totalLines)
-          .map((row) => ({
-            number: row.position + 1,
-            text: capReadLine(fileLines[row.position] ?? "", MAX_READ_LINE_BYTES),
-          }));
+        const lines = shown.map((row) => ({
+          number: row.position + 1,
+          text: capReadLine(row.text, MAX_READ_LINE_BYTES),
+        }));
         const lang = langForPath(rawPath);
         const presentation = buildReadPresentation({
           label: rawPath,

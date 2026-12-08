@@ -101,3 +101,30 @@ Runs are contiguous, which is why no section builder changes: both derive
 - [ADR-0027](0027-single-projection-collapse-contract.md) — single-projection / source-of-truth vocabulary.
 - `src/file-view.ts` — `mergeWindowRuns`, `buildWindowedPreview`, `windowHeader`.
 - `test/tools/read-windows.test.ts` — the cells listed under Evidence.
+
+## Amendment (2026-12-08) — resolution before merge; leading warning block
+
+ADR-0064 adopts anchor-centred windows (`{ around_anchor, radius? }`) on the same read payload,
+which touches this record's projection contract in two places. The union rule above is unchanged;
+these clauses order the new window kind around it.
+
+1. **The merge runs after anchor resolution.** An anchor window resolves through the session's
+   served lease to a plain line window `[max(1, line − radius), min(totalLines, line + radius)]`
+   before `mergeWindowRuns` sees it. The merge therefore still folds an exhaustive list of line
+   intervals, and "one render, one serve" holds identically for line and anchor windows. A
+   zero-line file resolves the anchor as unresolved first, so no zero-limit interval is ever
+   carved out for the merge.
+2. **Anchor-miss warnings are one leading block.** Each unresolved anchor window emits
+   `[Window warning: Anchor '<a>' not found; window omitted]` in request order, and the whole
+   block renders before every section — it never interleaves runs. This refines §4: the past-EOF
+   message keeps its caller-slot position and still orders sections without splitting a run.
+3. **All-missed renders warnings only.** When the request named windows and every one of them was
+   an unresolved anchor, the page is the warning block — no refusal and no past-EOF text. §1's
+   fallback to the flat `offset`/`limit` contract stays owned by `windows: []`/absent.
+4. **A named window is a window.** `windows: []` and absent `windows` continue to mean "no
+   windows" (the full-read fallback, §1); a non-empty request whose windows all miss does not
+   fall back, because the caller asked for windows and the honest answer is why they were
+   omitted.
+
+Evidence lives in `test/tools/read-anchor-windows.test.ts` (request-order warnings, mixed
+offset+anchor+past-EOF ordering, all-missed, union of a resolved anchor with a line window).

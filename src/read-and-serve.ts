@@ -23,9 +23,10 @@ import {
   loadServed,
   loadServedCanons,
 } from "./session-view.js";
-import { loadServedStore } from "./hash-store.js";
+import { loadHashStore, loadServedStore } from "./hash-store.js";
+import { makeLeaseSource } from "./lease-source.js";
 import type { FileIO } from "./fs-bridge.js";
-import type { ReadWindow } from "./file-view.js";
+import type { LeaseSpanSourceFactory, ReadMode, ShownRow, WireWindow } from "./file-view.js";
 import type { ServedRow } from "./hashline/anchor-pipeline.js";
 import type { LineEndingCounts } from "./edit-diff.js";
 
@@ -74,7 +75,12 @@ export interface ReadAndServeOptions {
    * FU-6 (port of pi-better-edit@2334352): disjoint ranges served in one call; wins over
    * offset/limit when non-empty, `[]` falls back to the plain (full-read) contract.
    */
-  windows?: ReadWindow[];
+  windows?: WireWindow[];
+  /**
+   * Render mode; absent means `served`. `verbatim` renders plain rows, allocates no anchors, records
+   * no served rows, persists no retirement and leaves reported drift alone.
+   */
+  mode?: ReadMode;
 }
 
 export interface ReadAndServeResult {
@@ -84,6 +90,8 @@ export interface ReadAndServeResult {
   text: string;
   /** The rows recorded as served (empty when nothing was shown). */
   served: ServedRow[];
+  /** The rows the page rendered — the card source in both modes. */
+  shown: ShownRow[];
   hadUtf8DecodeErrors: boolean;
   absolutePath: string;
   /** The normalized whole-file text the rendered rows were cut from. */
@@ -109,11 +117,23 @@ export async function readAndServe(
   options: ReadAndServeOptions,
 ): Promise<ReadAndServeResult> {
   const { sessionKey, signal } = options;
+  const verbatim = options.mode === "verbatim";
   abortIf(signal);
   const absolutePath = await io.resolve(rawPath, cwd, signal);
-  let retiredHashes = await loadRetiredAnchors(sessionKey, absolutePath);
-  const servedForNorm = await loadServed(sessionKey, absolutePath);
-  const servedCanons = await loadServedCanons(sessionKey, absolutePath);
+  const leaseSource: LeaseSpanSourceFactory = async (targetPath, normalized) => {
+    try {
+      const store = await loadHashStore();
+      return makeLeaseSource(store, sessionKey, targetPath, normalized);
+    } catch {
+      // HACK: no source means anchor windows warn instead of failing the read (ADR-0020 R2).
+      return undefined;
+    }
+  };
+  let retiredHashes = verbatim
+    ? new Set<string>()
+    : await loadRetiredAnchors(sessionKey, absolutePath);
+  const servedForNorm = verbatim ? [] : await loadServed(sessionKey, absolutePath);
+  const servedCanons = verbatim ? [] : await loadServedCanons(sessionKey, absolutePath);
   let previous: { content: string; hashes: string[]; removedHashes?: Set<string> } | undefined;
   if (servedForNorm.every((h) => h !== null)) {
     const filteredHashes: string[] = [];
@@ -147,6 +167,8 @@ export async function readAndServe(
       offset: options.offset,
       limit: options.limit,
       windows: options.windows,
+      leaseSource,
+      mode: options.mode,
       signal,
       reservedHashes: reservations.reservedHashes,
       retiredHashes: reservations.retiredHashes,
@@ -178,6 +200,8 @@ export async function readAndServe(
       offset: options.offset,
       limit: options.limit,
       windows: options.windows,
+      leaseSource,
+      mode: options.mode,
       signal,
       reservedHashes: reservations.reservedHashes,
       retiredHashes: reservations.retiredHashes,
@@ -205,7 +229,7 @@ export async function readAndServe(
       },
     );
   }
-  if (view.fullRead) await clearDriftReported(sessionKey, view.absolutePath);
+  if (view.fullRead && !verbatim) await clearDriftReported(sessionKey, view.absolutePath);
   const autoFooter = getAutoGuessFooter(view.absolutePath) ?? "";
   const autoWarning = autoFooter || undefined;
   const warning = promotionWarning
@@ -220,6 +244,7 @@ export async function readAndServe(
   return {
     text,
     served: view.served,
+    shown: view.shown,
     hadUtf8DecodeErrors: view.hadUtf8DecodeErrors,
     absolutePath: view.absolutePath,
     normalized: view.normalized,

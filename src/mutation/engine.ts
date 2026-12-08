@@ -12,7 +12,8 @@
  */
 
 import type { FileIO } from "../fs-bridge.js";
-import { loadHashStore, type HashStore, type InternalHashStore } from "../hash-store.js";
+import { loadHashStore, type HashStore } from "../hash-store.js";
+import { identityPositions, leaseSourceFrom, makeLeaseSource } from "../lease-source.js";
 import type { LineEnding } from "../edit-diff.js";
 import {
   changedTerminatorCount,
@@ -21,7 +22,6 @@ import {
   terminatorKindsUsed,
 } from "../eol-config.js";
 import { normFromText } from "../file-view.js";
-import { isCurrentSnapshotEpoch } from "../snapshot-store/epoch.js";
 import { scanDrift, loadServed, loadServedCanons, loadRetiredAnchors } from "../session-view.js";
 import { applyEdit, resEdit, type HEdit, type NEdit } from "../hashline/anchor-pipeline.js";
 import type { LeaseSpanSource } from "../hashline/served-evidence.js";
@@ -812,97 +812,6 @@ function collectFailure(index: number, error: DomainError, frames?: BufferFrames
     }
   }
   return { index, error };
-}
-/** The `makeDomainStore` object behind the narrowed `HashStore` view. */
-function internalStore(store: HashStore): InternalHashStore {
-  // SAFETY: `loadHashStore` and `options.store` return the `makeDomainStore` object, which
-  return store as unknown as InternalHashStore;
-}
-
-const IDENTITY_DEGRADE_REPORT_CAP = 256;
-const identityDegradeReported = new Map<string, true>();
-
-/** The single report owner for the identity-read degrade: one warn per `absolutePath`. */
-function reportIdentityDegrade(absolutePath: string, cause: unknown): void {
-  try {
-    if (identityDegradeReported.has(absolutePath)) return;
-    if (identityDegradeReported.size >= IDENTITY_DEGRADE_REPORT_CAP) {
-      const oldest = identityDegradeReported.keys().next();
-      if (oldest.done !== true) identityDegradeReported.delete(oldest.value);
-    }
-    identityDegradeReported.set(absolutePath, true);
-    console.warn(
-      `dsh-better-edit: line-identity read failed for ${absolutePath} (${String(cause)}) — the ` +
-        `edit proceeds under the unconditional position check.`,
-    );
-  } catch {
-    // HACK: observability only — a broken diagnostic sink must never fail the caller.
-  }
-}
-
-/**
- * The `line_id` -> line-number map for one buffer, or undefined when the store read throws.
- * `undefined` means "no source": the unconditional position check keeps guarding the edit, never a
- * weaker check. The throw is reported once per file (KEEL K-1) — the fail-open stays, the silence
- * goes. `positionsByIdentity` itself writes nothing.
- */
-function identityPositions(
-  store: HashStore,
-  absolutePath: string,
-  content: string,
-): Map<number, number> | undefined {
-  try {
-    return internalStore(store).positionsByIdentity(absolutePath, content);
-  } catch (cause) {
-    reportIdentityDegrade(absolutePath, cause);
-    return undefined;
-  }
-}
-
-/** The lease lookups over an already-resolved identity map. Nothing here writes. */
-function leaseSourceFrom(
-  store: HashStore,
-  sessionKey: string,
-  absolutePath: string,
-  positions: Map<number, number>,
-): LeaseSpanSource {
-  const internal = internalStore(store);
-  return {
-    leaseFor: (anchor) => {
-      const lease = internal.leaseFor(sessionKey, absolutePath, anchor);
-      if (lease === undefined) return undefined;
-      if (!isCurrentSnapshotEpoch(lease.snapshotHash)) return undefined;
-      return {
-        lineId: lease.lineId,
-        servedLineNumber: lease.lineNumber,
-        servedSnapshotHash: lease.snapshotHash,
-        retiredAt: lease.retiredAt,
-      };
-    },
-    rebasedLineOf: (lineId) => positions.get(lineId),
-    anchorHomes: (anchor) => internal.leaseHomes(sessionKey, absolutePath, anchor),
-  };
-}
-
-/**
- * The read-only lease-identity source for one buffer, or undefined when it cannot be built.
- *
- * Leases come from `served_leases`; the `line_id` -> current-line map comes from the store's
- * `positionsByIdentity` over the buffer the edit is applied to. Nothing is written: the edit path
- * never re-stamps a lease and never retires one.
- *
- * For a buffer that is not a committed snapshot — batch item k > 0 — the caller passes the map it
- * already advanced (`leaseSourceFrom` + `spliceWorkingBufferIds`) rather than re-deriving it here.
- */
-export function makeLeaseSource(
-  store: HashStore,
-  sessionKey: string,
-  absolutePath: string,
-  content: string,
-): LeaseSpanSource | undefined {
-  const positions = identityPositions(store, absolutePath, content);
-  if (positions === undefined) return undefined;
-  return leaseSourceFrom(store, sessionKey, absolutePath, positions);
 }
 
 /**
