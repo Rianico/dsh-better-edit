@@ -13,7 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
-* **read:** accept upstream's read payload members this host can honour — `mode: "served" | "verbatim"` (verbatim renders plain rows, allocates no anchors, records no served rows and leaves reported drift alone) and `around_anchor` windows resolved through the session's served lease, centred on the anchor's current line and clamped to the file, with `limit`/`radius` defaulting to 50/10; an unresolved anchor omits only its window and warns once in request order, the union merge still runs after resolution, and `outline` is not advertised (ADR-0064, ADR-0029 amendment).
+* **read:** accept upstream's read payload members this host can honour — `mode: "served" | "verbatim"` (verbatim renders plain rows, allocates no anchors, records no served rows and leaves reported drift alone) and `around_anchor` windows resolved through the session's served lease, centred on the anchor's current line and clamped to the file, with `limit`/`radius` defaulting to 50/10; an unresolved anchor omits only its window and warns once in request order, the union merge still runs after resolution, and `outline` is not advertised (ADR-0064, ADR-0029 amendment). (#331)
 
 ### Bug Fixes
 
