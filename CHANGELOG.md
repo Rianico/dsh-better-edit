@@ -13,7 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
-* **anchors:** start a taken base's probe at that base's own stride-chain position instead of a per-run cursor that began at index 0, so a fresh line can no longer be served the alphabet's first spelling (`AAAA`) when its base is carried; `lineHashesAligned`, `lineHashesPure` and `mapStableHashes` share the per-base cursor, and uniqueness, stride and pairing are unchanged.
+* **anchors:** start a taken base's probe at that base's own stride-chain position instead of a per-run cursor that began at index 0, so a fresh line can no longer be served the alphabet's first spelling (`AAAA`) when its base is carried; `lineHashesAligned`, `lineHashesPure` and `mapStableHashes` share the per-base cursor, and uniqueness, stride and pairing are unchanged. (#332)
 
 * **tooling:** run `vitest` and `@vitest/coverage-v8` at one version (the tool itself refused the mixed pair as unsupported), take the arch suite off the 5 s unit-test default measured at 5.1-6.4 s on a loaded runner, add `scripts/flake-probe.sh` for a load-only repro, and make the two anchor/row goldens name the store, epoch and pairing decision when they break. No served message and no coverage threshold changes. (#328)
 
