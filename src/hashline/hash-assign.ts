@@ -270,20 +270,30 @@ function getCanon(cache: Map<string, string>, line: string): string {
   cache.set(line, v);
   return v;
 }
-function assignHash(used: Uint32Array, baseIdx: number, hint: { value: number }): string {
+/**
+ * `probeCursors` remembers, per base index, where that base's own stride walk stopped, so a
+ * repeated base skips the chain it already filled instead of rescanning it from the base.
+ *
+ * WHY per base and not one cursor per run: a shared cursor starts at zero, so the first collision
+ * of a run used to probe from index 0 and serve `AAAA` — a spelling unrelated to the line's bytes,
+ * and under the stride's periodicity a `max(cursor, base)` clamp rescans a base's chain once the
+ * cursor wraps, which is quadratic (#327). Keyed by base, the walk starts at that base's own chain
+ * position and stays O(1) amortized.
+ */
+function assignHash(used: Uint32Array, baseIdx: number, probeCursors: Map<number, number>): string {
   if (!isSlotUsed(used, baseIdx)) {
     markSlot(used, baseIdx);
-    hint.value = baseIdx + HASH_PROBE_STRIDE;
     return hashAt(baseIdx);
   }
-  const nextIdx = findFreeSlot(HASH_SPACE, HASH_PROBE_STRIDE, used, hint.value);
+  const start = probeCursors.get(baseIdx) ?? baseIdx;
+  const nextIdx = findFreeSlot(HASH_SPACE, HASH_PROBE_STRIDE, used, start);
   if (nextIdx === undefined) {
     throw new Error(
       `Anchor space exhausted — probing failed over ${MAX_HASH_LINES} slots (reserved full).`,
     );
   }
   markSlot(used, nextIdx);
-  hint.value = nextIdx + HASH_PROBE_STRIDE;
+  probeCursors.set(baseIdx, nextIdx + HASH_PROBE_STRIDE);
   return hashAt(nextIdx);
 }
 export function lineHashesPure(
@@ -297,11 +307,11 @@ export function lineHashesPure(
   const hashes = new Array<string>(lines.length);
   const used = newOccupancy();
   for (const hash of reservedHashes) markHashUsed(used, hash);
-  const hint = { value: 0 };
+  const probeCursors = new Map<number, number>();
   try {
     for (let i = 0; i < lines.length; i++) {
       const baseIdx = lineBaseIndex(lines[i]!, seed);
-      const h = assignHash(used, baseIdx, hint);
+      const h = assignHash(used, baseIdx, probeCursors);
       hashes[i] = h;
     }
   } catch (e: unknown) {
@@ -341,7 +351,7 @@ export function lineHashesAligned(
   const used = newOccupancy();
   for (const hash of blocked) markHashUsed(used, hash);
   for (const anchor of carried.values()) markHashUsed(used, anchor);
-  const hint = { value: 0 };
+  const probeCursors = new Map<number, number>();
   try {
     for (let i = 0; i < lines.length; i++) {
       const carriedHash = carried.get(i + 1);
@@ -350,7 +360,7 @@ export function lineHashesAligned(
         continue;
       }
       const baseIdx = lineBaseIndex(lines[i]!, seed);
-      hashes[i] = assignHash(used, baseIdx, hint);
+      hashes[i] = assignHash(used, baseIdx, probeCursors);
     }
   } catch (e: unknown) {
     if (e instanceof AnchorSpaceExhaustedError) throw e;
@@ -410,7 +420,7 @@ export function mapStableHashes(
   const newLines = splitLines(newContent);
   const newHashes = new Array<string>(newLines.length);
   const used = newOccupancy();
-  const hint = { value: 0 };
+  const probeCursors = new Map<number, number>();
   const canonCache = new Map<string, string>();
   const removed = removedHashes ?? new Set<string>();
   const blocked = new Set(reservedHashes);
@@ -449,13 +459,6 @@ export function mapStableHashes(
     if (list) list.push(i);
     else newByContent.set(key, [i]);
   }
-  const markUsed = (hash: string): void => {
-    const idx = hashToIndex(hash);
-    if (idx >= 0) {
-      markSlot(used, idx);
-      if (idx + HASH_PROBE_STRIDE > hint.value) hint.value = idx + HASH_PROBE_STRIDE;
-    }
-  };
   for (const entry of survivors) {
     const candidates = newByContent.get(getCanon(canonCache, oldLines[entry.index]!));
     if (!candidates || candidates.length === 0) continue;
@@ -464,13 +467,13 @@ export function mapStableHashes(
     if (pos < 0) continue;
     const newIdx = candidates.splice(pos, 1)[0]!;
     newHashes[newIdx] = entry.hash;
-    markUsed(entry.hash);
+    markHashUsed(used, entry.hash);
   }
   try {
     for (let i = 0; i < newLines.length; i++) {
       if (newHashes[i]) continue;
       const baseIdx = lineBaseIndex(newLines[i]!, seed);
-      const h = assignHash(used, baseIdx, hint);
+      const h = assignHash(used, baseIdx, probeCursors);
       newHashes[i] = h;
     }
   } catch (e: unknown) {
