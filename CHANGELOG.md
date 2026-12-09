@@ -26,6 +26,10 @@ All notable changes to this project will be documented in this file.
 
 * **read:** stop `E_LARGE_FILE` carrying another arm's remedy — a `read` refusal names the read limit and the one-anchor-per-line capability, pointing at a non-line-based reader, while `edit` keeps "use write"; the allocator's `hash-space` arm is tool-blind and the context-free default names no arm. No cap change. (#319)
 
+### Documentation
+
+* **read:** teach the adopted read payload in the model-facing surfaces — `READ_DESCRIPTION` and the seeded `read.md` now state `mode: "served" | "verbatim"`, line and `around_anchor` windows with their 50/10 defaults and the anchor-miss warning, and name `outline` as unsupported; the glossary gains the render-mode/window terms and the host-only design notes cover resolution-before-merge and the hashless verbatim projection. Guidance and docs only; no payload change. (#333)
+
 ## [1.5.2] - 2026-12-07
 
 ### Bug Fixes
