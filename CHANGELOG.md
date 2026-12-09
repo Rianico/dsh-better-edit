@@ -28,7 +28,7 @@ All notable changes to this project will be documented in this file.
 
 ### Documentation
 
-* **read:** teach the adopted read payload in the model-facing surfaces — `READ_DESCRIPTION` and the seeded `read.md` now state `mode: "served" | "verbatim"`, line and `around_anchor` windows with their 50/10 defaults and the anchor-miss warning, and name `outline` as unsupported; the glossary gains the render-mode/window terms and the host-only design notes cover resolution-before-merge and the hashless verbatim projection. Guidance and docs only; no payload change.
+* **read:** teach the adopted read payload in the model-facing surfaces — `READ_DESCRIPTION` and the seeded `read.md` now state `mode: "served" | "verbatim"`, line and `around_anchor` windows with their 50/10 defaults and the anchor-miss warning, and name `outline` as unsupported; the glossary gains the render-mode/window terms and the host-only design notes cover resolution-before-merge and the hashless verbatim projection. Guidance and docs only; no payload change. (#333)
 
 ## [1.5.2] - 2026-12-07
 
