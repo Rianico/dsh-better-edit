@@ -17,6 +17,7 @@ const READ_HISTORY: readonly string[] = [
   "db5610063ac32cabe64cd50db50e98df6198b25e9e0a95924edb99a57ca7d9a3",
   "26af6f4e56e2bdecdbe840355753fd11d11e87288d1aa492b69e25bcc758066c",
   "6ef12232f2c060412eff4c0702d842efc8b79c610158dacc51eafc5cfac905bb",
+  "aad5701eda51f72d76309d3fcb8f551a86fd5e18bd10d5bd2a59f5b3d036f866",
 ];
 
 const EDIT_HISTORY: readonly string[] = [

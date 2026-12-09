@@ -65,6 +65,17 @@ session. The agent must use only the named tools.
 
    Pass: `2 of 2 edit(s) applied`, one undo reverts both, file back to `ALPHA`/`beta`/`gamma`.
 
+4. **Verbatim read + anchor window**
+
+   > On …/notes.txt call read with mode "verbatim" and report the exact output. Then call read with
+   > mode "served", copy one row's 4-character anchor, and call read again with windows
+   > [{ around_anchor: "<that anchor>", radius: 1 }]. Then call read with windows
+   > [{ around_anchor: "0000" }]. Use only read; do not edit.
+
+   Pass: the verbatim output is plain text with no `HASH│` rows; the anchor window returns the
+   centred rows with `HASH│` rows; the unknown anchor returns `[Window warning: Anchor '0000' not
+found; window omitted]` and the call still succeeds. A verbatim card renders in the toolview.
+
 Expand both disclosure levels (turn process, then the step group) before reading the cards. The
 pass conditions are DOM markers, not prose:
 

@@ -283,18 +283,27 @@ ADR-0021, ADR-0026, `docs/specs/issue-24-store-tenancy.md`.
 **Problem.** A model often needs two distant ranges in one turn. Serving them as separate reads
 costs a round trip; serving them as separate sections must not double-serve overlapping lines.
 
-**Design.** `windows: [{offset, limit}]` accepts up to 16 ranges. Every window's rows are served,
-so anchors from all of them work in one `edit`. Overlapping windows merge into the union of their
-line ranges and render as one section; disjoint windows keep one section each.
+**Design.** `windows` accepts up to 16 ranges: line ranges `{ offset, limit? }` (`limit` defaults 50)
+and anchor ranges `{ around_anchor, radius? }` (`radius` defaults 10). Every window's rows are served,
+so anchors from all of them work in one `edit`. An anchor window resolves through the session's
+read-only lease source to the anchor's current line, centres `line ± radius`, and clamps to the file;
+a miss (never served, retired, foreign, stale epoch, empty file) omits only that window with one
+warning in request order. After resolution, overlapping windows merge into the union of their line
+ranges and render as one section; disjoint windows keep one section each. Anchor-miss warnings are
+one leading block; a past-EOF window keeps its caller-slot message.
 
 **Invariants.**
 
+- Resolution runs before the merge, so a resolved anchor window is a plain line range and no
+  zero-limit interval can reach the union.
 - Merge happens on line ranges before assignment, so an overlapping line is served once.
-- The window cap is 16 and is enforced in `normWindows` (the dsh value schema has no `maxItems`).
-- A read with no requested windows keeps the plain full-read contract.
+- The window cap is 16 across mixed kinds and is enforced in admission (the dsh value schema
+  carries no bounds).
+- A read with no requested windows keeps the plain full-read contract; `[]` also means none.
+- A miss is a warning, never a refusal.
 
-**Evidence.** `src/file-view.ts` (`MAX_READ_WINDOWS`, `normWindows`), `src/tool-read.ts`,
-ADR-0029.
+**Evidence.** `src/file-view.ts` (`MAX_READ_WINDOWS`, `admitWindows`, `resolveWindows`,
+`mergeWindowRuns`), `src/lease-source.ts`, `src/tool-read.ts`, ADR-0029, ADR-0064.
 
 ### U-14 Rejection rows are a fresh read
 
@@ -406,6 +415,29 @@ runs before the host gate and inside `execute` only.
 
 **Upstream has no equivalent.** The compiled pre-body argument gate and its required-root array are
 dsh seam; upstream validates inside the tool, so this fail-fast split is host-only.
+
+### U-19 Verbatim read projection
+
+**Problem.** A caller reading a document, skill, or config file only wants text. The anchored read
+still allocates a hash per line, prefixes every row, and records served evidence, so a read-only
+task pays anchor space and leaves edit evidence for a file it never intends to edit.
+
+**Design.** `mode: "verbatim"` renders plain rows: `normFromText` takes a hashless branch (no
+`lineHashes`, no reservation, no retirement), the preview sizes rows without the anchor prefix, and
+the read-and-serve seam records no served rows, persists no retirement, and clears no drift. The
+`fullRead` verdict stays a function of the request shape and truncation (ADR-0035); the serve and
+drift gates read the mode. Paging, windows, the union merge, the line cap, the per-line byte cap and
+truncation behave as in served mode. Empty files and a lone blank line render distinct markers.
+
+**Invariants.**
+
+- Verbatim allocates no anchors and writes no served, lease, snapshot or drift state.
+- `fullRead` stays mode-free; the mode gates the side effects, not the verdict.
+- Verbatim rows still count against the same line and byte budgets, with prefix-free sizes.
+- `outline` is not advertised; the mode union is `served | verbatim`.
+
+**Evidence.** `src/file-view.ts` (`normFromText` hashless branch, `fmtLines`, `shownOf`),
+`src/read-and-serve.ts`, `src/tool-read.ts`, ADR-0064, `test/tools/read-verbatim.test.ts`.
 
 ## 8. Undo
 

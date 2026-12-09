@@ -243,6 +243,28 @@ _Avoid_: smart merge, auto-trim
 Auto-spliced `replacement_text` edge when it equaled an adjacent file line — `trailingDups`/`leadingDups` (byte `===`, 1-line) and `firstNewAfterDups`/`lastNewBeforeDups` (`canon()` + `sectionIsUnique`). Removed — tool is now pure `range = [remove_from, remove_to]` by hash, `replacement = exact replacement_text`; a duplicate stays as a loud duplicate the model fixes next turn (see ADR-0007).
 _Avoid_: boundaryDups
 
+### Read payload
+
+**render mode**:
+`read`'s output policy for one call: `served` (default) returns anchored `HASH│content` rows and records them as served; `verbatim` returns plain rows, allocates no anchors, records nothing as served, persists no retirement, and leaves reported drift alone. `outline` is upstream-only and not advertised (ADR-0064).
+_Avoid_: read mode (ambiguous with the edit `mode: general|literal`)
+
+**verbatim read**:
+`read({ mode: "verbatim" })` — the file as plain text with no `HASH│` prefix. Paging, windows, the union merge, the line cap, the per-line byte cap and truncation behave as in served mode, with row sizes computed without the anchor prefix; page chrome is absent, so the read card renders the same rows.
+_Avoid_: plain read (the retired `read_skill` name), hashless read (the implementation property, not the mode)
+
+**window**:
+One requested range in a `read` call's `windows` array: `{ offset, limit? }` (limit defaults 50) or `{ around_anchor, radius? }` (radius defaults 10). At most 16 windows across both kinds; a non-empty array wins over top-level `offset`/`limit`, and `[]` means no windows.
+_Avoid_: range (the edit's resolved span uses "range")
+
+**anchor window**:
+A `windows` entry that names a served anchor instead of line numbers. It resolves through the session's read-only lease source (current epoch, not retired, live coordinate), centres `line ± radius` on the anchor's current line, and clamps to the file. A miss — never served, retired, foreign file, stale epoch, empty file — omits only that window and emits one `[Window warning: Anchor '<a>' not found; window omitted]` in request order; the rest of the call proceeds.
+_Avoid_: anchor range (a range between two anchors is the edit's `anchor_from`/`anchor_to`)
+
+**window union**:
+ADR-0029's merge: after anchor resolution, the requested intervals fold into maximal contiguous runs, so an overlapping line renders and is served exactly once; touching intervals coalesce, disjoint runs keep one section each in caller order. Anchor-miss warnings are one leading block; a past-EOF window keeps its caller-slot message and never splits a run. The merge is per call only — a re-read renders and re-serves.
+_Avoid_: dedupe (the served mirror's old behaviour), spans (reserved for edit)
+
 ### Workspace
 
 **Working directory**:
