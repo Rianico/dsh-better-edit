@@ -486,13 +486,13 @@ and emits `fs/observed`, but never records served state, so it cannot authorize 
 
 These are host-boundary decisions, not missing work. Revisit only with a new ADR.
 
-| Upstream capability      | Why it has no carrier here                                                                                                                          |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bash view interception   | dsh owns the `bash` tool; this plugin shadows only file tools and a write hook. Intercepting bash would need a host event this plugin does not own. |
-| Search hook              | Same boundary: dsh's search surface is not this plugin's tool.                                                                                      |
-| pi-lens IO bridge        | pi-lens is a pi extension; dsh has no equivalent bridge service here.                                                                               |
-| TUI preview / presenter  | The plugin does not own the TUI presenter; the Web client is served separately through the keyed `tool.call.toolview` slot (ADR-0059).              |
-| Read expansion providers | Would require an AST/symbol service in dsh; not present in the pinned host surface.                                                                 |
+| Upstream capability      | Why it has no carrier here                                                                                                                                                                                       |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bash view interception   | dsh owns the `bash` tool; this plugin shadows only file tools and a write hook. Intercepting bash would need a host event this plugin does not own.                                                              |
+| Search hook              | Same boundary: dsh's search surface is not this plugin's tool.                                                                                                                                                   |
+| pi-lens IO bridge        | pi-lens is a pi extension; dsh has no equivalent bridge service here.                                                                                                                                            |
+| TUI preview / presenter  | The plugin does not own the TUI presenter; the Web client is served separately through the keyed `tool.call.toolview` slot (ADR-0059).                                                                           |
+| Read expansion providers | The provider seam is adopted (ADR-0065 decisions 8-9: AST/Markdown/paragraph providers, optional `web-tree-sitter`, pinned lazy grammars). Residual boundary: bash-view interception and an LSP source stay out. |
 
 ## 11. Maintenance rules
 

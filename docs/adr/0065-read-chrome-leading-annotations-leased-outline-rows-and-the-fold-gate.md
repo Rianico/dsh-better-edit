@@ -75,9 +75,11 @@ outline. C was adopted.
    declaration rows live in the existing session-meta row, one column, each upsert naming only its
    own column. A multi-line replacement whose strict interior covers an unserved fold fails closed
    as `E_STALE_RANGE` with a fresh range. Single-line replacements and point insertions have no
-   interior and apply normally. A non-outline served read clears the record (the column goes NULL),
-   so a served read of the folded lines disarms it too; a full read clears it; the served mirror
-   also disarms a fold line that is already served. Unparsable data reads as no folds.
+   interior and apply normally. A non-outline served read that serves rows clears the record (the
+   column goes NULL), so a served read of the folded lines disarms it too; a zero-row page (past
+   EOF, an empty file) leaves the record, the conservative fail-closed choice. A full read clears
+   it; the served mirror also disarms a fold line that is already served. Unparsable data reads as
+   no folds.
 7. **Chrome is not evidence.** An annotation line carries no anchor and no lease, changes no served
    row, and is not counted in `N lines total`. Served-mode output is byte-identical when no
    annotation is due. The note is suppressed in `verbatim`, which exists to stay byte-faithful.

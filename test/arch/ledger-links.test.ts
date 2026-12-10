@@ -63,6 +63,9 @@ describe("ledger links — the outline/note port is recorded", () => {
     const design = read("docs/dsh-unique-design.md");
     expect(design).toContain("`served | verbatim | outline`");
     expect(design).not.toContain("`outline` is not advertised");
+    expect(design).not.toContain("Read expansion providers | Would require an AST/symbol service");
+    expect(design).toContain("The provider seam is adopted (ADR-0065 decisions");
+    expect(design).toContain("bash-view interception and an LSP source stay out");
 
     const metaAdr = read("docs/adr/0055-served-session-meta-owns-live-state.md");
     expect(metaAdr).toContain("Amended by [ADR-0065]");
@@ -72,7 +75,8 @@ describe("ledger links — the outline/note port is recorded", () => {
       "docs/adr/0065-read-chrome-leading-annotations-leased-outline-rows-and-the-fold-gate.md",
     );
     expect(chromeAdr).toContain("innermost level is the only fault");
-    expect(chromeAdr).toContain("non-outline served read clears the record");
+    expect(chromeAdr).toContain("non-outline served read that serves rows clears the record");
+    expect(chromeAdr).toContain("zero-row page");
   });
 
   it("READMEs advertise outline and drop the unsupported claim", () => {
