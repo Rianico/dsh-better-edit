@@ -1016,8 +1016,6 @@ export interface OutlineRequest {
   readonly ignoredCallerWindows: boolean;
   /** The path as the caller named it, so the banner and the card label agree. */
   readonly label: string;
-  /** Folded regions recorded by a previous outline; T4 owns the record, so T3 passes 0. */
-  readonly foldedRegions: number;
 }
 
 /** Whether the caller actually named windows; `undefined` and `[]` both mean none. */
@@ -1050,18 +1048,12 @@ async function outlineRequestFor(
       symbols.map((symbol) => symbol.line).filter((line) => Number.isInteger(line) && line >= 1),
     ),
   ].sort((left, right) => left - right);
-  return {
-    lines,
-    symbolCount: symbols.length,
-    ignoredCallerWindows,
-    label,
-    foldedRegions: outlineFoldRangesOf(lines).length,
-  };
+  return { lines, symbolCount: symbols.length, ignoredCallerWindows, label };
 }
 
 /** The one leading outline line; it replaces every per-row `=== Lines a-b of N ===` tick. */
-function outlineBanner(outline: OutlineRequest, totalLines: number): string {
-  return `◤ outline · ${outline.label} · ${outline.symbolCount} symbols in ${totalLines} lines · ${outline.foldedRegions} folded regions`;
+function outlineBanner(outline: OutlineRequest, totalLines: number, foldedRegions: number): string {
+  return `◤ outline · ${outline.label} · ${outline.symbolCount} symbols in ${totalLines} lines · ${foldedRegions} folded regions`;
 }
 
 /**
@@ -1116,7 +1108,8 @@ async function buildOutlinePage(
     if (!oversized.has(line)) served.push({ position: line - 1, hash: allHashes[line - 1]! });
   }
 
-  const banner = outlineBanner(outline, totalLines);
+  const foldedRegions = outlineFoldRangesOf(served.map((row) => row.position + 1)).length;
+  const banner = outlineBanner(outline, totalLines, foldedRegions);
   const page = [banner, ...rows.slice(0, shownRows)];
   if (truncation.truncated) {
     page.push(

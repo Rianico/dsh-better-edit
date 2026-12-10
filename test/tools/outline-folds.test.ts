@@ -6,6 +6,7 @@ import { buildReadTool, type ReadToolOptions } from "../../src/tool-read.js";
 import { initHasher } from "../../src/hashline/hash-assign.js";
 import { canonicalSync } from "../../src/paths.js";
 import { loadServedStore } from "../../src/hash-store.js";
+import { DEFAULT_MAX_LINES } from "../../src/file-view.js";
 import { loadOutlineFolds } from "../../src/session-view.js";
 import { withWorkspace } from "../../src/workspace-context.js";
 import type { SpanProvider } from "../../src/selection-note/provider-contract.js";
@@ -122,6 +123,32 @@ describe("outline folds: the record", () => {
         limit: 1,
       });
       expect(await foldsAt(cwd, path)).toEqual([]);
+    });
+  });
+
+  it("reports the same folded-region count the truncated record stores", async () => {
+    const declarations = DEFAULT_MAX_LINES + 100;
+    const lines = Array.from({ length: declarations * 2 }, (_, index) =>
+      index % 2 === 0 ? `const A${index / 2 + 1} = ${index / 2 + 1};` : "filler",
+    );
+    const symbols = Array.from({ length: declarations }, (_, index) => ({
+      line: index * 2 + 1,
+    }));
+    await withTempFile("many.ts", `${lines.join("\n")}\n`, async ({ cwd, path }) => {
+      const { text } = await reader({
+        spanProvider: {
+          enclosingChain: () => null,
+          outline: async () =>
+            symbols.map((symbol) => ({ name: "x", kind: "constant", ...symbol })),
+        } as unknown as SpanProvider,
+      })(cwd, { path: "many.ts", mode: "outline" });
+
+      const weird = /· (\d+) folded regions/.exec(text);
+      expect(weird).not.toBeNull();
+      const bannerCount = Number(weird![1]);
+      const stored = await foldsAt(cwd, path);
+      expect(bannerCount).toBe(stored.length);
+      expect(stored.length).toBe(DEFAULT_MAX_LINES - 1);
     });
   });
 

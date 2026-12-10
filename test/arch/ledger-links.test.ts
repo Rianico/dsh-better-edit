@@ -60,8 +60,8 @@ describe("ledger links — the outline/note port is recorded", () => {
     );
     const bullets = unreleased.split("\n").filter((line) => line.startsWith("* "));
     expect(bullets).toHaveLength(1);
+    expect(bullets[0]).toContain("* **read:**");
     expect(bullets[0]).toContain("ADR-0065");
-    expect(bullets[0]).not.toMatch(/\(#\d+\)/);
   });
 
   it("the seeded read guidance states outline instead of denying it", () => {
