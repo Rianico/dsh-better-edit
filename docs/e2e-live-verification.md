@@ -95,22 +95,27 @@ Expected views per session: `read`, `diff`, `read`, plus a `diff` whose text car
 card (`undo_last_edit`). Also confirm `--dump-config` lists the `# == dsh-better-edit` layer and the
 server log has no `did not activate` warning.
 
-## Latest run — 2026-12-07
+## Latest run — 2026-12-09 (v1.6.0, post-release)
 
 - Host `@deepseek-ai/dsh@0.2.1-rc.2`, `scripts/e2e-live.sh up` (fresh `web`-template profile,
-  plain `dsh plugin add`, no config row), `DeepSeek-V4.1-Flash` agent.
-- **Found:** v1.5.1 did not activate on a plain `dsh plugin add` (or any profile whose patch row has
-  no `config`): `ValidationError: invalid config: expected object, received undefined`. Cause:
-  `#310` exported a zod `Config`, and cordis validates a bundle `insert` row with `undefined`.
-  Confirmed in the published artifact (`dsh-better-edit@1.5.1/lib/tool-policy.js`).
-- **Fixed:** object-level default on `Config` plus a standard-schema regression test.
-- **Post-fix run:** `up` activated the row with no `did not activate` line and `--dump-config`
-  carried `# == dsh-better-edit`. Prompt 1 read `Mlbn│alpha` / `rCyo│beta` / `BwgS│gamma`, edited
-  `rCyo` → `P7z3│beta-edited`, confirmed on re-read, and undo restored `rCyo`. Prompt 2 refused the
-  stale `Mlbn` with `[E_STALE_ANCHOR]` and left `ALPHA` on disk. Prompt 3 applied `2 of 2` edits and
-  one undo reverted both. DOM: 6 visible `read`/`diff` cards plus one `diff` reading
-  `refused [E_STALE_ANCHOR]`, zero `.dsh-better-edit-toolview` fallbacks (the `undo_last_edit` row
-  is the host's default row), no console errors. `pnpm run verify` green.
+  plain `dsh plugin add`, no config row), `DeepSeek-V4.1-Flash` agent. Ran post-release against
+  the v1.6.0 tree (release workflow 48356406325 already green); `up` activated the row with no
+  `did not activate` line and `--dump-config` carried `# == dsh-better-edit`.
+- Prompt 1 read `Mlbn│alpha` / `rCyo│beta` / `BwgS│gamma`, edited `rCyo` → `beta-edited`,
+  confirmed on re-read, and undo restored `rCyo`; `notes.txt` byte-identical to the seed.
+- Prompt 2 edited `Mlbn` → `ALPHA`, then refused the stale `Mlbn` with
+  `[E_STALE_ANCHOR] ... Re-read for fresh anchors.` and left `ALPHA` on disk; the toolview
+  rendered an `Edit refused [E_STALE_ANCHOR]` row.
+- Prompt 3 applied `2 of 2` batched edits (`ALPHA` → `A1`, `beta` → `B1`) and one undo reverted
+  both, restoring the original anchors.
+- Prompt 4: verbatim read rendered plain line-numbered text with no `HASH│` rows; the anchor
+  window returned `=== Lines 1-2 of 3 ===` with `HASH│` rows; the unknown anchor returned
+  `[Window warning: Anchor '0000' not found; window omitted]` and still succeeded. DOM:
+  `read`/`read`/`read`/`generic` cards for the four reads (the warning-only result takes the
+  host default row, like `undo_last_edit`). `down` removed the profile and workspace.
+- Prior 2026-12-07 run found v1.5.1 failing to activate without a `config` row
+  (`ValidationError: invalid config: expected object, received undefined`, cause `#310`);
+  fixed with an object-level default on `Config` plus a standard-schema regression test.
 
 ## Limits
 
