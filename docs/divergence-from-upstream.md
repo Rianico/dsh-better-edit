@@ -106,7 +106,7 @@ fact: `SERVED_MAX_LINES = 200,000` lines, independent of the allocator's ceiling
 | ------------ | ---------------------------------------------------------------------- | -------------------------------------------------------------------------- | --------------- |
 | Target key   | `path` (only; unknown fields rejected)                                 | `file`                                                                     | `PLATFORM`      |
 | Paging       | Top-level `offset` + `limit`; `windows: [{offset,limit}]`              | `windows: [{offset,limit} \| {around_anchor,radius}]`; no top-level paging | `DESIGN`        |
-| Modes        | None                                                                   | `mode: "served" \| "verbatim" \| "outline"`                                | `UPSTREAM-ONLY` |
+| Modes        | `served` (default), `verbatim`, `outline` (leased declaration rows)    | `mode: "served" \| "verbatim" \| "outline"`                                | `ADAPTED-PORT`  |
 | Encoding     | `encoding` reopens bytes under a named codec                           | None                                                                       | `DESIGN`        |
 | Window cap   | 16, enforced in `normWindows` (dsh value-schema has no `maxItems`)     | 16, enforced in schema + admission + preview                               | `ADAPTED-PORT`  |
 | Window merge | Overlapping windows merge into the union; disjoint keep a section each | Windows are projected; no downstream-style merge contract                  | `DESIGN`        |
@@ -161,7 +161,7 @@ Downstream adds its own behaviors:
 | Encoding       | `autoGuessEncoding`, `normalizeToUtf8`, `allowEncodingMigration`, `supportedEncodings` | None                                               |
 | Undo retention | `undo_ttl_s` (default 7d, `-1` forever)                                                | Unconditional `SERVED_TTL_MS` delete               |
 | Janitor        | `storeMaxAgeS`, `storeMaxTotalBytes`                                                   | `janitor`, `janitorIntervalMs`, `janitorBatchSize` |
-| Read expansion | None                                                                                   | `read.selectionRange`                              |
+| Read expansion | top-level `selectionRange: true` (env `DSH_BETTER_EDIT_SELECTION_RANGE`); outline is independent of it | `read.selectionRange`                              |
 | Env prefix     | `DSH_BETTER_EDIT_`                                                                     | `PI_BETTER_EDIT_`                                  |
 
 Evidence: `src/store-config.ts` (`StoreConfigSchema`, `DEFAULT_CONFIG_YAML`),
@@ -181,7 +181,7 @@ Config ladder differences are behavioral, not cosmetic:
 
 | Aspect            | Downstream                                                                                                                                                         | Upstream                                                                                                                        | Class          |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| Schema version    | `HASH_STORE_VERSION = 11`                                                                                                                                          | `HASH_STORE_VERSION = 12`                                                                                                       | `DESIGN`       |
+| Schema version    | `HASH_STORE_VERSION = 12`                                                                                                                                          | `HASH_STORE_VERSION = 12`                                                                                                       | `DESIGN`       |
 | Tables            | `meta`, `snapshots` (legacy), `served` (legacy), `undo` (legacy), `file_undo`, `cut_intent`, `file_snapshots`, `line_lineage`, `line_id_counters`, `served_leases` | `meta`, `file_snapshots`, `line_lineage`, `line_id_counters`, `served_leases`, `served_session_meta`, `file_undo`, `cut_intent` | `DESIGN`       |
 | Tenancy           | `central` default (`runtime/<name>-<hash8>/`), `workspace` legacy, or absolute custom root; `.wsPath` sidecar detects hash collision                               | Two-root layout; state under `XDG_STATE_HOME`; retirement/adoption of old roots                                                 | `PLATFORM`     |
 | Vacuum            | LRU snapshot vacuum + central janitor (`storeMaxAgeS`, `storeMaxTotalBytes`)                                                                                       | Janitor lifecycle hooks + compaction settings                                                                                   | `ADAPTED-PORT` |
@@ -198,12 +198,12 @@ Note: downstream keeps the legacy `snapshots` and `undo` tables beside the linea
 
 ## 6. Capabilities only upstream has (no carrier here)
 
-These are not automatically defects. Each needs a decision before a port.
+These are not automatically defects. Each needs a decision before a port. Read expansion
+(`mode: "outline"` and the selection-range note) is **no longer** on this list: it is an
+adapted port under D-18/D-23 and ADR-0065; the bash-view half stays absent below.
 
 | Capability                     | What it does                                                                                                            | Evidence (upstream)                                                   | State here                          |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------------- |
-| Read expansion / outline       | `read` gains `mode: "outline"`, `around_anchor`, structural providers (TS, Go, Rust, Python, Markdown, paragraph, Bash) | `src/read-expansion/*`, `docs/adr/0016`, `0017`, `0008`               | Absent                              |
-| Selection-range note           | Read header names enclosing blocks instead of widening the read                                                         | `docs/adr/0012`, `0014`; `src/served-session/serve-render.ts`         | Absent                              |
 | Bash view interception         | `cat`/`head`/`tail`/`sed -n`/`grep`/`rg` stdout becomes served rows                                                     | `docs/adr/0006`, archive `0033`, `0039`, `0048`, `0049`; `src/bash-*` | Absent                              |
 | Search hook                    | Search results can be anchored and served                                                                               | `src/search-hook.ts`                                                  | Absent                              |
 | pi-lens integration            | IO bridge feeds pi-lens read-before-edit state; `/lens` command                                                         | `src/integrations/pi-lens/*`, archive `0038`                          | Absent                              |

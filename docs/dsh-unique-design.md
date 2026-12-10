@@ -434,7 +434,7 @@ truncation behave as in served mode. Empty files and a lone blank line render di
 - Verbatim allocates no anchors and writes no served, lease, snapshot or drift state.
 - `fullRead` stays mode-free; the mode gates the side effects, not the verdict.
 - Verbatim rows still count against the same line and byte budgets, with prefix-free sizes.
-- `outline` is not advertised; the mode union is `served | verbatim`.
+- `outline` is `served | verbatim | outline`; outline serves one leased single-line row per symbol declaration line under one `◤ outline` banner (no per-row tick, no note), ignores caller windows with one warning, records the folds between rows, and leaves bodies unserved (ADR-0065).
 
 **Evidence.** `src/file-view.ts` (`normFromText` hashless branch, `fmtLines`, `shownOf`),
 `src/read-and-serve.ts`, `src/tool-read.ts`, ADR-0064, `test/tools/read-verbatim.test.ts`.

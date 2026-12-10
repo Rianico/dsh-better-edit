@@ -155,8 +155,7 @@ describe("code note: failure posture keeps the exact window", () => {
       })(cwd, { path: "app.ts", offset: 2, limit: 1 });
       expect(noteOf(text)).toBeUndefined();
       expect(rowsOf(text)).toEqual(["  return 1;"]);
-      expect(onFault).toHaveBeenCalledTimes(1);
-      expect(String(onFault.mock.calls[0]![0])).toContain("runtime_absent");
+      expect(onFault).not.toHaveBeenCalled();
     });
   });
 
@@ -173,7 +172,7 @@ describe("code note: failure posture keeps the exact window", () => {
       })(cwd, { path: "app.ts", offset: 2, limit: 1 });
       expect(noteOf(text)).toBeUndefined();
       expect(rowsOf(text)).toEqual(["  return 1;"]);
-      expect(String(onFault.mock.calls[0]![0])).toContain("grammar_unavailable");
+      expect(onFault).not.toHaveBeenCalled();
     });
   });
 

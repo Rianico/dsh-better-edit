@@ -43,6 +43,38 @@ describe("ledger links — the outline/note port is recorded", () => {
     expect(row("D-17")).toContain("v12");
   });
 
+  it("the register, glossary and design docs carry the shipped read contract", () => {
+    const register = read("docs/divergence-from-upstream.md");
+    const line = (needle: string): string =>
+      register.split("\n").find((entry) => entry.includes(needle)) ?? "";
+    expect(register).toContain("`HASH_STORE_VERSION = 12`");
+    expect(register).not.toContain("`HASH_STORE_VERSION = 11`");
+    expect(line("| Modes ")).toContain("outline");
+    expect(line("| Modes ")).toContain("`ADAPTED-PORT`");
+    expect(line("| Read expansion |")).toContain("selectionRange: true");
+    expect(line("| Read expansion |")).toContain("DSH_BETTER_EDIT_SELECTION_RANGE");
+    expect(register).not.toContain("| Read expansion / outline");
+    expect(register).not.toContain("| Selection-range note           |");
+
+    const glossary = read("GLOSSARY.md");
+    expect(glossary).toContain("one leased single-line row per symbol declaration line");
+    expect(glossary).toContain("ADR-0065");
+
+    const design = read("docs/dsh-unique-design.md");
+    expect(design).toContain("`served | verbatim | outline`");
+    expect(design).not.toContain("`outline` is not advertised");
+
+    const metaAdr = read("docs/adr/0055-served-session-meta-owns-live-state.md");
+    expect(metaAdr).toContain("Amended by [ADR-0065]");
+    expect(metaAdr).toContain("outline_folds` now exists");
+
+    const chromeAdr = read(
+      "docs/adr/0065-read-chrome-leading-annotations-leased-outline-rows-and-the-fold-gate.md",
+    );
+    expect(chromeAdr).toContain("innermost level is the only fault");
+    expect(chromeAdr).toContain("non-outline served read clears the record");
+  });
+
   it("READMEs advertise outline and drop the unsupported claim", () => {
     for (const file of ["README.md", "README.zh.md"]) {
       const text = read(file);

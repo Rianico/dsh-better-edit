@@ -6,6 +6,11 @@ Date: 2026-11-25
 
 accepted (moves `HASH_STORE_VERSION` 8 → 9 with one forward copy step; amends [ADR-0016](0016-store-version-flap-guard.md)'s shell/version boundary and [ADR-0054](0054-snapshot-epoch-fence.md)'s sweep subject)
 
+Amended by [ADR-0065](0065-read-chrome-leading-annotations-leased-outline-rows-and-the-fold-gate.md)
+(spec #336, v12): `served_session_meta.outline_folds` now exists and carries the outline fold
+record; the decision body's "There is no `outline_folds` — downstream has no outline surface"
+sentence is superseded. The rest of this decision stands unchanged.
+
 ## Context
 
 ADR-0016 §Schema v7 already named `served_session_meta` as the per-session, per-file reported state, but v7 never used it. The live per-(session, path) facts — the served mirror (`hashes`), the reported dedup set, the retired set, the hazard cards and the canons — stayed on the v6 `served` shell, written through single-column `ON CONFLICT` upserts that re-created a shell row for every `reported`/`retired`/`canons`/`cards` write. The same store also kept a legacy `snapshots` adapter beside the v7 snapshot family and a dual-written `undo` mirror beside `file_undo`, so each read and write path had two owners and the pair rules had to keep both halves in step.

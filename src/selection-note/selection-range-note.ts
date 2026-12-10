@@ -36,17 +36,13 @@ export const NOTE_MARKER = "◤";
 const NOTE_MAX_LEVELS = 3;
 
 /**
- * Refusals that are faults rather than ordinary silence. A decline that answers "nothing encloses
- * this window" is the quiet case; a grammar, runtime, cold-start or malformed answer is a defect
- * the operator can act on, so only those are reported.
+ * Refusals that are faults rather than ordinary silence (ADR-0065 decision 3): only a thrown lookup
+ * or a malformed chain. A grammar that is cold, absent or unavailable, or a provider that declines,
+ * is the quiet case — a missing note is not evidence of a bug.
  */
 const LOGGED_REFUSALS: ReadonlySet<RefusalReason> = new Set<RefusalReason>([
   "provider_error",
   "invalid_answer",
-  "grammar_unavailable",
-  "runtime_absent",
-  "cold_grammar",
-  "not_text",
 ]);
 
 /** What a failed lookup owes the read path: the source to name, and the reason to report. */

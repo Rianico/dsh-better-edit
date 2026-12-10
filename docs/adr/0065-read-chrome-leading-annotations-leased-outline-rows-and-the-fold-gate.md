@@ -60,9 +60,10 @@ outline. C was adopted.
    removed, whitespace collapsed, length clamped) before it reaches the line.
 3. **Silence has four ordinary meanings and one fault.** No note means: the window covers the whole
    file; the window equals its innermost span exactly; nothing encloses the window's first line; or
-   the provider declined, was cold, or failed. A provider that threw or answered an invalid chain is
-   the only fault, and it is logged once per session, never surfaced in the read result. A missing
-   note is not evidence of a bug.
+   the provider declined, was cold, or failed. A provider that threw or answered an invalid
+   innermost level is the only fault; an invalid outer level trims to the valid innermost prefix and
+   is not a fault. The fault is logged once per session, never surfaced in the read result. A
+   missing note is not evidence of a bug.
 4. **Outline suppresses the note and opens with one banner.** The banner names mode, symbol count,
    total lines and folded-region count. Declaration rows follow with no per-row tick, because the
    rows are the map and a clause per row would restate it.
@@ -74,8 +75,9 @@ outline. C was adopted.
    declaration rows live in the existing session-meta row, one column, each upsert naming only its
    own column. A multi-line replacement whose strict interior covers an unserved fold fails closed
    as `E_STALE_RANGE` with a fresh range. Single-line replacements and point insertions have no
-   interior and apply normally. A served read of the folded lines disarms the record; a full read
-   clears it; unparsable data reads as no folds.
+   interior and apply normally. A non-outline served read clears the record (the column goes NULL),
+   so a served read of the folded lines disarms it too; a full read clears it; the served mirror
+   also disarms a fold line that is already served. Unparsable data reads as no folds.
 7. **Chrome is not evidence.** An annotation line carries no anchor and no lease, changes no served
    row, and is not counted in `N lines total`. Served-mode output is byte-identical when no
    annotation is due. The note is suppressed in `verbatim`, which exists to stay byte-faithful.
