@@ -54,7 +54,7 @@ outline. C was adopted.
    existing tick. The marker is `◤`; an anchor row is four alphanumerics plus `│`, so the two
    cannot be confused. A block with nothing to say carries no line.
 2. **The clause keeps upstream's grammar.** `in` when the innermost span contains the window's last
-   line, `starts in` otherwise; at most three levels, outermost first, joined by ` > `; the
+   line, `starts in` otherwise; at most three levels, outermost first, joined by `>` with a space on either side; the
    innermost span's 1-based extent follows after `·`. Kinds are the LSP 3.17 `SymbolKind` names
    plus the documented supplements. Every name is sanitized (brackets and control characters
    removed, whitespace collapsed, length clamped) before it reaches the line.
