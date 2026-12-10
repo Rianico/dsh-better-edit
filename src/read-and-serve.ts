@@ -81,8 +81,8 @@ export interface ReadAndServeOptions {
    */
   windows?: WireWindow[];
   /**
-   * Render mode; absent means `served`. `verbatim` renders plain rows, allocates no anchors, records
-   * no served rows, persists no retirement and leaves reported drift alone.
+   * Render mode; absent means `served`. `verbatim` renders plain rows and serves nothing; `outline`
+   * serves derived declaration rows and ignores caller windows.
    */
   mode?: ReadMode;
   /**

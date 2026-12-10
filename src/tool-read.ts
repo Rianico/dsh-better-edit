@@ -14,7 +14,7 @@ import { readAndServe } from "./read-and-serve.js";
 import { READ_DESCRIPTION } from "./prompts.js";
 import { normalizeEncoding, SUPPORTED_ENCODINGS_LABEL } from "./encoding.js";
 import { DomainError } from "./domain-errors.js";
-import { MAX_READ_WINDOWS } from "./file-view.js";
+import { MAX_READ_WINDOWS, READ_MODES } from "./file-view.js";
 import { ANCHOR_LEN } from "./hashline/geometry.js";
 import { MAX_READ_LINE_BYTES } from "./constants.js";
 import { buildReadPresentation, capReadLine, langForPath } from "./presentation-meta.js";
@@ -104,9 +104,9 @@ export function buildReadTool(io: FileIO, options: ReadToolOptions = {}) {
       },
       mode: {
         type: "string",
-        enum: ["served", "verbatim"],
+        enum: [...READ_MODES],
         description:
-          'Render mode: "served" (default) shows anchored HASH│ rows and records them as served; "verbatim" shows plain text, allocates no anchors and records nothing',
+          'Render mode: "served" (default) shows anchored HASH│ rows and records them as served; "verbatim" shows plain text, allocates no anchors and records nothing; "outline" serves one anchored row per symbol declaration line and ignores caller windows',
       },
     },
     output: {

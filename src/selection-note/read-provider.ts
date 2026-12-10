@@ -41,6 +41,15 @@ export function providerSourceFor(file: string): SpanSource | undefined {
   return grammarLanguageForFile(file) === undefined ? undefined : "ast";
 }
 
+/** The optional outline seam: one declaration answer per path, when a provider carries one. */
+export type OutlineSeam = (file: string) => Promise<readonly { line: number }[]>;
+
+/** The composed provider's outline answer, or undefined when this provider has no such seam. */
+export function outlineSeamOf(provider: SpanProvider | undefined): OutlineSeam | undefined {
+  const seam = (provider as { outline?: unknown } | undefined)?.outline;
+  return typeof seam === "function" ? (seam.bind(provider) as OutlineSeam) : undefined;
+}
+
 /** Compose the AST and text-shaped providers behind the read seam. */
 export function createReadSpanProvider(
   options: ReadSpanProviderOptions = {},

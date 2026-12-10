@@ -47,7 +47,8 @@ export const READ_DESCRIPTION =
   "(`windows: [{offset, limit?}]` or `[{around_anchor, radius?}]`; limit defaults 50, radius 10, " +
   "at most 16; every listed window is served, so anchors from all of them work in one edit, and " +
   'overlapping windows merge); `mode: "verbatim"` returns plain text with no anchors, allocates ' +
-  "none and records nothing as served; BOM stripped; non-UTF-8 shown as U+FFFD.";
+  'none and records nothing as served; `mode: "outline"` serves one anchored row per symbol ' +
+  "declaration line and ignores caller windows; BOM stripped; non-UTF-8 shown as U+FFFD.";
 
 export const READ_GUIDANCE: ToolGuidance = {
   intro:
