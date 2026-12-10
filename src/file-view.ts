@@ -30,6 +30,12 @@ import { resolveTarget } from "./paths.js";
 import type { FileIO } from "./fs-bridge.js";
 import type { ServedRow } from "./hashline/anchor-pipeline.js";
 import type { HashStore } from "./hash-store.js";
+import {
+  selectionRangeNote,
+  type SelectionNoteFailure,
+  type SelectionNoteOptions,
+} from "./selection-note/selection-range-note.js";
+import type { OffsetWindow } from "./selection-note/provider-contract.js";
 
 export const DEFAULT_MAX_LINES = 2000;
 export const DEFAULT_MAX_BYTES = 50 * 1024;
@@ -840,6 +846,45 @@ function buildWindowSection(params: {
   };
 }
 
+interface NoteResolution {
+  clauses: readonly (string | undefined)[];
+  failure?: SelectionNoteFailure;
+}
+
+/** Ask the note seam for one finished line per window; absent inputs are silence, never a fault. */
+async function resolveNotes(
+  note: SelectionNoteOptions | undefined,
+  path: string | undefined,
+  windows: readonly OffsetWindow[],
+  totalLines: number,
+): Promise<NoteResolution> {
+  if (note === undefined || path === undefined || windows.length === 0)
+    return { clauses: windows.map(() => undefined) };
+  return selectionRangeNote({
+    file: path,
+    windows,
+    totalLines,
+    provider: note.provider,
+    enabled: note.enabled,
+  });
+}
+
+/** The finished line for one rendered page, or silence plus any fault the tool logs. */
+async function pageNote(
+  note: SelectionNoteOptions | undefined,
+  path: string | undefined,
+  startLine: number,
+  endLine: number,
+  totalLines: number,
+): Promise<NoteResolution> {
+  return resolveNotes(
+    note,
+    path,
+    [{ offset: startLine, limit: endLine - startLine + 1 }],
+    totalLines,
+  );
+}
+
 /**
  * Multi-window read (one tool result, several requested line ranges). The ranges merge into their
  * union first (see `mergeWindowRuns`), so a line requested by several windows renders and is
@@ -849,7 +894,7 @@ function buildWindowSection(params: {
  * the auto-read budget by N. Rows are served only for the lines actually shown; because each
  * position belongs to exactly one run, the union's position record is injective by construction.
  */
-function buildWindowedPreview(params: {
+async function buildWindowedPreview(params: {
   windows: ReadWindow[];
   /** Anchor-miss warnings, rendered as one leading block in request order. */
   warnings: readonly string[];
@@ -860,7 +905,17 @@ function buildWindowedPreview(params: {
   maxLineBytes: number;
   maxTruncLines: number;
   verbatim: boolean;
-}): { text: string; truncation?: TruncationResult; served: ServedRow[]; shown: ShownRow[] } {
+  /** The absolute path the note names; undefined keeps every block silent. */
+  path: string | undefined;
+  /** The note seam's inputs; undefined or disabled keeps every block silent. */
+  note: SelectionNoteOptions | undefined;
+}): Promise<{
+  text: string;
+  truncation?: TruncationResult;
+  served: ServedRow[];
+  shown: ShownRow[];
+  noteFailure?: SelectionNoteFailure;
+}> {
   const { windows, warnings, allLines, allHashes, totalLines, maxLineBytes, maxTruncLines } =
     params;
   const blocks: string[] = warnings.length > 0 ? [warnings.join("\n\n")] : [];
@@ -871,7 +926,14 @@ function buildWindowedPreview(params: {
   let remainingBytes = maxLineBytes;
   let remainingLines = maxTruncLines;
 
-  for (const plan of mergeWindowRuns(windows, totalLines)) {
+  const plans = mergeWindowRuns(windows, totalLines);
+  const runWindows: OffsetWindow[] = plans
+    .filter((plan): plan is Extract<WindowPlan, { kind: "run" }> => plan.kind === "run")
+    .map((plan) => ({ offset: plan.startLine, limit: plan.endLine - plan.startLine + 1 }));
+  const notes = await resolveNotes(params.note, params.path, runWindows, totalLines);
+  let runIndex = 0;
+
+  for (const plan of plans) {
     if (plan.kind === "pastEof") {
       sections.push(
         `Offset ${plan.offset} is beyond end of file (${totalLines} lines total). Use offset=1 to read from the start, or offset=${totalLines} to read the last line.`,
@@ -908,7 +970,9 @@ function buildWindowedPreview(params: {
       remainingLines,
       verbatim: params.verbatim,
     });
-    sections.push(`${header}\n${built.text}`);
+    const clause = notes.clauses[runIndex++]!;
+    const section = `${header}\n${built.text}`;
+    sections.push(clause === undefined ? section : `${clause}\n${section}`);
     for (const row of built.served) servedRows.push(row);
     for (const row of built.shown) shownRows.push(row);
     remainingLines -= built.text === "" ? 0 : built.text.split("\n").length;
@@ -919,6 +983,7 @@ function buildWindowedPreview(params: {
   return {
     text: [...blocks, ...sections].join("\n\n"),
     ...(truncation ? { truncation } : {}),
+    ...(notes.failure === undefined ? {} : { noteFailure: notes.failure }),
     served: [...servedRows].sort((left, right) => left.position - right.position),
     shown: [...shownRows].sort((left, right) => left.position - right.position),
   };
@@ -932,6 +997,8 @@ export async function fmtReadPreview(
     windows?: unknown;
     /** Resolve `around_anchor` windows through the shared read-only lease source. */
     leaseSource?: LeaseSpanSourceFactory;
+    /** The note seam's inputs; absent means no note. */
+    note?: SelectionNoteOptions;
     /** true renders plain rows: no anchors, nothing served, prefix-free size accounting. */
     verbatim?: boolean;
   },
@@ -945,11 +1012,13 @@ export async function fmtReadPreview(
   nextOffset?: number;
   served: ServedRow[];
   shown: ShownRow[];
+  noteFailure?: SelectionNoteFailure;
 }> {
   const allLines = visLines(text);
   const totalLines = allLines.length;
   const startLine = normPosInt(options.offset, "offset") ?? 1;
   const verbatim = options.verbatim === true;
+  const noteInput = verbatim ? undefined : options.note;
   const requested = admitWindows(options.windows);
   const plan = hasRequestedWindows(requested)
     ? await resolveWindows(requested, {
@@ -996,6 +1065,8 @@ export async function fmtReadPreview(
       maxLineBytes,
       maxTruncLines,
       verbatim,
+      path,
+      note: noteInput,
     });
   }
   if (startLine > totalLines) {
@@ -1018,7 +1089,7 @@ export async function fmtReadPreview(
     bytes: rowBytes(selectedHashes[index], line, verbatim),
   }));
   if (rowSizes.some((row) => row.bytes > maxBytes)) {
-    return buildOversizedPreview({
+    const oversized = buildOversizedPreview({
       rowSizes,
       selected,
       selectedHashes,
@@ -1029,6 +1100,12 @@ export async function fmtReadPreview(
       maxTruncLines,
       verbatim,
     });
+    const page = await pageNote(noteInput, path, startLine, endIdx, totalLines);
+    return {
+      ...oversized,
+      ...(page.clauses[0] === undefined ? {} : { text: `${page.clauses[0]}\n${oversized.text}` }),
+      ...(page.failure === undefined ? {} : { noteFailure: page.failure }),
+    };
   }
   const normal = buildNormalPreview({
     formatted,
@@ -1041,10 +1118,12 @@ export async function fmtReadPreview(
     selectedHashes,
     verbatim,
   });
+  const page = await pageNote(noteInput, path, startLine, endIdx, totalLines);
   return {
-    text: normal.preview,
+    text: page.clauses[0] === undefined ? normal.preview : `${page.clauses[0]}\n${normal.preview}`,
     truncation: normal.truncation.truncated ? normal.truncation : undefined,
     ...(normal.nextOffset !== undefined ? { nextOffset: normal.nextOffset } : {}),
+    ...(page.failure === undefined ? {} : { noteFailure: page.failure }),
     served: normal.served,
     shown: normal.shown,
   };
@@ -1059,6 +1138,8 @@ export interface FileView {
   absolutePath: string;
   truncation?: TruncationResult;
   nextOffset?: number;
+  /** The note seam's fault, reported by the tool once per session; absence is silence. */
+  noteFailure?: SelectionNoteFailure;
   /** Anchors this read's alignment retired; `read-and-serve` persists them after the serve write. */
   retiredHashes?: string[];
   /**
@@ -1090,6 +1171,8 @@ export interface PreviewOpts {
   limit?: number;
   /** FU-6 (2334352) + anchor windows: wins over offset/limit when non-empty; admitted downstream. */
   windows?: unknown;
+  /** The note seam's inputs; absent means no note. */
+  note?: SelectionNoteOptions;
 }
 
 export interface ReadViewOpts extends PreviewOpts {
@@ -1112,6 +1195,8 @@ export async function readView(
 ): Promise<FileView> {
   const { signal } = opts;
   const verbatim = opts.mode === "verbatim";
+  const modeName: string | undefined = opts.mode;
+  const note = modeName === "outline" ? undefined : opts.note;
   const absolutePath = await io.resolve(path, cwd, signal);
   const rawText = await io.readText(absolutePath, signal, opts.encoding);
   const {
@@ -1143,6 +1228,7 @@ export async function readView(
       windows: opts.windows,
       leaseSource: opts.leaseSource,
       verbatim,
+      ...(note === undefined ? {} : { note }),
     },
     fileHashes,
     absolutePath,
@@ -1161,6 +1247,7 @@ export async function readView(
     absolutePath,
     truncation: r.truncation,
     nextOffset: r.nextOffset,
+    ...(r.noteFailure === undefined ? {} : { noteFailure: r.noteFailure }),
     fullRead,
     hadUtf8DecodeErrors,
     bom,

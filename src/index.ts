@@ -18,6 +18,7 @@ import { ctxFsIO } from "./fs-bridge.js";
 import { FsSandboxController } from "./sandbox.js";
 import { buildReadTool } from "./tool-read.js";
 import { buildEditTool } from "./tool-edit.js";
+import { createReadSpanProvider } from "./selection-note/read-provider.js";
 import { buildStrReplaceEditorTool } from "./tool-str-replace-editor.js";
 import { buildUndoTool } from "./tool-undo.js";
 import { registerWriteHook } from "./write-hook.js";
@@ -192,8 +193,12 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       }
     };
 
-    const hashReadDef = wrapToolWithAgentStore(buildReadTool(io), (message) =>
-      rootCtx.logger.warn(message),
+    const hashReadDef = wrapToolWithAgentStore(
+      buildReadTool(io, {
+        spanProvider: createReadSpanProvider(),
+        onProviderFault: (message) => rootCtx.logger.warn(message),
+      }),
+      (message) => rootCtx.logger.warn(message),
     );
     registerTool("read", hashReadDef);
     readInstalled = hasTool("read", hashReadDef);

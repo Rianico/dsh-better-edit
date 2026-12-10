@@ -23,15 +23,29 @@ import type { FileIO } from "./fs-bridge.js";
 import { renderTextWarning } from "./render-text-warning.js";
 import { execCwd, execSessionKey } from "./workspace-context.js";
 import { withWorkspace } from "./workspace-context.js";
+import { loadConfig } from "./store-config.js";
+import { createReadSpanProvider } from "./selection-note/read-provider.js";
+import type { SpanProvider } from "./selection-note/provider-contract.js";
+import type { SelectionNoteOptions } from "./selection-note/selection-range-note.js";
+
+/** What a session injects once: the note provider, and where its faults are reported. */
+export interface ReadToolOptions {
+  spanProvider?: SpanProvider;
+  onProviderFault?: (message: string) => void;
+}
 
 /**
  * Register the hash-anchored `read` tool on the calling agent's scope.
  * @param _rootCtx - host context.
  * @param agentCtx - the agent's scoped context (own scope layer).
  * @param io - the filesystem bridge.
+ * @param options - the session's note provider and fault sink (absent = prose providers, console.warn).
  * @returns the exact disposer that unregisters the tool.
  */
-export function buildReadTool(io: FileIO) {
+export function buildReadTool(io: FileIO, options: ReadToolOptions = {}) {
+  const provider = options.spanProvider ?? createReadSpanProvider();
+  const reportFault = options.onProviderFault ?? ((message: string) => console.warn(message));
+  let faultLogged = false;
   const def = defineTool({
     name: "read",
     description: READ_DESCRIPTION,
@@ -156,7 +170,11 @@ export function buildReadTool(io: FileIO) {
         assertReadRequest(canonical);
         const rawPath = canonical.path;
 
-        const { text, absolutePath, warning, shown, totalLines } = await readAndServe(
+        const note: SelectionNoteOptions = {
+          provider,
+          enabled: loadConfig().selectionRange,
+        };
+        const { text, absolutePath, warning, shown, totalLines, noteFailure } = await readAndServe(
           io,
           rawPath,
           cwd,
@@ -168,8 +186,15 @@ export function buildReadTool(io: FileIO) {
             windows: canonical.windows,
             mode: canonical.mode,
             encoding: encoding as string | undefined,
+            note,
           },
         );
+        if (noteFailure !== undefined && !faultLogged) {
+          faultLogged = true;
+          reportFault(
+            `dsh-better-edit: selection-range note provider failed (${noteFailure.source}: ${noteFailure.reason}) for ${rawPath}`,
+          );
+        }
         await io.emitObserved(absolutePath, exec, signal);
 
         const lines = shown.map((row) => ({

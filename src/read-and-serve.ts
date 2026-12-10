@@ -29,6 +29,10 @@ import type { FileIO } from "./fs-bridge.js";
 import type { LeaseSpanSourceFactory, ReadMode, ShownRow, WireWindow } from "./file-view.js";
 import type { ServedRow } from "./hashline/anchor-pipeline.js";
 import type { LineEndingCounts } from "./edit-diff.js";
+import type {
+  SelectionNoteFailure,
+  SelectionNoteOptions,
+} from "./selection-note/selection-range-note.js";
 
 /** Appended when the file had non-UTF-8 bytes; editing rewrites it as UTF-8. */
 export const UTF8_REWRITE_NOTE =
@@ -81,6 +85,11 @@ export interface ReadAndServeOptions {
    * no served rows, persists no retirement and leaves reported drift alone.
    */
   mode?: ReadMode;
+  /**
+   * The note seam's inputs (provider + reader setting). `readView` suppresses it for `verbatim`
+   * and `outline` before any provider work; absent means no note.
+   */
+  note?: SelectionNoteOptions;
 }
 
 export interface ReadAndServeResult {
@@ -98,6 +107,8 @@ export interface ReadAndServeResult {
   normalized: string;
   /** The visible line count of `normalized`, so a card can number its own rows. */
   totalLines: number;
+  /** The note seam's fault, reported by the tool; absence is silence. */
+  noteFailure?: SelectionNoteFailure;
 }
 
 /**
@@ -170,6 +181,7 @@ export async function readAndServe(
       leaseSource,
       mode: options.mode,
       signal,
+      ...(options.note === undefined ? {} : { note: options.note }),
       reservedHashes: reservations.reservedHashes,
       retiredHashes: reservations.retiredHashes,
       previous,
@@ -203,6 +215,7 @@ export async function readAndServe(
       leaseSource,
       mode: options.mode,
       signal,
+      ...(options.note === undefined ? {} : { note: options.note }),
       reservedHashes: reservations.reservedHashes,
       retiredHashes: reservations.retiredHashes,
       previous,
@@ -250,5 +263,6 @@ export async function readAndServe(
     normalized: view.normalized,
     totalLines: visLines(view.normalized).length,
     warning,
+    ...(view.noteFailure === undefined ? {} : { noteFailure: view.noteFailure }),
   };
 }
