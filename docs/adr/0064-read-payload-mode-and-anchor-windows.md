@@ -8,6 +8,9 @@ accepted (spec #318; adopts the members of upstream `Read payload` ADR-0041 this
 honour, amends [ADR-0029](0029-windowed-read-projection.md) for merge-after-resolution and
 warning placement)
 
+Amended by [ADR-0065](0065-read-chrome-leading-annotations-leased-outline-rows-and-the-fold-gate.md)
+— decision 4's outline refusal is lifted; the payload decision stands.
+
 Related: [ADR-0029](0029-windowed-read-projection.md) (the read projection's union merge),
 [ADR-0035](0035-full-read-authority.md) (the `fullRead` verdict owner),
 [ADR-0058](0058-anchor-model-4-char-digit-reserved-file-scoped.md) (anchor spellings),
