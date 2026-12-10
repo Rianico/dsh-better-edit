@@ -64,8 +64,10 @@ describe("ledger links — the outline/note port is recorded", () => {
     expect(design).toContain("`served | verbatim | outline`");
     expect(design).not.toContain("`outline` is not advertised");
     expect(design).not.toContain("Read expansion providers | Would require an AST/symbol service");
+    expect(design).toContain("| Read-expansion bash view / LSP source |");
+    expect(design).not.toContain("| Read expansion providers |");
     expect(design).toContain("The provider seam is adopted (ADR-0065 decisions");
-    expect(design).toContain("bash-view interception and an LSP source stay out");
+    expect(design).toContain("What stays out: bash-view interception and an LSP source.");
 
     const metaAdr = read("docs/adr/0055-served-session-meta-owns-live-state.md");
     expect(metaAdr).toContain("Amended by [ADR-0065]");
