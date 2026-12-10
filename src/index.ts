@@ -192,10 +192,16 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
         return false;
       }
     };
-
+    const spanProvider = createReadSpanProvider();
+    // SAFETY: the dsh Agent type is opaque here; a missing session header simply skips the prefetch.
+    const prefetchCwd = (agent as unknown as { session?: { header?: { cwd?: string } } }).session
+      ?.header?.cwd;
+    if (prefetchCwd !== undefined) {
+      void Promise.resolve(spanProvider.prefetch?.(prefetchCwd)).catch(() => undefined);
+    }
     const hashReadDef = wrapToolWithAgentStore(
       buildReadTool(io, {
-        spanProvider: createReadSpanProvider(),
+        spanProvider,
         onProviderFault: (message) => rootCtx.logger.warn(message),
       }),
       (message) => rootCtx.logger.warn(message),

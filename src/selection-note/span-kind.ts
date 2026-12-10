@@ -167,3 +167,6 @@ export function spanKindLabel(kind: SpanKind): string {
   if (kind === "typeAlias") return "typeAlias";
   return kind.toLowerCase();
 }
+
+/** One language's grammar-node-type to note-kind data table. */
+export type SpanKindTable = Readonly<Record<string, SpanKind>>;

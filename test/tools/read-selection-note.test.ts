@@ -258,9 +258,9 @@ describe("selection-range note: silence", () => {
 
   it("never calls a provider for a path with no registered provider", async () => {
     let calls = 0;
-    await withTempFile("app.ts", "a\nb\nc\n", async ({ cwd }) => {
+    await withTempFile("blob.xyz", "a\nb\nc\n", async ({ cwd }) => {
       const { text } = await reader({ spanProvider: spyProvider(() => (calls += 1)) })(cwd, {
-        path: "app.ts",
+        path: "blob.xyz",
         windows: [{ offset: 2, limit: 1 }],
       });
       expect(calls).toBe(0);
