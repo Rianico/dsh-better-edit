@@ -37,6 +37,7 @@ import {
 } from "./selection-note/selection-range-note.js";
 import type { OffsetWindow, SpanProvider } from "./selection-note/provider-contract.js";
 import { outlineSeamOf } from "./selection-note/read-provider.js";
+import { outlineFoldRangesOf } from "./outline-folds.js";
 
 export const DEFAULT_MAX_LINES = 2000;
 export const DEFAULT_MAX_BYTES = 50 * 1024;
@@ -920,6 +921,7 @@ async function buildWindowedPreview(params: {
   truncation?: TruncationResult;
   served: ServedRow[];
   shown: ShownRow[];
+  note?: string;
   noteFailure?: SelectionNoteFailure;
 }> {
   const { windows, warnings, allLines, allHashes, totalLines, maxLineBytes, maxTruncLines } =
@@ -986,9 +988,11 @@ async function buildWindowedPreview(params: {
     if (truncation === undefined && built.truncation) truncation = built.truncation;
   }
 
+  const pageNote = notes.clauses.find((clause) => clause !== undefined);
   return {
     text: [...blocks, ...sections].join("\n\n"),
     ...(truncation ? { truncation } : {}),
+    ...(pageNote === undefined ? {} : { note: pageNote }),
     ...(notes.failure === undefined ? {} : { noteFailure: notes.failure }),
     served: [...servedRows].sort((left, right) => left.position - right.position),
     shown: [...shownRows].sort((left, right) => left.position - right.position),
@@ -1046,7 +1050,13 @@ async function outlineRequestFor(
       symbols.map((symbol) => symbol.line).filter((line) => Number.isInteger(line) && line >= 1),
     ),
   ].sort((left, right) => left - right);
-  return { lines, symbolCount: symbols.length, ignoredCallerWindows, label, foldedRegions: 0 };
+  return {
+    lines,
+    symbolCount: symbols.length,
+    ignoredCallerWindows,
+    label,
+    foldedRegions: outlineFoldRangesOf(lines).length,
+  };
 }
 
 /** The one leading outline line; it replaces every per-row `=== Lines a-b of N ===` tick. */
@@ -1070,6 +1080,7 @@ async function buildOutlinePage(
   truncation?: TruncationResult;
   served: ServedRow[];
   shown: ShownRow[];
+  note?: string;
 }> {
   const allLines = visLines(text);
   const totalLines = allLines.length;
@@ -1105,7 +1116,8 @@ async function buildOutlinePage(
     if (!oversized.has(line)) served.push({ position: line - 1, hash: allHashes[line - 1]! });
   }
 
-  const page = [outlineBanner(outline, totalLines), ...rows.slice(0, shownRows)];
+  const banner = outlineBanner(outline, totalLines);
+  const page = [banner, ...rows.slice(0, shownRows)];
   if (truncation.truncated) {
     page.push(
       `[Outline truncated at the read budget: ${shownRows} of ${lines.length} declaration lines shown. Use mode "served" with offset/limit to read more.]`,
@@ -1116,6 +1128,7 @@ async function buildOutlinePage(
     ...(truncation.truncated ? { truncation } : {}),
     served,
     shown,
+    note: banner,
   };
 }
 
@@ -1144,6 +1157,7 @@ export async function fmtReadPreview(
   nextOffset?: number;
   served: ServedRow[];
   shown: ShownRow[];
+  note?: string;
   noteFailure?: SelectionNoteFailure;
 }> {
   const allLines = visLines(text);
@@ -1245,7 +1259,9 @@ export async function fmtReadPreview(
     const page = await pageNote(noteInput, path, startLine, endIdx, totalLines);
     return {
       ...oversized,
-      ...(page.clauses[0] === undefined ? {} : { text: `${page.clauses[0]}\n${oversized.text}` }),
+      ...(page.clauses[0] === undefined
+        ? {}
+        : { text: `${page.clauses[0]}\n${oversized.text}`, note: page.clauses[0] }),
       ...(page.failure === undefined ? {} : { noteFailure: page.failure }),
     };
   }
@@ -1265,6 +1281,7 @@ export async function fmtReadPreview(
     text: page.clauses[0] === undefined ? normal.preview : `${page.clauses[0]}\n${normal.preview}`,
     truncation: normal.truncation.truncated ? normal.truncation : undefined,
     ...(normal.nextOffset !== undefined ? { nextOffset: normal.nextOffset } : {}),
+    ...(page.clauses[0] === undefined ? {} : { note: page.clauses[0] }),
     ...(page.failure === undefined ? {} : { noteFailure: page.failure }),
     served: normal.served,
     shown: normal.shown,
@@ -1280,6 +1297,8 @@ export interface FileView {
   absolutePath: string;
   truncation?: TruncationResult;
   nextOffset?: number;
+  /** Chrome above the rows: the selection-range note or the outline banner; never a row. */
+  note?: string;
   /** The note seam's fault, reported by the tool once per session; absence is silence. */
   noteFailure?: SelectionNoteFailure;
   /** Anchors this read's alignment retired; `read-and-serve` persists them after the serve write. */
@@ -1395,6 +1414,7 @@ export async function readView(
     absolutePath,
     truncation: r.truncation,
     nextOffset: r.nextOffset,
+    ...(r.note === undefined ? {} : { note: r.note }),
     ...(r.noteFailure === undefined ? {} : { noteFailure: r.noteFailure }),
     fullRead,
     hadUtf8DecodeErrors,

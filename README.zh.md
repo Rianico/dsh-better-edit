@@ -281,11 +281,11 @@ token 基准测试衡量的是模型发出的负载——它假设模型每次�
 
 | 工具             | 作用                                                                                                                                                                                                                                                                                                                                                    |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read`           | 以 `HASH│内容` 形式返回文件。参数：`offset`（1 起始）、`limit`、`mode`（`served` 默认 / `verbatim` 纯文本：不分配锚点、不记录 served）、`windows`（行范围或 `around_anchor` 锚点范围）。分页输出以 `[Showing lines N-M of T. Use offset=… to continue.]` 结尾。超过 200KB 的行显示为标记并附 `sed` 提示——哈希锚点需要完整行。                           |
+| `read`           | 以 `HASH│内容` 形式返回文件。参数：`offset`（1 起始）、`limit`、`mode`（`served` 默认 / `verbatim` 纯文本：不分配锚点、不记录 served / `outline` 仅声明行）、`windows`（行范围或 `around_anchor` 锚点范围）。分页输出以 `[Showing lines N-M of T. Use offset=… to continue.]` 结尾。超过 200KB 的行显示为标记并附 `sed` 提示——哈希锚点需要完整行。      |
 | `edit`           | `{file, edits:[[from,to,text]]}`（也接受命名对象；`path`/`file_path` 别名会被折叠），`""` 删除，原子 ≤32，先校验后写入；`text_ref` 引用可复制/剪切已提供的字节（`file?` 命名另一文件，`"cut"` 在一次有序事务中注销源 span）。单条目编辑一个范围；多条目对同一文件原子批量（最多 32）。对每个包含范围内已提供的每一行校验，reject-and-serve 返回新锚点。 |
 | `undo_last_edit` | `{ path }` 撤销该文件上一次 hashline 编辑：在**生效行尾**上以 UTF-8 恢复编辑前的内容（连同 BOM 与原始锚点），仅当文件仍与存储的编辑后内容一致时生效；若编辑前是混合行尾，响应会说明混合未被还原；若编辑迁移了旧编码，恢复为 UTF-8 文本并指名被放弃的编码与 BOM（原始字节不再回来）；重启后依然有效。                                                    |
 
-`read` 的 `mode` 与 `windows` 采用 upstream 能在此宿主编排的部分：`mode: "served"`（默认）即上方的锚定行，`mode: "verbatim"` 渲染纯文本——不分配锚点、不记录 served、不清除已报告的 drift；分页、单行上限与并集合并行为一致，行尺寸不计锚点前缀。`windows` 可混用 `{ offset, limit? }`（limit 默认 50）与 `{ around_anchor, radius? }`（radius 默认 10）：锚点窗口通过会话已服务的 lease 定位到该锚点当前所在行并夹取到文件范围，无法解析的锚点只省略自己的窗口，并在开头按请求顺序给出一条警告。不支持 `mode: "outline"`。
+`read` 的 `mode` 与 `windows` 采用 upstream 能在此宿主编排的部分：`mode: "served"`（默认）即上方的锚定行，`mode: "verbatim"` 渲染纯文本——不分配锚点、不记录 served、不清除已报告的 drift；分页、单行上限与并集合并行为一致，行尺寸不计锚点前缀。`windows` 可混用 `{ offset, limit? }`（limit 默认 50）与 `{ around_anchor, radius? }`（radius 默认 10）：锚点窗口通过会话已服务的 lease 定位到该锚点当前所在行并夹取到文件范围，无法解析的锚点只省略自己的窗口，并在开头按请求顺序给出一条警告。带窗口的 `served` 读取还会以一行 `◤` 开头，指出该窗口的首行所处的外围声明链（至多三层；窗口末行仍在最内层 span 内时用 `in`，否则用 `starts in`；随后是 span 范围与净化后的名称）；整文件读取、窗口恰好等于 span、以及不支持的路径保持静默。`mode: "outline"` 每个符号声明行只提供一个已租借锚点，并以 `◤ outline · <path> · N symbols in M lines · K folded regions` 横幅开头；忽略调用方的 `windows`/`offset`/`limit` 并给出一条 `[Window warning: caller windows ignored in outline mode]`；文件无符号或语法不可用时返回 `[No symbols found.]`。代码注记与 outline 依赖可选的 `web-tree-sitter` 运行时：语法包从带版本号的 URL 懒加载，以 SHA-256 固定并在插件主目录缓存。outline 会记录声明行之间的空隙，因此内部跨越未提供折叠体的多行替换会以 `E_STALE_RANGE` 失败并返回新行，直到这些行被读取；单行替换与点插入照常生效。
 
 内置 `write` 仍用于整文件替换。执行前，插件只会在候选行以同一会话、规范路径及行位置所提供的精确 `HASH│` 锚点开头时拒绝；文件保持不变，并提示仅用文件正文重试。插件不会泛化地剥离类似哈希的文本。
 
@@ -355,7 +355,7 @@ dsh 的工具注册表按作用域解析：agent 看到的是 `agent → preset 
 
 `str_replace_editor` 遮蔽遵循同一条规则：仅当 preset 自身组合了该内置工具时才会注册，因此随附 preset 中没有这个工具（见[工具](#工具)）。
 
-在 dsh Web 客户端中，`edit`/`read` 的结果会通过键控的 `tool.call.toolview` 槽位替换宿主行，渲染为内联卡片。`edit` 行默认折叠，摘要行显示 `Edit` · 路径 chip · `+N −M`；展开后显示模型实际收到的带锚点行，多文件调用按文件分成独立小节并各自显示 `+N −M`。dry run 会显示 `dry run` chip、虚线边框和 `would be +N −M`；带警告的结果显示数量 chip，其标题列出 `[W_*]` 代码；被拒绝的编辑显示 `refused` 行，包含工具给出的精确 `[E_*]` 代码、`nothing written`（仅当工具如此声明）以及工具的原始文本。`read` 继续使用宿主的 `ReadBlock`。卡片仅由持久化的结果元数据推导，因此冷回放会渲染出相同的卡片；浏览器 bundle（`lib/client.js`）由 `pnpm run build` 构建，React 与宿主 UI primitives 由宿主提供。语法高亮属于宿主 primitive 的职责，卡片不提供。
+在 dsh Web 客户端中，`edit`/`read` 的结果会通过键控的 `tool.call.toolview` 槽位替换宿主行，渲染为内联卡片。`edit` 行默认折叠，摘要行显示 `Edit` · 路径 chip · `+N −M`；展开后显示模型实际收到的带锚点行，多文件调用按文件分成独立小节并各自显示 `+N −M`。dry run 会显示 `dry run` chip、虚线边框和 `would be +N −M`；带警告的结果显示数量 chip，其标题列出 `[W_*]` 代码；被拒绝的编辑显示 `refused` 行，包含工具给出的精确 `[E_*]` 代码、`nothing written`（仅当工具如此声明）以及工具的原始文本。`read` 继续使用宿主的 `ReadBlock`，并把结果中可选的 `note`（selection-range 子句或 outline 横幅）作为行上方的 chrome 渲染，绝不作为带行号的行。卡片仅由持久化的结果元数据推导，因此冷回放会渲染出相同的卡片；浏览器 bundle（`lib/client.js`）由 `pnpm run build` 构建，React 与宿主 UI primitives 由宿主提供。语法高亮属于宿主 primitive 的职责，卡片不提供。
 
 ## 存储
 

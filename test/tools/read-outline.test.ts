@@ -155,7 +155,7 @@ describe("outline mode: banner and chrome", () => {
         path: "sample.ts",
         mode: "outline",
       });
-      expect(text).toContain("◤ outline · sample.ts · 5 symbols in 12 lines · 0 folded regions");
+      expect(text).toContain("◤ outline · sample.ts · 5 symbols in 12 lines · 2 folded regions");
       expect(noteLines(text)).toHaveLength(1);
       expect(text).not.toContain("=== Lines");
       expect(text).not.toContain("[Lines ");

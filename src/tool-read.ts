@@ -135,6 +135,7 @@ export function buildReadTool(io: FileIO, options: ReadToolOptions = {}) {
                   },
                 },
               },
+              note: { type: "string" },
               presentationMeta: {
                 type: "object",
                 required: true,
@@ -174,21 +175,24 @@ export function buildReadTool(io: FileIO, options: ReadToolOptions = {}) {
           provider,
           enabled: loadConfig().selectionRange,
         };
-        const { text, absolutePath, warning, shown, totalLines, noteFailure } = await readAndServe(
-          io,
-          rawPath,
-          cwd,
-          {
-            sessionKey,
-            signal,
-            offset: canonical.offset,
-            limit: canonical.limit,
-            windows: canonical.windows,
-            mode: canonical.mode,
-            encoding: encoding as string | undefined,
-            note,
-          },
-        );
+        const {
+          text,
+          absolutePath,
+          warning,
+          shown,
+          totalLines,
+          note: cardNote,
+          noteFailure,
+        } = await readAndServe(io, rawPath, cwd, {
+          sessionKey,
+          signal,
+          offset: canonical.offset,
+          limit: canonical.limit,
+          windows: canonical.windows,
+          mode: canonical.mode,
+          encoding: encoding as string | undefined,
+          note,
+        });
         if (noteFailure !== undefined && !faultLogged) {
           faultLogged = true;
           reportFault(
@@ -207,6 +211,7 @@ export function buildReadTool(io: FileIO, options: ReadToolOptions = {}) {
           lines,
           totalLines,
           ...(lang === undefined ? {} : { lang }),
+          ...(cardNote === undefined ? {} : { note: cardNote }),
         });
 
         return warning ? { text, warning, presentation } : { text, presentation };

@@ -50,7 +50,7 @@ function childSource(schema: number): string {
   const constants = join(copiedSrc, "constants.ts");
   const source = readFileSync(constants, "utf-8");
   const rewritten = source.replace(
-    "export const HASH_STORE_VERSION = 11;",
+    `export const HASH_STORE_VERSION = ${HASH_STORE_VERSION};`,
     `export const HASH_STORE_VERSION = ${schema};`,
   );
   expect(rewritten).not.toBe(source);
@@ -103,47 +103,48 @@ function runChild(args: {
 
 describe("subprocess version flap", () => {
   it("keeps each generation's file authoritative across a two-build flap", () => {
-    expect(HASH_STORE_VERSION).toBe(11);
+    const current = HASH_STORE_VERSION;
+    const previous = current - 1;
     home = mkdtempSync(join(tmpdir(), "store-flap-subprocess-"));
     const workspace = join(home, "workspace");
     const file = join(workspace, "f.ts");
     mkdirSync(workspace, { recursive: true });
     writeFileSync(file, "a\n");
 
-    const seeded = runChild({ schema: 10, action: "seed", workspace, file });
+    const seeded = runChild({ schema: previous, action: "seed", workspace, file });
     const dir = seeded.dir;
-    const v10 = join(dir, "hash-store-v10.sqlite");
-    const v11 = join(dir, "hash-store-v11.sqlite");
-    expect(existsSync(v10)).toBe(true);
-    expect(existsSync(v11)).toBe(false);
+    const vPrevious = join(dir, `hash-store-v${previous}.sqlite`);
+    const vCurrent = join(dir, `hash-store-v${current}.sqlite`);
+    expect(existsSync(vPrevious)).toBe(true);
+    expect(existsSync(vCurrent)).toBe(false);
     expect(readdirSync(dir).filter((name) => /^hash-store-v\d+\.sqlite$/.test(name))).toEqual([
-      "hash-store-v10.sqlite",
+      `hash-store-v${previous}.sqlite`,
     ]);
-    const v10Before = sha256(v10);
+    const vPreviousBefore = sha256(vPrevious);
 
-    const upgraded = runChild({ schema: 11, action: "read", workspace, file });
+    const upgraded = runChild({ schema: current, action: "read", workspace, file });
     expect(upgraded.undo).toBe("a\n");
     expect(upgraded.served).toEqual(["a001"]);
-    expect(upgraded.path).toBe(v11);
-    expect(existsSync(v11)).toBe(true);
-    expect(sha256(v10)).toBe(v10Before);
+    expect(upgraded.path).toBe(vCurrent);
+    expect(existsSync(vCurrent)).toBe(true);
+    expect(sha256(vPrevious)).toBe(vPreviousBefore);
 
-    installV11Marker(v11);
-    const v11Before = sha256(v11);
+    installMarker(vCurrent);
+    const vCurrentBefore = sha256(vCurrent);
 
-    const downgraded = runChild({ schema: 10, action: "read", workspace, file });
+    const downgraded = runChild({ schema: previous, action: "read", workspace, file });
     expect(downgraded.undo).toBe("a\n");
-    expect(sha256(v11)).toBe(v11Before);
+    expect(sha256(vCurrent)).toBe(vCurrentBefore);
 
-    const reupgraded = runChild({ schema: 11, action: "read", workspace, file });
+    const reupgraded = runChild({ schema: current, action: "read", workspace, file });
     expect(reupgraded.undo).toBe("a\n");
     expect(reupgraded.served).toEqual(["a001"]);
-    expect(sha256(v10)).toBe(v10Before);
-    expect(markerSurvives(v11)).toBe(true);
+    expect(sha256(vPrevious)).toBe(vPreviousBefore);
+    expect(markerSurvives(vCurrent)).toBe(true);
   }, 60_000);
 });
 
-function installV11Marker(v11: string): void {
+function installMarker(v11: string): void {
   const db = new DatabaseSync(v11);
   try {
     db.prepare(

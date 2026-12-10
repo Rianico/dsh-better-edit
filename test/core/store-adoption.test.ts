@@ -237,16 +237,17 @@ describe("versioned store — copy-forward from older generations", () => {
   it("starts empty when only a newer generation exists and leaves it byte-identical", async () => {
     const ws = makeWorkspace("store-adopt-downgrade-");
     withHome(ws);
-    const v12 = join(hashStoreDir(ws), storeFileNameFor(12));
-    seedCandidate(v12, 12, "v12");
-    const before = sha256(v12);
+    const future = HASH_STORE_VERSION + 1;
+    const newerFile = join(hashStoreDir(ws), storeFileNameFor(future));
+    seedCandidate(newerFile, future, "newer-generation");
+    const before = sha256(newerFile);
 
     const store = await loadHashStore(ws);
     expect(store.getSnapshot("/none.ts", "x\n")).toBeUndefined();
     shutdownHashStore();
 
     expect(readStamp(CURRENT)).toBe(HASH_STORE_VERSION);
-    expect(sha256(v12)).toBe(before);
+    expect(sha256(newerFile)).toBe(before);
   });
 
   it("adopts the highest-stamped versioned source", async () => {
@@ -277,8 +278,9 @@ describe("versioned store — copy-forward from older generations", () => {
     const ws = makeWorkspace("store-adopt-order-newer-");
     withHome(ws);
     const dir = hashStoreDir(ws);
-    const newer = join(dir, storeFileNameFor(12));
-    seedCandidate(newer, 12, "newer");
+    const future = HASH_STORE_VERSION + 1;
+    const newer = join(dir, storeFileNameFor(future));
+    seedCandidate(newer, future, "newer");
     seedCandidate(join(dir, storeFileNameFor(10)), 9, "older");
     const before = sha256(newer);
 

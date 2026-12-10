@@ -25,8 +25,9 @@ import { NEW_CONTENT_NOT_STRING_MSG, NEW_CONTENT_BODY } from "../constants.js";
 import { DomainError, formatWarning, numericAnchorNote } from "../domain-errors.js";
 import type { SpanMode } from "../span-mode.js";
 import type { ErrorPayloadMap, ServedRow, DomainErrorCode } from "../domain-errors.js";
-import { fmtServedRows, verifyServedRange } from "./served-evidence.js";
+import { fmtServedRows, verifyOutlineFolds, verifyServedRange } from "./served-evidence.js";
 import type { LeaseSpanSource, ResolvedRange } from "./served-evidence.js";
+import type { OutlineFoldRange } from "../outline-folds.js";
 import {
   buildServedEditPrefixNote,
   findBareServedAnchorTokens,
@@ -670,6 +671,7 @@ export function applyEdit(
   mode?: EditMode,
   leaseSource?: LeaseSpanSource,
   spanMode?: SpanMode,
+  outlineFolds?: readonly OutlineFoldRange[],
 ): {
   content: string;
   firstChangedLine: number | undefined;
@@ -810,6 +812,15 @@ export function applyEdit(
       retired,
       leaseSource,
       ...(spanMode !== undefined ? { spanMode } : {}),
+    });
+    verifyOutlineFolds({
+      served,
+      startLine: startAnchor.line,
+      endLine: endAnchor.line,
+      folds: outlineFolds ?? [],
+      fileHashes,
+      fileLines: lineIndex.fileLines,
+      filePath,
     });
   }
 

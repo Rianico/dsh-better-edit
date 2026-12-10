@@ -36,8 +36,9 @@ host could honour, and:
    converted to a line number, which is the round trip anchors exist to remove (a stale or
    foreign anchor was only discoverable by a failed edit).
 
-`mode: "outline"` needs the read-expansion AST provider seam this host has never carried
-(divergence D-18), so it stays upstream-only.
+`mode: "outline"` needed the read-expansion AST provider seam this host had never carried
+(divergence D-18); spec #336 reopened that refusal and [ADR-0065](0065-read-chrome-leading-annotations-leased-outline-rows-and-the-fold-gate.md)
+lifts it.
 
 ## Decision
 
@@ -49,10 +50,11 @@ host could honour, and:
 3. **Upstream defaults live inside `windows` only.** `{ offset }` defaults `limit` to 50,
    `{ around_anchor }` defaults `radius` to 10. Top-level `offset`-without-`limit` keeps the
    existing EOF behaviour, so no existing call changes.
-4. **`outline` is not advertised and is refused on both paths.** The live parameter enum is
-   `served | verbatim`, so `outline` fails the host gate as `INVALID_ARGS`; the contract admission
-   fails closed on it for direct callers with one stable `E_BAD_PAYLOAD` sentence
-   (`READ_MODE_REFUSAL`). Tests pin both surfaces.
+4. **`outline` is admitted on both paths (amended by ADR-0065, spec #336).** The original text
+   refused it: the parameter enum is now `served | verbatim | outline`, the direct-call admission
+   accepts it and skips the caller-window cap, and outline serves the AST provider's declaration
+   lines with a leading banner. The note and fold record live in ADR-0065; this decision's payload
+   rules stand.
 5. **An unresolved anchor window omits only itself and warns.** Missing, retired, foreign,
    stale-epoch and empty-file anchors each yield one
    `[Window warning: Anchor '<a>' not found; window omitted]` in request order; the call never

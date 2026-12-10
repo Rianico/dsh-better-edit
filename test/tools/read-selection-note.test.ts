@@ -292,7 +292,11 @@ describe("selection-range note: silence", () => {
       expect(noteLines(bare.text)).toEqual([]);
       expect(rowsOf(bare.text)).toEqual(rowsOf(noted.text));
       expect(bare.text).toBe(noted.text.split("\n").slice(1).join("\n"));
-      expect(bare.presentation).toEqual(noted.presentation);
+      const notedCard = noted.presentation as Record<string, unknown>;
+      const bareCard = bare.presentation as Record<string, unknown>;
+      expect(bareCard.lines).toEqual(notedCard.lines);
+      expect("note" in bareCard).toBe(false);
+      expect(notedCard.note).toBe('◤ in section "Language" · span 5-13');
     });
   });
 

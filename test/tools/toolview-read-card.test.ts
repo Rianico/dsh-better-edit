@@ -73,6 +73,24 @@ describe("read toolview card model (#248)", () => {
     });
   });
 
+  it("carries the note as chrome without adding a numbered row", () => {
+    const meta = readMeta({
+      label: "src/a.ts",
+      lines: [{ number: 7, text: "  return a;" }],
+      totalLines: 20,
+      note: "◤ in class A > method run · span 5-9",
+    });
+    expect(readCardModel(meta)).toEqual({
+      label: "src/a.ts",
+      lines: [{ number: 7, text: "  return a;" }],
+      totalLines: 20,
+      note: "◤ in class A > method run · span 5-9",
+      maxLines: 8,
+    });
+    const model = readCardModel(readMeta(ONE_ROW));
+    expect(model === undefined ? "declined" : "note" in model).toBe(false);
+  });
+
   it("declines an empty line list so the generic row keeps the message", () => {
     const meta = readMeta({ label: "empty.txt", lines: [], totalLines: 0 });
     expect(readCardModel(meta)).toBeUndefined();
@@ -99,6 +117,7 @@ describe("read toolview card model (#248)", () => {
       readMeta({ label: "a", lines: [{ number: 1, text: 2 }], totalLines: 1 }),
       readMeta({ label: "a", lines: [{ number: 0, text: "x" }], totalLines: 1 }),
       readMeta({ label: "a", lines: ONE_ROW.lines, totalLines: 1, lang: 5 }),
+      readMeta({ label: "a", lines: ONE_ROW.lines, totalLines: 1, note: 5 }),
     ];
     for (const input of inputs) {
       expect(

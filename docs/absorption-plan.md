@@ -503,6 +503,32 @@ in-lane; `pr-land` stamps `(#PR)`). No `.lane/` change, no commit in-lane.
 
 Cursor UNCHANGED (`0b1934c`).
 
+## Targeted port 2026-12-10 — `ast-outline` (#336–#340): upstream `pi-better-edit@13b8496`
+
+**Basis.** The pinned reference named in ADR-0065: `13b8496`, its ADRs 0012/0014/0015/0016 and
+`src/read-expansion/*`. Absorbed as four landable tickets (T1 #337, T2 #338, T3 #339, T4 #340) on
+`feat/ast-outline`; the market cursor stays `0b1934c` because this is a targeted port.
+
+**Per-artifact verdicts.**
+
+| Upstream artifact                                                                       | Verdict  | Host result                                                                                                                        |
+| --------------------------------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| ADR-0012 selection-range note                                                           | ADAPTED  | `src/selection-note/selection-range-note.ts`; one leading `◤` line per block instead of a page-header clause (ADR-0065 decision 1) |
+| ADR-0014 point-anchored note                                                            | ADOPTED  | the clause anchors on the window's first line and the innermost span's extent                                                      |
+| ADR-0015 no double-ended naming                                                         | ADOPTED  | `in`/`starts in` only; the straddle never names both ends                                                                          |
+| ADR-0016 outline point anchors                                                          | ADAPTED  | one leased single-line window per declaration line; the host banner replaces per-row ticks (ADR-0065 decisions 4–5)                |
+| `read-expansion/provider-contract.ts`                                                   | ADAPTED  | `src/selection-note/provider-contract.ts` (optional `outline` seam kept off the shared contract)                                   |
+| `ast-provider.ts`, `ast-span.ts`, `scope-decoration.ts`, per-language decoration tables | ADAPTED  | `src/selection-note/*`; `module` stays out of the outline vocabulary                                                               |
+| `grammar-manifest.ts`, `grammar-cache.ts`, `grammar-runtime.ts`                         | ADAPTED  | committed five-language pins, plugin-home cache, optional `web-tree-sitter` dynamic import                                         |
+| `qualified-names.ts`, `lsp` source                                                      | DECLINED | out of scope (no LSP source in this tranche)                                                                                       |
+| `bash-provider.ts`, bash view                                                           | DECLINED | D-19 stays `UPSTREAM-ONLY`                                                                                                         |
+| `file-content/served-header.ts` page header                                             | DECLINED | no page header (ADR-0065)                                                                                                          |
+| fold record + stale-range gate (upstream `resolve.ts` outline folds)                    | ADAPTED  | session-meta `outline_folds`, `E_STALE_RANGE` gate, store v12                                                                      |
+
+**Gate.** `pnpm run verify && pnpm run build` exit 0 at T4 (#340); changelog ledger gate run in-lane.
+
+Cursor UNCHANGED (`0b1934c`).
+
 ## Checkpoint history & targeted-port ledger (archived from `AGENTS.md`)
 
 Moved out of `AGENTS.md` on 2026-12-03 so turn-0 context stays lean; `AGENTS.md` keeps the live cursor SHA (`0b1934ccd39dbabcb97ea9957e84b08d730391e7`) and sync procedure, while this section preserves every prior checkpoint and targeted port verbatim.
@@ -519,6 +545,7 @@ Moved out of `AGENTS.md` on 2026-12-03 so turn-0 context stays lean; `AGENTS.md`
 
 ### Targeted ports outside cursor `0b1934c` (newest first)
 
+- **2026-12-10 (`ast-outline`, #336–#340)**: upstream `13b8496` (ADR-0065) — selection-range note, outline mode, pinned lazy grammars, and the outline fold gate (`HASH_STORE_VERSION = 12`, ADR-0065).
 - **2026-12-01 (`undo155`, #254–#258)**: upstream `b676aa7` (PR #370) — session-scoped, content-versioned undo (`HASH_STORE_VERSION = 10`, ADR-0060).
 - **2026-11-28 (`anchor4`, #240–#243)**: upstream `e23af4a0` + `f58a7483` (PR #49) — 4-char digit-reserved anchors seeded by `xxh32(canonicalAbsolutePath)`, `ANCHOR_GENERATION = 3` (ADR-0058).
 - **2026-11-26 (`cgate`, #232–#235)**: upstream `51cb819` (PR #280) — settled comment grammar + two-parser ratchet (`benchmark/**` ignored, `pi-lens-ignore` dropped, ADR-0056).

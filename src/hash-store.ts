@@ -28,6 +28,8 @@ import { workspaceCwd } from "./workspace-context.js";
 import { errCode, splitLines } from "./utils.js";
 import { initHasher, HASH_CLASS, HASH_RE } from "./hashline/hash-assign.js";
 import { HASH_STORE_VERSION, HASH_STORE_BUSY_TIMEOUT } from "./constants.js";
+import { isValidOutlineFoldRange, type OutlineFoldRange } from "./outline-folds.js";
+export type { OutlineFoldRange } from "./outline-folds.js";
 import { DomainError } from "./domain-errors.js";
 import {
   isValidHashList,
@@ -220,6 +222,8 @@ interface Prepared {
   servedMetaCanonsClear: (...params: SqlParams) => void;
   servedMetaCardsUpsert: (...params: SqlParams) => void;
   servedMetaCardsClear: (...params: SqlParams) => void;
+  servedMetaOutlineFoldsUpsert: (...params: SqlParams) => void;
+  servedMetaOutlineFoldsClear: (...params: SqlParams) => void;
   servedMetaDelete: (...params: SqlParams) => void;
   servedMetaDeletePath: (...params: SqlParams) => void;
   servedMetaWipe: (...params: SqlParams) => void;
@@ -330,6 +334,9 @@ export interface ServedPersistence {
   getCards(sessionKey: string, path: string): Set<number>;
   upsertCards(sessionKey: string, path: string, cardsJson: string): void;
   clearCards(sessionKey: string, path: string): void;
+  getOutlineFolds(sessionKey: string, path: string): OutlineFoldRange[];
+  upsertOutlineFolds(sessionKey: string, path: string, foldsJson: string): void;
+  clearOutlineFolds(sessionKey: string, path: string): void;
   upsertServed(sessionKey: string, path: string, hashesJson: string): void;
   upsertServedReported(sessionKey: string, path: string, reportedJson: string): void;
   clearServedReported(sessionKey: string, path: string): void;
@@ -567,6 +574,7 @@ function ensureV7Tables(db: DatabaseSync): void {
       "retired TEXT, " +
       "canons TEXT, " +
       "cards TEXT, " +
+      "outline_folds TEXT, " +
       "updated_at INTEGER NOT NULL, " +
       "PRIMARY KEY (session_id, file_path)" +
       ")",
@@ -691,6 +699,7 @@ function ensureSchema(db: DatabaseSync): void {
   );
   addColumnIfMissing(db, "served", "canons", "TEXT");
   addColumnIfMissing(db, "served", "cards", "TEXT");
+  addColumnIfMissing(db, "served_session_meta", "outline_folds", "TEXT");
 }
 
 /**
@@ -870,7 +879,7 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
   const cutIntentDelStmt = db.prepare("DELETE FROM cut_intent WHERE txn_id = ?");
   const fileUndoDelPathStmt = db.prepare("DELETE FROM file_undo WHERE path = ?");
   const servedMetaGetStmt = db.prepare(
-    "SELECT hashes, reported, retired, canons, cards FROM served_session_meta WHERE session_id = ? AND file_path = ?",
+    "SELECT hashes, reported, retired, canons, cards, outline_folds FROM served_session_meta WHERE session_id = ? AND file_path = ?",
   );
   const servedMetaUpsertStmt = db.prepare(
     "INSERT INTO served_session_meta (session_id, file_path, hashes, updated_at) VALUES (?, ?, ?, ?) " +
@@ -903,6 +912,13 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
   );
   const servedMetaCardsClearStmt = db.prepare(
     "UPDATE served_session_meta SET cards = NULL, updated_at = ? WHERE session_id = ? AND file_path = ?",
+  );
+  const servedMetaOutlineFoldsUpsertStmt = db.prepare(
+    "INSERT INTO served_session_meta (session_id, file_path, hashes, outline_folds, updated_at) VALUES (?, ?, '[]', ?, ?) " +
+      "ON CONFLICT(session_id, file_path) DO UPDATE SET outline_folds = excluded.outline_folds, updated_at = excluded.updated_at",
+  );
+  const servedMetaOutlineFoldsClearStmt = db.prepare(
+    "UPDATE served_session_meta SET outline_folds = NULL, updated_at = ? WHERE session_id = ? AND file_path = ?",
   );
   const servedMetaDeleteStmt = db.prepare(
     "DELETE FROM served_session_meta WHERE session_id = ? AND file_path = ?",
@@ -1013,6 +1029,16 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
     servedMetaCardsClear: (...params) => {
       withBusyRetry(() => {
         servedMetaCardsClearStmt.run(params[1], params[0], params[2]);
+      });
+    },
+    servedMetaOutlineFoldsUpsert: (...params) => {
+      withBusyRetry(() => {
+        servedMetaOutlineFoldsUpsertStmt.run(...params);
+      });
+    },
+    servedMetaOutlineFoldsClear: (...params) => {
+      withBusyRetry(() => {
+        servedMetaOutlineFoldsClearStmt.run(params[1], params[0], params[2]);
       });
     },
     servedMetaDelete: (...params) => {
@@ -1401,6 +1427,22 @@ function makeDomainStore(
     },
     clearCards(sessionKey, path) {
       stmts.servedMetaCardsClear(sessionKey, Date.now(), path);
+    },
+    getOutlineFolds(sessionKey, path) {
+      const row = stmts.servedMetaGet(sessionKey, path);
+      if (!row || row.outline_folds === null || row.outline_folds === undefined) return [];
+      try {
+        const parsed = JSON.parse(row.outline_folds as string) as unknown;
+        return Array.isArray(parsed) && parsed.every(isValidOutlineFoldRange) ? parsed : [];
+      } catch {
+        return [];
+      }
+    },
+    upsertOutlineFolds(sessionKey, path, foldsJson) {
+      stmts.servedMetaOutlineFoldsUpsert(sessionKey, path, foldsJson, Date.now());
+    },
+    clearOutlineFolds(sessionKey, path) {
+      stmts.servedMetaOutlineFoldsClear(sessionKey, Date.now(), path);
     },
     deleteServed(sessionKey, path) {
       stmts.servedMetaDelete(sessionKey, path);

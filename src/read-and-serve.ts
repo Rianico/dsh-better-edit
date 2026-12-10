@@ -23,6 +23,7 @@ import {
   loadServed,
   loadServedCanons,
 } from "./session-view.js";
+import { outlineFoldRangesOf } from "./outline-folds.js";
 import { loadHashStore, loadServedStore } from "./hash-store.js";
 import { makeLeaseSource } from "./lease-source.js";
 import type { FileIO } from "./fs-bridge.js";
@@ -107,6 +108,8 @@ export interface ReadAndServeResult {
   normalized: string;
   /** The visible line count of `normalized`, so a card can number its own rows. */
   totalLines: number;
+  /** Chrome above the rows: the selection-range note or the outline banner; never a row. */
+  note?: string;
   /** The note seam's fault, reported by the tool; absence is silence. */
   noteFailure?: SelectionNoteFailure;
 }
@@ -221,8 +224,11 @@ export async function readAndServe(
       previous,
     });
   }
+  const modeName: string | undefined = options.mode;
+  const outlineFolds =
+    modeName === "outline" ? outlineFoldRangesOf(view.served.map((row) => row.position + 1)) : null;
   let servedLanded = true;
-  if (view.served.length > 0) {
+  if (view.served.length > 0 || outlineFolds !== null) {
     const canons = splitLines(view.normalized).map((l) => canon(l));
     const fullCanons: (string | null)[] = [];
     for (let i = 0; i < view.hashes.length; i++) {
@@ -238,6 +244,7 @@ export async function readAndServe(
         canons: fullCanons,
         content: view.normalized,
         fullRead: view.fullRead,
+        outlineFolds,
         ...(view.retiredHashes === undefined ? {} : { retiredHashes: view.retiredHashes }),
       },
     );
@@ -263,6 +270,7 @@ export async function readAndServe(
     normalized: view.normalized,
     totalLines: visLines(view.normalized).length,
     warning,
+    ...(view.note === undefined ? {} : { note: view.note }),
     ...(view.noteFailure === undefined ? {} : { noteFailure: view.noteFailure }),
   };
 }
