@@ -47,7 +47,7 @@ function workingDirectoryFor(agent: ToolExecution["agent"]): WorkingDirectoryLik
 }
 
 /**
- * The directory this call operates in.
+ * The directory an agent's session operates in — the one owner of the rule.
  *
  * Since dsh 0.2.1 the session header keeps only the directory the session was
  * CREATED in — the `working_directory` tool may have moved the session since —
@@ -56,13 +56,17 @@ function workingDirectoryFor(agent: ToolExecution["agent"]): WorkingDirectoryLik
  * that service falls back to the header, where the directory lived before the
  * service existed.
  */
-export function execCwd(exec: ToolExecution): string {
-  const session = exec.agent?.session;
-  const workingDirectory = workingDirectoryFor(exec.agent);
+export function agentCwd(agent: ToolExecution["agent"] | undefined): string {
+  const session = agent?.session;
+  const workingDirectory = workingDirectoryFor(agent);
   if (session !== undefined && workingDirectory !== undefined) {
     return workingDirectory.get(session);
   }
   return session?.header.cwd ?? process.cwd();
+}
+
+export function execCwd(exec: ToolExecution): string {
+  return agentCwd(exec.agent);
 }
 
 export function execSessionKey(exec: ToolExecution): string {

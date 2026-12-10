@@ -15,6 +15,7 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { FileSystem } from "@deepseek-ai/dsh-fs";
 import { wrapToolWithAgentStore } from "./agent-store.js";
 import { ctxFsIO } from "./fs-bridge.js";
+import { agentCwd } from "./workspace-context.js";
 import { FsSandboxController } from "./sandbox.js";
 import { buildReadTool } from "./tool-read.js";
 import { buildEditTool } from "./tool-edit.js";
@@ -193,12 +194,7 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       }
     };
     const spanProvider = createReadSpanProvider();
-    // SAFETY: the dsh Agent type is opaque here; a missing session header simply skips the prefetch.
-    const prefetchCwd = (agent as unknown as { session?: { header?: { cwd?: string } } }).session
-      ?.header?.cwd;
-    if (prefetchCwd !== undefined) {
-      void Promise.resolve(spanProvider.prefetch?.(prefetchCwd)).catch(() => undefined);
-    }
+    void Promise.resolve(spanProvider.prefetch?.(agentCwd(agent))).catch(() => undefined);
     const hashReadDef = wrapToolWithAgentStore(
       buildReadTool(io, {
         spanProvider,
