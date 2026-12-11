@@ -3,6 +3,7 @@
  * Used by installAgentTools and createSelfHealWatcher.
  * @module dsh-better-edit/reclaim
  */
+import { scopeParentOf, type ScopeKey } from "@deepseek-ai/dsh-scope";
 
 export interface ScopedToolLayer {
   get?: (name: string) => unknown;
@@ -14,7 +15,7 @@ export interface LoggerChannel {
   error?(msg: string): void;
 }
 
-/** The scope key `createScope` writes onto an agent context; string-matched to avoid a module import. */
+/** The scope key `createScope` writes onto an agent context; matched by description because its symbol is module-local. */
 const SCOPE_SYMBOL = "dsh.scope";
 
 /** Read the agent scope key from its context, if this host tagged it. */
@@ -26,6 +27,18 @@ export function agentScopeKey(agentCtx: unknown): object | undefined {
     return typeof key === "object" && key !== null ? key : undefined;
   }
   return undefined;
+}
+
+/**
+ * Read the bound preset generation key: the enclosing scope of the agent's
+ * scope key, bound by the host's preset mount. Absent for a preset-free scope.
+ */
+export function agentPresetKey(
+  agentCtx: unknown,
+  fallbackScopeKey?: ScopeKey,
+): ScopeKey | undefined {
+  const scopeKey = agentScopeKey(agentCtx) ?? fallbackScopeKey;
+  return scopeKey === undefined ? undefined : scopeParentOf(scopeKey);
 }
 
 /**

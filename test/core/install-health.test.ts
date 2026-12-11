@@ -58,17 +58,17 @@ function createStub(services: readonly string[] = []): Stub {
   };
 }
 
-/** The seeded record proves the health row reads the same module singleton. */
-function seedHealthyRecord(agent: string): void {
+/** A seeded declined-read record proves health reads presence, not the tool. */
+function seedInstallRecord(agent: string): void {
   recordInstallDiagnostic({
     agent,
     preset: null,
     boundKey: false,
     policy: "shadow",
     probe: null,
-    tools: ["read", "edit"],
+    tools: [],
     fallback: null,
-    read: true,
+    read: false,
   });
 }
 
@@ -105,9 +105,9 @@ describe("inactive-row health probe (#344)", () => {
     expect(stub.warnings[0]).toContain("agent-1");
   });
 
-  it("stays silent when the install record exists", () => {
+  it("stays silent when the install record exists, even for a declined read", () => {
     const stub = createStub();
-    seedHealthyRecord("agent-1");
+    seedInstallRecord("agent-1");
     health.apply(stub.ctx as never);
 
     stub.announce("agent-1");

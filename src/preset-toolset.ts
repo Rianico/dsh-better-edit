@@ -1,21 +1,22 @@
 /**
- * Preset tool-policy read: which hashline-owned tools one agent install may
- * register. `read` is unconditional; every mutating tool is installed only when
- * the bound preset generation resolves it, so the plugin never shadows a tool
- * the preset did not compose. The probe is synchronous and keyed by the **agent
- * object**: that object is the agent scope key, and its parent is the preset
- * generation the agent joined, so `tools.get(name, agent)` walks the bound
- * generation's own layer — never the definition's current generation. No lease
- * is taken, so nothing can skew.
+ * Preset tool-policy read: which hashline-owned tools one install may
+ * register. `read` is unconditional unless the bound preset composes it and
+ * the agent's effective pre-install view denies it; every mutating tool is
+ * installed only when the agent view resolves it. The probe is synchronous:
+ * `tools.get(name, agentScopeKey(agent.ctx))` is the agent view (composition
+ * minus restrictions), and the bound generation — which answers the
+ * composition question — is `scopeParentOf(agentScopeKey(agent.ctx))`.
  *
  * Ref: docs/adr/0032-install-consults-preset-tool-policy.md
  */
 import type { Context } from "@deepseek-ai/cordis";
 
-import { agentScopeKey } from "./reclaim.js";
+import { agentPresetKey, agentScopeKey } from "./reclaim.js";
 
-/** The hashline-owned tools one install may register. `read` is always installed. */
+/** The hashline-owned tools one install may register. */
 export interface HashlineToolset {
+  /** The hashline `read`; declined only when composed and denied by the agent view. */
+  read: boolean;
   /** The hashline `edit` (also gates `undo`). */
   edit: boolean;
   /** The governed `str_replace_editor` shadow (ADR-0015). */
@@ -27,7 +28,9 @@ export interface HashlineToolset {
 }
 
 /** Today's install — the fallback for every composition the probe cannot read. */
+/** Today's install — the fallback for every composition the probe cannot read. */
 export const UNCONDITIONAL_TOOLSET: HashlineToolset = {
+  read: true,
   edit: true,
   strReplaceEditor: true,
   undo: true,
@@ -44,8 +47,12 @@ export type ProbeFallback =
   | "no-tools-registry"
   | "probe-failed";
 
-/** The three names the plugin probes; `read` is deliberately not one of them. */
+/** The pre-install answers the rule needs; `read` takes two keys, not one boolean. */
 export interface ProbeAnswers {
+  /** The bound generation's own layer resolves `read`. */
+  readComposed: boolean;
+  /** The agent's effective pre-install view resolves `read`. */
+  readAdmitted: boolean;
   edit: boolean;
   strReplaceEditor: boolean;
   write: boolean;
@@ -64,6 +71,7 @@ export interface ToolsetProbe {
   fallback: ProbeFallback | undefined;
 }
 
+const READ_SECTION = "tool:read";
 const EDIT_SECTION = "tool:edit";
 const UNDO_SECTION = "tool:undo_last_edit";
 
@@ -75,6 +83,7 @@ const UNDO_SECTION = "tool:undo_last_edit";
 export function toolsetFor(resolves: (name: string) => boolean): HashlineToolset {
   const edit = resolves("edit");
   return {
+    read: resolves("read"),
     edit,
     strReplaceEditor: resolves("str_replace_editor"),
     undo: edit,
@@ -83,15 +92,17 @@ export function toolsetFor(resolves: (name: string) => boolean): HashlineToolset
 }
 
 /**
- * Keep only the guidance sections whose tool was installed. `tool:read` always
- * stays; the edit and undo sections follow their tools so the prompt never
- * advertises a catalog entry the agent does not have.
+/**
+ * Keep only the guidance sections whose tool was installed. The read, edit and
+ * undo sections follow their tools so the prompt never advertises a catalog
+ * entry the agent does not have.
  */
 export function sectionsForToolset<T extends { name: string }>(
   sections: readonly T[],
   toolset: HashlineToolset,
 ): T[] {
   return sections.filter((section) => {
+    if (section.name === READ_SECTION) return toolset.read;
     if (section.name === EDIT_SECTION) return toolset.edit;
     if (section.name === UNDO_SECTION) return toolset.undo;
     return true;
@@ -148,16 +159,16 @@ function fallbackProbe(
 }
 
 /**
- * Decide one agent's toolset from the composition its agent scope resolves.
- * MUST run before this install registers anything in the agent scope: after the
+ * Decide one agent's toolset from the bound composition and the agent view.
+ * MUST run before the install registers anything in the agent scope: after the
  * first registration the agent's own layer shadows the preset and every name
  * would self-satisfy.
  *
  * Every failure — a missing service, an unreadable preset, a missing registry,
- * or a throwing read — falls back to {@link UNCONDITIONAL_TOOLSET} (and warns)
- * under `shadow`, never to a smaller set: the probe may only remove a tool it
- * has positively seen the bound preset decline. Under `provide` the full set is
- * installed without consulting the composition at all.
+ * or a throwing read — falls back to {@link UNCONDITIONAL_TOOLSET} and warns.
+ * Under `shadow` the probe may only remove a tool the agent view has hidden,
+ * and `read` only when the composition resolves it and the view denies it;
+ * `provide` installs the full set without consulting the composition.
  */
 export function probeToolset(
   host: PresetProbeHost,
@@ -229,8 +240,11 @@ export function probeToolset(
 
   try {
     const scopeKey = agentScopeKey(agent.ctx) ?? agent;
+    const presetKey = agentPresetKey(agent.ctx, agent);
     const resolves = (name: string): boolean => tools.get(name, scopeKey) !== undefined;
     const answers: ProbeAnswers = {
+      readComposed: presetKey !== undefined && tools.get("read", presetKey) !== undefined,
+      readAdmitted: resolves("read"),
       edit: resolves("edit"),
       strReplaceEditor: resolves("str_replace_editor"),
       write: resolves("write"),
@@ -241,6 +255,7 @@ export function probeToolset(
       policy,
       answers,
       toolset: {
+        read: !answers.readComposed || answers.readAdmitted,
         edit: answers.edit,
         strReplaceEditor: answers.strReplaceEditor,
         undo: answers.edit,

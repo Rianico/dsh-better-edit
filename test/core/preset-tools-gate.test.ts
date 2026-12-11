@@ -1,3 +1,4 @@
+import { bindScopeParent } from "@deepseek-ai/dsh-scope";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { apply, installDiagnosticFor, installDiagnostics } from "../../src/index.js";
@@ -62,6 +63,10 @@ function createHost(options: {
   readRegisterFails?: boolean;
   /** The scope address the registry answers for; defaults to the agent object. */
   boundScope?: object;
+  /** The bound preset generation key; enables the composition/admission split. */
+  generationKey?: object;
+  /** Names the agent's effective view hides on top of the composition. */
+  denied?: readonly string[];
 }): Host {
   const registrations = new Map<string, unknown>();
   const registerCounts = new Map<string, number>();
@@ -77,8 +82,10 @@ function createHost(options: {
   };
   const scopedLayers = new Map<unknown, { tools: typeof agentLayer }>();
   const agent: { id: string; ctx?: unknown } = { id: "agent-1" };
-  const boundScope = options.boundScope ?? agent;
-  scopedLayers.set(agent, { tools: agentLayer });
+  const agentKey = options.boundScope ?? agent;
+  const generationKey = options.generationKey ?? (options.mode === "preset" ? {} : undefined);
+  if (generationKey) bindScopeParent(agentKey, generationKey);
+  scopedLayers.set(agentKey, { tools: agentLayer });
 
   const boundTools = new Map<string, unknown>(
     (options.preset?.tools ?? []).map((name) => [name, { name: `preset-${name}` }]),
@@ -89,12 +96,16 @@ function createHost(options: {
   const currentKey = { current: options.preset?.id };
   let currentLookups = 0;
   let leaseCalls = 0;
-
+  const withheld = new Set(options.denied ?? []);
   const toolsSvc = {
     get(name: string, scope?: unknown) {
       if (options.toolsGetThrows) throw new Error("registry exploded");
-      if (scope === boundScope)
-        return agentLayer.get(name) ?? boundTools.get(name) ?? builtins.get(name);
+      if (generationKey !== undefined && scope === generationKey) return boundTools.get(name);
+      if (scope === agentKey)
+        return (
+          agentLayer.get(name) ??
+          (withheld.has(name) ? undefined : (boundTools.get(name) ?? builtins.get(name)))
+        );
       if (scope === currentKey) {
         currentLookups += 1;
         return currentTools.get(name);
@@ -103,8 +114,10 @@ function createHost(options: {
     },
     schemas(scope?: unknown) {
       const merged = new Map(builtins);
-      if (scope === boundScope)
-        for (const name of boundTools.keys()) merged.set(name, boundTools.get(name));
+      if (scope === agentKey)
+        for (const name of boundTools.keys()) {
+          if (!withheld.has(name)) merged.set(name, boundTools.get(name));
+        }
       for (const name of agentLayer.data.keys()) merged.set(name, agentLayer.get(name));
       return [...merged.keys()];
     },
@@ -163,6 +176,7 @@ function createHost(options: {
     },
   };
   agent.ctx = agentCtx;
+  (agentCtx as Record<symbol, unknown>)[Symbol("dsh.scope")] = agentKey;
 
   const warnCalls: string[] = [];
   const rootCtx = {
@@ -208,10 +222,10 @@ function createHost(options: {
       cleanup?.();
     },
     schemas() {
-      return toolsSvc.schemas(agent) as string[];
+      return toolsSvc.schemas(agentKey) as string[];
     },
     def(name: string) {
-      return toolsSvc.get(name, agent) as
+      return toolsSvc.get(name, agentKey) as
         | { name: string; execute(args: unknown, exec: unknown): Promise<unknown> }
         | undefined;
     },
@@ -263,6 +277,7 @@ describe("bound-generation preset probe", () => {
     expect(probe.presetId).toBe("standard");
     expect(probe.fallback).toBeUndefined();
     expect(probe.toolset).toEqual({
+      read: true,
       edit: true,
       strReplaceEditor: false,
       undo: true,
@@ -304,8 +319,15 @@ describe("bound-generation preset probe", () => {
 
     const probe = probeToolset(host.rootCtx as never, host.agent as never);
 
-    expect(probe.answers).toEqual({ edit: false, strReplaceEditor: false, write: false });
+    expect(probe.answers).toEqual({
+      readComposed: true,
+      readAdmitted: true,
+      edit: false,
+      strReplaceEditor: false,
+      write: false,
+    });
     expect(probe.toolset).toEqual({
+      read: true,
       edit: false,
       strReplaceEditor: false,
       undo: false,
@@ -366,6 +388,7 @@ describe("bound-generation preset probe", () => {
   it("undo follows edit and str_replace_editor is probed by name", () => {
     const toolset = toolsetFor((name) => ["read", "edit", "str_replace_editor"].includes(name));
     expect(toolset).toEqual({
+      read: true,
       edit: true,
       strReplaceEditor: true,
       undo: true,
@@ -380,6 +403,7 @@ describe("bound-generation preset probe", () => {
       { name: "tool:undo_last_edit", order: 1310, text: "undo" },
     ];
     const readOnly: HashlineToolset = {
+      read: true,
       edit: false,
       strReplaceEditor: false,
       undo: false,
@@ -388,6 +412,9 @@ describe("bound-generation preset probe", () => {
     expect(sectionsForToolset(sections, readOnly).map((section) => section.name)).toEqual([
       "tool:read",
     ]);
+    expect(
+      sectionsForToolset(sections, { ...readOnly, read: false }).map((section) => section.name),
+    ).toEqual([]);
     expect(
       sectionsForToolset(sections, UNCONDITIONAL_TOOLSET).map((section) => section.name),
     ).toEqual(["tool:read", "tool:edit", "tool:undo_last_edit"]);
@@ -486,6 +513,57 @@ describe("preset toolset policy (install)", () => {
     expect(registeredNames(host)).toEqual(["read"]);
     expect(host.def("read")).toBe(host.registrations.get("read"));
     expect(host.schemas()).toContain("read");
+  });
+
+  it("declines a composed read the agent's effective view denies", async () => {
+    const host = await mount({
+      mode: "preset",
+      preset: { id: "standard", tools: ["read", "edit"] },
+      boundScope: {},
+      generationKey: {},
+      denied: ["read"],
+    });
+
+    expect(registeredNames(host)).toEqual(["edit", "undo_last_edit"]);
+    expect(host.sections.map((section) => section.name)).toEqual([
+      "tool:edit",
+      "tool:undo_last_edit",
+    ]);
+    expect(host.def("read")).toBeUndefined();
+    expect(installDiagnosticFor("agent-1")).toMatchObject({
+      read: false,
+      probe: {
+        readComposed: true,
+        readAdmitted: false,
+        edit: true,
+        strReplaceEditor: false,
+        write: false,
+      },
+    });
+  });
+
+  it("keeps read when the same filter denies only edit", async () => {
+    const host = await mount({
+      mode: "preset",
+      preset: { id: "standard", tools: ["read", "edit"] },
+      boundScope: {},
+      generationKey: {},
+      denied: ["edit"],
+    });
+
+    expect(registeredNames(host)).toEqual(["read"]);
+    expect(host.sections.map((section) => section.name)).toEqual(["tool:read"]);
+    expect(host.def("read")).toBeDefined();
+    expect(installDiagnosticFor("agent-1")).toMatchObject({
+      read: true,
+      probe: {
+        readComposed: true,
+        readAdmitted: true,
+        edit: false,
+        strReplaceEditor: false,
+        write: false,
+      },
+    });
   });
 
   it("composes the first schema as the dispatchable set before announce", async () => {
@@ -619,7 +697,13 @@ describe("preset toolset policy (install)", () => {
       preset: "standard",
       boundKey: true,
       policy: "shadow",
-      probe: { edit: true, strReplaceEditor: false, write: false },
+      probe: {
+        readComposed: true,
+        readAdmitted: true,
+        edit: true,
+        strReplaceEditor: false,
+        write: false,
+      },
       tools: ["edit", "read", "undo_last_edit"],
       fallback: null,
       read: true,

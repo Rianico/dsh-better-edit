@@ -34,6 +34,8 @@ import { join } from "node:path";
 import { resolveDshHome } from "@deepseek-ai/dsh-home-paths";
 
 import { ensurePresetGuidance, renderSectionDefault } from "../../src/guidance.js";
+import { bindScopeParent } from "@deepseek-ai/dsh-scope";
+
 import { apply } from "../../src/index.js";
 import { setupTestHome } from "../support/fixtures.js";
 
@@ -79,8 +81,9 @@ interface RegisterFailure {
 interface HostOptions {
   /** Fail one `register` call with a non-collision error (no occupied entry). */
   registerFailure?: RegisterFailure;
+  /** Present a bound preset that composes `read`+`edit` while the agent view denies `read`. */
+  declinedRead?: { generationKey: object; agentKey: object };
 }
-
 interface Host {
   rootCtx: unknown;
   agent: { id: string };
@@ -148,10 +151,20 @@ function createHost(options: HostOptions = {}): Host {
     data: layerData,
   };
   const agent: { id: string; ctx?: unknown } = { id: "agent-isolation" };
-  const scoped = new Map<unknown, { tools: ScopedLayer }>([[agent, { tools: layer }]]);
-
+  const declined = options.declinedRead;
+  const composed = new Map<string, unknown>([
+    ["read", { name: "preset-read" }],
+    ["edit", { name: "preset-edit" }],
+  ]);
+  const agentKey = declined?.agentKey ?? agent;
+  if (declined) bindScopeParent(agentKey, declined.generationKey);
+  const scoped = new Map<unknown, { tools: ScopedLayer }>([[agentKey, { tools: layer }]]);
   const toolsSvc = {
-    get(name: string) {
+    get(name: string, scope?: unknown) {
+      if (declined !== undefined && scope === declined.generationKey) return composed.get(name);
+      if (declined !== undefined && scope === declined.agentKey) {
+        return layer.get(name) ?? (name === "edit" ? composed.get(name) : undefined);
+      }
       return layer.get(name);
     },
     layers: { scoped },
@@ -201,6 +214,7 @@ function createHost(options: HostOptions = {}): Host {
     },
   };
   agent.ctx = agentCtx;
+  (agentCtx as Record<symbol, unknown>)[Symbol("dsh.scope")] = agentKey;
 
   const warnCalls: string[] = [];
   const rootListeners = new Map<string, (payload: unknown) => void>();
@@ -217,6 +231,9 @@ function createHost(options: HostOptions = {}): Host {
     },
     get(service: string) {
       if (service === "tools") return toolsSvc;
+      if (service === "agentPresets" && declined) {
+        return { composedPreset: () => "standard" };
+      }
       return undefined;
     },
     fs: { sandboxMode: undefined },
@@ -324,6 +341,21 @@ describe("agent-layer tool install isolation (#123)", () => {
     expect(
       host.warnCalls.filter((message) => message.includes("guidance override file(s)")),
     ).toEqual([]);
+  });
+
+  it("hands the watcher no read definition when the bound filter denies read", async () => {
+    const host = createHost({ declinedRead: { generationKey: {}, agentKey: {} } });
+
+    mount(host);
+    await settle(host);
+
+    expect(registeredNames(host)).toEqual(["edit", "undo_last_edit"]);
+    expect(host.sections.map((section) => section.name)).toEqual([
+      "tool:edit",
+      "tool:undo_last_edit",
+    ]);
+    expect(onlyWatcherOptions().hashReadDef).toBeUndefined();
+    expect(hasWarn(host, "read is missing after one retry")).toBe(false);
   });
 
   it("S2 disposes the install when the agent dies in the same install turn", async () => {
