@@ -237,6 +237,8 @@ export interface ReadCardModel {
   lines: ReadLine[];
   totalLines: number;
   lang?: string;
+  /** Chrome above the rows; absent on every card with no note due. */
+  note?: string;
   maxLines: number;
 }
 
@@ -252,6 +254,7 @@ export function readCardModel(
     lines: presentation.lines,
     totalLines: presentation.totalLines,
     ...(presentation.lang === undefined ? {} : { lang: presentation.lang }),
+    ...(presentation.note === undefined ? {} : { note: presentation.note }),
     maxLines: surface === "details" ? DETAILS_READ_MAX_LINES : CHAT_READ_MAX_LINES,
   };
 }

@@ -108,6 +108,7 @@ describe("v6 shells — exact shapes after a v9 open", () => {
           "retired",
           "canons",
           "cards",
+          "outline_folds",
           "updated_at",
         ]);
       } finally {

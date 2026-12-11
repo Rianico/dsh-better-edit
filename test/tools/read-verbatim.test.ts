@@ -46,30 +46,30 @@ type RawReadTool = {
 };
 
 describe("read wire — mode", () => {
-  it("refuses outline on the live schema gate (INVALID_ARGS)", async () => {
+  it("admits outline on the live schema gate", async () => {
     await withTempFile("t.txt", "a\nb\n", async ({ cwd }) => {
       const { readTool } = setupIntegrationTest(cwd);
-      await expect(readTool.execute("r", { path: "t.txt", mode: "outline" })).rejects.toMatchObject(
-        { code: "INVALID_ARGS" },
-      );
+      const result = await readTool.execute("r", { path: "t.txt", mode: "outline" });
+      expect(getText(result)).toContain("[No symbols found.]");
     });
   });
 
-  it("refuses outline on the direct contract path with one stable sentence", () => {
-    expect(() => assertReadRequest({ path: "t.txt", mode: "outline" })).toThrow(READ_MODE_REFUSAL);
+  it("admits outline on the direct contract path and keeps one sentence for unknown modes", () => {
+    expect(() => assertReadRequest({ path: "t.txt", mode: "outline" })).not.toThrow();
+    expect(() => assertReadRequest({ path: "t.txt", mode: "bogus" })).toThrow(READ_MODE_REFUSAL);
     expect(READ_MODE_REFUSAL).toBe(
-      'Read request field "mode" must be "served" or "verbatim"; outline mode is not supported.',
+      'Read request field "mode" must be "served", "verbatim" or "outline".',
     );
     expect(() => assertReadRequest({ path: "t.txt", mode: "served" })).not.toThrow();
     expect(() => assertReadRequest({ path: "t.txt", mode: "verbatim" })).not.toThrow();
     expect(() => assertReadRequest({ path: "t.txt" })).not.toThrow();
   });
 
-  it("advertises only served and verbatim in the live schema", () => {
+  it("advertises served, verbatim and outline in the live schema", () => {
     const tool = buildReadTool(localIO()) as unknown as {
       parameters: { properties: { mode: { enum?: string[] } } };
     };
-    expect(tool.parameters.properties.mode.enum).toEqual(["served", "verbatim"]);
+    expect(tool.parameters.properties.mode.enum).toEqual(["served", "verbatim", "outline"]);
   });
 });
 

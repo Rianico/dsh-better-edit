@@ -73,6 +73,8 @@ export interface ReadPresentation {
   lines: ReadLine[];
   totalLines: number;
   lang?: string;
+  /** Chrome above the rows: the selection-range note, or the outline banner. Never a row. */
+  note?: string;
   presentationMeta: PresentationMeta;
 }
 
@@ -96,12 +98,14 @@ export function buildReadPresentation(content: {
   lines: readonly ReadLine[];
   totalLines: number;
   lang?: string;
+  note?: string;
 }): ReadPresentation {
   return {
     label: content.label,
     lines: [...content.lines],
     totalLines: content.totalLines,
     ...(content.lang === undefined ? {} : { lang: content.lang }),
+    ...(content.note === undefined ? {} : { note: content.note }),
     presentationMeta: { version: PRESENTATION_META_VERSION, kind: "read" },
   };
 }
@@ -229,12 +233,13 @@ export function narrowReadPresentation(input: unknown): ReadPresentation | undef
   try {
     const presentationMeta = narrowPresentationMeta(input, "read");
     if (presentationMeta === undefined || !isRecord(input)) return undefined;
-    const { label, totalLines, lang } = input;
+    const { label, totalLines, lang, note } = input;
     if (typeof label !== "string") return undefined;
     if (typeof totalLines !== "number" || !Number.isInteger(totalLines) || totalLines < 0) {
       return undefined;
     }
     if (lang !== undefined && typeof lang !== "string") return undefined;
+    if (note !== undefined && typeof note !== "string") return undefined;
     const rawLines = input.lines;
     if (!Array.isArray(rawLines)) return undefined;
     const lines: ReadLine[] = [];
@@ -248,6 +253,7 @@ export function narrowReadPresentation(input: unknown): ReadPresentation | undef
       lines,
       totalLines,
       ...(lang === undefined ? {} : { lang }),
+      ...(note === undefined ? {} : { note }),
       presentationMeta,
     };
   } catch {

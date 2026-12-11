@@ -30,6 +30,14 @@ import { resolveTarget } from "./paths.js";
 import type { FileIO } from "./fs-bridge.js";
 import type { ServedRow } from "./hashline/anchor-pipeline.js";
 import type { HashStore } from "./hash-store.js";
+import {
+  selectionRangeNote,
+  type SelectionNoteFailure,
+  type SelectionNoteOptions,
+} from "./selection-note/selection-range-note.js";
+import type { OffsetWindow, SpanProvider } from "./selection-note/provider-contract.js";
+import { outlineSeamOf } from "./selection-note/read-provider.js";
+import { outlineFoldRangesOf } from "./outline-folds.js";
 
 export const DEFAULT_MAX_LINES = 2000;
 export const DEFAULT_MAX_BYTES = 50 * 1024;
@@ -296,15 +304,20 @@ export interface AnchorWindow {
 /** A window as the wire accepts it: a line range or an anchor-centred range. */
 export type WireWindow = ReadWindow | AnchorWindow;
 
-/** Render mode of one read: `served` (anchored rows) or `verbatim` (plain rows, nothing served). */
-export type ReadMode = "served" | "verbatim";
+/** Render mode of one read: served (anchored rows), verbatim (plain rows), or outline (declarations). */
+export type ReadMode = "served" | "verbatim" | "outline";
 
-/**
- * The one stable E_BAD_PAYLOAD sentence the direct-call path speaks for an unsupported mode.
- * The live schema gate (an enum without `outline`) refuses the same value first as INVALID_ARGS.
- */
+/** The mode spellings, in wire order; the schema enum and the direct-call gate share this list. */
+export const READ_MODES = ["served", "verbatim", "outline"] as const satisfies readonly ReadMode[];
+
+/** Runtime guard for the direct-call path, so an unknown mode refuses with one sentence. */
+export function isReadMode(value: unknown): value is ReadMode {
+  return typeof value === "string" && (READ_MODES as readonly string[]).includes(value);
+}
+
+/** The one sentence an unknown mode speaks; outline is admitted, anything else is not. */
 export const READ_MODE_REFUSAL =
-  'Read request field "mode" must be "served" or "verbatim"; outline mode is not supported.';
+  'Read request field "mode" must be "served", "verbatim" or "outline".';
 
 /** One row a read page rendered: the single card source for both modes. */
 export interface ShownRow {
@@ -840,6 +853,45 @@ function buildWindowSection(params: {
   };
 }
 
+interface NoteResolution {
+  clauses: readonly (string | undefined)[];
+  failure?: SelectionNoteFailure;
+}
+
+/** Ask the note seam for one finished line per window; absent inputs are silence, never a fault. */
+async function resolveNotes(
+  note: SelectionNoteOptions | undefined,
+  path: string | undefined,
+  windows: readonly OffsetWindow[],
+  totalLines: number,
+): Promise<NoteResolution> {
+  if (note === undefined || path === undefined || windows.length === 0)
+    return { clauses: windows.map(() => undefined) };
+  return selectionRangeNote({
+    file: path,
+    windows,
+    totalLines,
+    provider: note.provider,
+    enabled: note.enabled,
+  });
+}
+
+/** The finished line for one rendered page, or silence plus any fault the tool logs. */
+async function pageNote(
+  note: SelectionNoteOptions | undefined,
+  path: string | undefined,
+  startLine: number,
+  endLine: number,
+  totalLines: number,
+): Promise<NoteResolution> {
+  return resolveNotes(
+    note,
+    path,
+    [{ offset: startLine, limit: endLine - startLine + 1 }],
+    totalLines,
+  );
+}
+
 /**
  * Multi-window read (one tool result, several requested line ranges). The ranges merge into their
  * union first (see `mergeWindowRuns`), so a line requested by several windows renders and is
@@ -849,7 +901,7 @@ function buildWindowSection(params: {
  * the auto-read budget by N. Rows are served only for the lines actually shown; because each
  * position belongs to exactly one run, the union's position record is injective by construction.
  */
-function buildWindowedPreview(params: {
+async function buildWindowedPreview(params: {
   windows: ReadWindow[];
   /** Anchor-miss warnings, rendered as one leading block in request order. */
   warnings: readonly string[];
@@ -860,7 +912,18 @@ function buildWindowedPreview(params: {
   maxLineBytes: number;
   maxTruncLines: number;
   verbatim: boolean;
-}): { text: string; truncation?: TruncationResult; served: ServedRow[]; shown: ShownRow[] } {
+  /** The absolute path the note names; undefined keeps every block silent. */
+  path: string | undefined;
+  /** The note seam's inputs; undefined or disabled keeps every block silent. */
+  note: SelectionNoteOptions | undefined;
+}): Promise<{
+  text: string;
+  truncation?: TruncationResult;
+  served: ServedRow[];
+  shown: ShownRow[];
+  note?: string;
+  noteFailure?: SelectionNoteFailure;
+}> {
   const { windows, warnings, allLines, allHashes, totalLines, maxLineBytes, maxTruncLines } =
     params;
   const blocks: string[] = warnings.length > 0 ? [warnings.join("\n\n")] : [];
@@ -871,7 +934,14 @@ function buildWindowedPreview(params: {
   let remainingBytes = maxLineBytes;
   let remainingLines = maxTruncLines;
 
-  for (const plan of mergeWindowRuns(windows, totalLines)) {
+  const plans = mergeWindowRuns(windows, totalLines);
+  const runWindows: OffsetWindow[] = plans
+    .filter((plan): plan is Extract<WindowPlan, { kind: "run" }> => plan.kind === "run")
+    .map((plan) => ({ offset: plan.startLine, limit: plan.endLine - plan.startLine + 1 }));
+  const notes = await resolveNotes(params.note, params.path, runWindows, totalLines);
+  let runIndex = 0;
+
+  for (const plan of plans) {
     if (plan.kind === "pastEof") {
       sections.push(
         `Offset ${plan.offset} is beyond end of file (${totalLines} lines total). Use offset=1 to read from the start, or offset=${totalLines} to read the last line.`,
@@ -908,7 +978,9 @@ function buildWindowedPreview(params: {
       remainingLines,
       verbatim: params.verbatim,
     });
-    sections.push(`${header}\n${built.text}`);
+    const clause = notes.clauses[runIndex++]!;
+    const section = `${header}\n${built.text}`;
+    sections.push(clause === undefined ? section : `${clause}\n${section}`);
     for (const row of built.served) servedRows.push(row);
     for (const row of built.shown) shownRows.push(row);
     remainingLines -= built.text === "" ? 0 : built.text.split("\n").length;
@@ -916,11 +988,140 @@ function buildWindowedPreview(params: {
     if (truncation === undefined && built.truncation) truncation = built.truncation;
   }
 
+  const pageNote = notes.clauses.find((clause) => clause !== undefined);
   return {
     text: [...blocks, ...sections].join("\n\n"),
     ...(truncation ? { truncation } : {}),
+    ...(pageNote === undefined ? {} : { note: pageNote }),
+    ...(notes.failure === undefined ? {} : { noteFailure: notes.failure }),
     served: [...servedRows].sort((left, right) => left.position - right.position),
     shown: [...shownRows].sort((left, right) => left.position - right.position),
+  };
+}
+
+/** The inline warning an outline read leaves when the caller also named windows or a page. */
+export const OUTLINE_IGNORED_WINDOWS_WARNING =
+  "[Window warning: caller windows ignored in outline mode]";
+
+/** What an outline serves when the seam answered nothing, declined, or was cold. */
+export const NO_SYMBOLS_FOUND = "[No symbols found.]";
+
+/** The outline page's decided plan: sorted declaration lines plus the facts the banner states. */
+export interface OutlineRequest {
+  /** Sorted, deduped 1-indexed declaration lines; one single-line window per line. */
+  readonly lines: readonly number[];
+  /** Symbols the provider answered (a line shared by two symbols still counts twice). */
+  readonly symbolCount: number;
+  /** True when the caller named windows, offset or limit and the mode overrode them. */
+  readonly ignoredCallerWindows: boolean;
+  /** The path as the caller named it, so the banner and the card label agree. */
+  readonly label: string;
+}
+
+/** Whether the caller actually named windows; `undefined` and `[]` both mean none. */
+function namedCallerWindows(windows: unknown): boolean {
+  if (windows === undefined) return false;
+  if (Array.isArray(windows)) return windows.length > 0;
+  return true;
+}
+
+/** Ask the provider's outline seam for declaration lines; any answer is silence, never a fault. */
+async function outlineRequestFor(
+  provider: SpanProvider | undefined,
+  file: string,
+  label: string,
+  opts: { windows?: unknown; offset?: number; limit?: number },
+): Promise<OutlineRequest> {
+  const ignoredCallerWindows =
+    namedCallerWindows(opts.windows) || opts.offset !== undefined || opts.limit !== undefined;
+  const seam = outlineSeamOf(provider);
+  let symbols: readonly { line: number }[] = [];
+  if (seam !== undefined) {
+    try {
+      symbols = await seam(file);
+    } catch {
+      symbols = [];
+    }
+  }
+  const lines = [
+    ...new Set(
+      symbols.map((symbol) => symbol.line).filter((line) => Number.isInteger(line) && line >= 1),
+    ),
+  ].sort((left, right) => left - right);
+  return { lines, symbolCount: symbols.length, ignoredCallerWindows, label };
+}
+
+/** The one leading outline line; it replaces every per-row `=== Lines a-b of N ===` tick. */
+function outlineBanner(outline: OutlineRequest, totalLines: number, foldedRegions: number): string {
+  return `◤ outline · ${outline.label} · ${outline.symbolCount} symbols in ${totalLines} lines · ${foldedRegions} folded regions`;
+}
+
+/**
+ * The outline page: the banner, then one leased single-line row per declaration line, then an
+ * honest truncation notice when the shared budget cut the set. No per-row ticks and no note.
+ */
+async function buildOutlinePage(
+  text: string,
+  outline: OutlineRequest,
+  fileHashes: string[] | undefined,
+  path: string | undefined,
+  maxLineBytes: number,
+  maxTruncLines: number,
+): Promise<{
+  text: string;
+  truncation?: TruncationResult;
+  served: ServedRow[];
+  shown: ShownRow[];
+  note?: string;
+}> {
+  const allLines = visLines(text);
+  const totalLines = allLines.length;
+  const badges = outline.ignoredCallerWindows ? [OUTLINE_IGNORED_WINDOWS_WARNING] : [];
+  const lines = outline.lines.filter(
+    (line) => Number.isInteger(line) && line >= 1 && line <= totalLines,
+  );
+  if (lines.length === 0) {
+    return { text: [...badges, NO_SYMBOLS_FOUND].join("\n\n"), served: [], shown: [] };
+  }
+
+  const allHashes =
+    fileHashes ?? (await (path === undefined ? lineHashes(text) : lineHashes(text, path)));
+  const oversized = new Map<number, number>();
+  const rows = lines.map((line) => {
+    const hash = allHashes[line - 1]!;
+    const bytes = rowBytes(hash, allLines[line - 1]!, false);
+    if (bytes > maxLineBytes) oversized.set(line, bytes);
+    return bytes > maxLineBytes
+      ? oversizedRowPlaceholder({ lineNumber: line, bytes })
+      : `${hash}${HASH_SEP}${allLines[line - 1]!}`;
+  });
+  const truncation = truncateHead(rows.join("\n"), {
+    maxBytes: maxLineBytes,
+    maxLines: maxTruncLines,
+  });
+  const shownRows = truncation.firstLineExceedsLimit ? 0 : truncation.outputLines;
+  const served: ServedRow[] = [];
+  const shown: ShownRow[] = [];
+  for (let index = 0; index < shownRows; index++) {
+    const line = lines[index]!;
+    shown.push({ position: line - 1, text: rows[index]! });
+    if (!oversized.has(line)) served.push({ position: line - 1, hash: allHashes[line - 1]! });
+  }
+
+  const foldedRegions = outlineFoldRangesOf(served.map((row) => row.position + 1)).length;
+  const banner = outlineBanner(outline, totalLines, foldedRegions);
+  const page = [banner, ...rows.slice(0, shownRows)];
+  if (truncation.truncated) {
+    page.push(
+      `[Outline truncated at the read budget: ${shownRows} of ${lines.length} declaration lines shown. Use mode "served" with offset/limit to read more.]`,
+    );
+  }
+  return {
+    text: [...badges, page.join("\n")].join("\n\n"),
+    ...(truncation.truncated ? { truncation } : {}),
+    served,
+    shown,
+    note: banner,
   };
 }
 
@@ -932,6 +1133,10 @@ export async function fmtReadPreview(
     windows?: unknown;
     /** Resolve `around_anchor` windows through the shared read-only lease source. */
     leaseSource?: LeaseSpanSourceFactory;
+    /** The note seam's inputs; absent means no note. */
+    note?: SelectionNoteOptions;
+    /** The outline plan; when present it replaces every other selection rule. */
+    outline?: OutlineRequest;
     /** true renders plain rows: no anchors, nothing served, prefix-free size accounting. */
     verbatim?: boolean;
   },
@@ -945,11 +1150,24 @@ export async function fmtReadPreview(
   nextOffset?: number;
   served: ServedRow[];
   shown: ShownRow[];
+  note?: string;
+  noteFailure?: SelectionNoteFailure;
 }> {
   const allLines = visLines(text);
   const totalLines = allLines.length;
+  if (options.outline !== undefined) {
+    return buildOutlinePage(
+      text,
+      options.outline,
+      precomputedHashes,
+      path,
+      maxLineBytes,
+      maxTruncLines,
+    );
+  }
   const startLine = normPosInt(options.offset, "offset") ?? 1;
   const verbatim = options.verbatim === true;
+  const noteInput = verbatim ? undefined : options.note;
   const requested = admitWindows(options.windows);
   const plan = hasRequestedWindows(requested)
     ? await resolveWindows(requested, {
@@ -996,6 +1214,8 @@ export async function fmtReadPreview(
       maxLineBytes,
       maxTruncLines,
       verbatim,
+      path,
+      note: noteInput,
     });
   }
   if (startLine > totalLines) {
@@ -1018,7 +1238,7 @@ export async function fmtReadPreview(
     bytes: rowBytes(selectedHashes[index], line, verbatim),
   }));
   if (rowSizes.some((row) => row.bytes > maxBytes)) {
-    return buildOversizedPreview({
+    const oversized = buildOversizedPreview({
       rowSizes,
       selected,
       selectedHashes,
@@ -1029,6 +1249,14 @@ export async function fmtReadPreview(
       maxTruncLines,
       verbatim,
     });
+    const page = await pageNote(noteInput, path, startLine, endIdx, totalLines);
+    return {
+      ...oversized,
+      ...(page.clauses[0] === undefined
+        ? {}
+        : { text: `${page.clauses[0]}\n${oversized.text}`, note: page.clauses[0] }),
+      ...(page.failure === undefined ? {} : { noteFailure: page.failure }),
+    };
   }
   const normal = buildNormalPreview({
     formatted,
@@ -1041,10 +1269,13 @@ export async function fmtReadPreview(
     selectedHashes,
     verbatim,
   });
+  const page = await pageNote(noteInput, path, startLine, endIdx, totalLines);
   return {
-    text: normal.preview,
+    text: page.clauses[0] === undefined ? normal.preview : `${page.clauses[0]}\n${normal.preview}`,
     truncation: normal.truncation.truncated ? normal.truncation : undefined,
     ...(normal.nextOffset !== undefined ? { nextOffset: normal.nextOffset } : {}),
+    ...(page.clauses[0] === undefined ? {} : { note: page.clauses[0] }),
+    ...(page.failure === undefined ? {} : { noteFailure: page.failure }),
     served: normal.served,
     shown: normal.shown,
   };
@@ -1059,6 +1290,10 @@ export interface FileView {
   absolutePath: string;
   truncation?: TruncationResult;
   nextOffset?: number;
+  /** Chrome above the rows: the selection-range note or the outline banner; never a row. */
+  note?: string;
+  /** The note seam's fault, reported by the tool once per session; absence is silence. */
+  noteFailure?: SelectionNoteFailure;
   /** Anchors this read's alignment retired; `read-and-serve` persists them after the serve write. */
   retiredHashes?: string[];
   /**
@@ -1090,6 +1325,8 @@ export interface PreviewOpts {
   limit?: number;
   /** FU-6 (2334352) + anchor windows: wins over offset/limit when non-empty; admitted downstream. */
   windows?: unknown;
+  /** The note seam's inputs; absent means no note. */
+  note?: SelectionNoteOptions;
 }
 
 export interface ReadViewOpts extends PreviewOpts {
@@ -1100,7 +1337,7 @@ export interface ReadViewOpts extends PreviewOpts {
   previous?: { content: string; hashes: string[]; removedHashes?: Set<string> };
   /** Resolve `around_anchor` windows through the shared read-only lease source. */
   leaseSource?: LeaseSpanSourceFactory;
-  /** Render mode; absent means `served`. `verbatim` is hashless and serves nothing. */
+  /** Render mode; absent means `served`. `verbatim` is hashless; `outline` ignores caller windows. */
   mode?: ReadMode;
 }
 
@@ -1112,6 +1349,8 @@ export async function readView(
 ): Promise<FileView> {
   const { signal } = opts;
   const verbatim = opts.mode === "verbatim";
+  const modeName: string | undefined = opts.mode;
+  const note = modeName === "verbatim" || modeName === "outline" ? undefined : opts.note;
   const absolutePath = await io.resolve(path, cwd, signal);
   const rawText = await io.readText(absolutePath, signal, opts.encoding);
   const {
@@ -1135,6 +1374,10 @@ export async function readView(
     previous: opts.previous,
     hashless: verbatim,
   });
+  const outline =
+    modeName === "outline"
+      ? await outlineRequestFor(opts.note?.provider, absolutePath, path, opts)
+      : undefined;
   const r = await fmtReadPreview(
     normalized,
     {
@@ -1143,12 +1386,15 @@ export async function readView(
       windows: opts.windows,
       leaseSource: opts.leaseSource,
       verbatim,
+      ...(note === undefined ? {} : { note }),
+      ...(outline === undefined ? {} : { outline }),
     },
     fileHashes,
     absolutePath,
   );
-  const admitted = admitWindows(opts.windows);
+  const admitted = modeName === "outline" ? undefined : admitWindows(opts.windows);
   const fullRead =
+    modeName !== "outline" &&
     opts.offset === undefined &&
     opts.limit === undefined &&
     !hasRequestedWindows(admitted) &&
@@ -1161,6 +1407,8 @@ export async function readView(
     absolutePath,
     truncation: r.truncation,
     nextOffset: r.nextOffset,
+    ...(r.note === undefined ? {} : { note: r.note }),
+    ...(r.noteFailure === undefined ? {} : { noteFailure: r.noteFailure }),
     fullRead,
     hadUtf8DecodeErrors,
     bom,

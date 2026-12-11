@@ -12,7 +12,7 @@
 import { EDITS_MAX_ITEMS } from "./constants.js";
 import { isEncodingMigrationConsent } from "./encoding-consent.js";
 import type { EncodingMigrationConsent } from "./encoding-consent.js";
-import { admitWindows, READ_MODE_REFUSAL, windowsValueOf } from "./file-view.js";
+import { admitWindows, isReadMode, READ_MODE_REFUSAL, windowsValueOf } from "./file-view.js";
 import type { ReadMode, WireWindow } from "./file-view.js";
 import type { EditMode } from "./edit-mode.js";
 import { isRec, normalizeFilePath, rejectUnknownFields } from "./utils.js";
@@ -84,7 +84,7 @@ export interface ReadParams {
    * (max MAX_READ_WINDOWS) are validated in file-view's normWindows.
    */
   windows?: WireWindow[];
-  /** Render mode: `served` (default) or `verbatim`; `outline` is not advertised. */
+  /** Render mode: `served` (default), `verbatim`, or `outline` (declaration lines only). */
   mode?: ReadMode;
 }
 
@@ -545,13 +545,14 @@ export function assertReadRequest(request: unknown): asserts request is ReadPara
       message: 'Read request requires a non-empty "path" string.',
     });
   }
+  if (request.mode !== undefined && !isReadMode(request.mode)) {
+    throw new DomainError("E_BAD_PAYLOAD", { message: READ_MODE_REFUSAL });
+  }
+  if (request.mode === "outline") return;
   if ("windows" in request) {
     const windows = windowsValueOf(request.windows);
     admitWindows(windows);
     if (windows !== undefined) request.windows = windows;
-  }
-  if (request.mode !== undefined && request.mode !== "served" && request.mode !== "verbatim") {
-    throw new DomainError("E_BAD_PAYLOAD", { message: READ_MODE_REFUSAL });
   }
 }
 

@@ -434,7 +434,7 @@ truncation behave as in served mode. Empty files and a lone blank line render di
 - Verbatim allocates no anchors and writes no served, lease, snapshot or drift state.
 - `fullRead` stays mode-free; the mode gates the side effects, not the verdict.
 - Verbatim rows still count against the same line and byte budgets, with prefix-free sizes.
-- `outline` is not advertised; the mode union is `served | verbatim`.
+- `outline` is `served | verbatim | outline`; outline serves one leased single-line row per symbol declaration line under one `◤ outline` banner (no per-row tick, no note), ignores caller windows with one warning, records the folds between rows, and leaves bodies unserved (ADR-0065).
 
 **Evidence.** `src/file-view.ts` (`normFromText` hashless branch, `fmtLines`, `shownOf`),
 `src/read-and-serve.ts`, `src/tool-read.ts`, ADR-0064, `test/tools/read-verbatim.test.ts`.
@@ -486,13 +486,13 @@ and emits `fs/observed`, but never records served state, so it cannot authorize 
 
 These are host-boundary decisions, not missing work. Revisit only with a new ADR.
 
-| Upstream capability      | Why it has no carrier here                                                                                                                          |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bash view interception   | dsh owns the `bash` tool; this plugin shadows only file tools and a write hook. Intercepting bash would need a host event this plugin does not own. |
-| Search hook              | Same boundary: dsh's search surface is not this plugin's tool.                                                                                      |
-| pi-lens IO bridge        | pi-lens is a pi extension; dsh has no equivalent bridge service here.                                                                               |
-| TUI preview / presenter  | The plugin does not own the TUI presenter; the Web client is served separately through the keyed `tool.call.toolview` slot (ADR-0059).              |
-| Read expansion providers | Would require an AST/symbol service in dsh; not present in the pinned host surface.                                                                 |
+| Upstream capability                   | Why it has no carrier here                                                                                                                                                                           |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bash view interception                | dsh owns the `bash` tool; this plugin shadows only file tools and a write hook. Intercepting bash would need a host event this plugin does not own.                                                  |
+| Search hook                           | Same boundary: dsh's search surface is not this plugin's tool.                                                                                                                                       |
+| pi-lens IO bridge                     | pi-lens is a pi extension; dsh has no equivalent bridge service here.                                                                                                                                |
+| TUI preview / presenter               | The plugin does not own the TUI presenter; the Web client is served separately through the keyed `tool.call.toolview` slot (ADR-0059).                                                               |
+| Read-expansion bash view / LSP source | The provider seam is adopted (ADR-0065 decisions 8-9: AST/Markdown/paragraph providers, optional `web-tree-sitter`, pinned lazy grammars). What stays out: bash-view interception and an LSP source. |
 
 ## 11. Maintenance rules
 

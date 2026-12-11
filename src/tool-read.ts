@@ -14,7 +14,7 @@ import { readAndServe } from "./read-and-serve.js";
 import { READ_DESCRIPTION } from "./prompts.js";
 import { normalizeEncoding, SUPPORTED_ENCODINGS_LABEL } from "./encoding.js";
 import { DomainError } from "./domain-errors.js";
-import { MAX_READ_WINDOWS } from "./file-view.js";
+import { MAX_READ_WINDOWS, READ_MODES } from "./file-view.js";
 import { ANCHOR_LEN } from "./hashline/geometry.js";
 import { MAX_READ_LINE_BYTES } from "./constants.js";
 import { buildReadPresentation, capReadLine, langForPath } from "./presentation-meta.js";
@@ -23,15 +23,29 @@ import type { FileIO } from "./fs-bridge.js";
 import { renderTextWarning } from "./render-text-warning.js";
 import { execCwd, execSessionKey } from "./workspace-context.js";
 import { withWorkspace } from "./workspace-context.js";
+import { loadConfig } from "./store-config.js";
+import { createReadSpanProvider } from "./selection-note/read-provider.js";
+import type { SpanProvider } from "./selection-note/provider-contract.js";
+import type { SelectionNoteOptions } from "./selection-note/selection-range-note.js";
+
+/** What a session injects once: the note provider, and where its faults are reported. */
+export interface ReadToolOptions {
+  spanProvider?: SpanProvider;
+  onProviderFault?: (message: string) => void;
+}
 
 /**
  * Register the hash-anchored `read` tool on the calling agent's scope.
  * @param _rootCtx - host context.
  * @param agentCtx - the agent's scoped context (own scope layer).
  * @param io - the filesystem bridge.
+ * @param options - the session's note provider and fault sink (absent = prose providers, console.warn).
  * @returns the exact disposer that unregisters the tool.
  */
-export function buildReadTool(io: FileIO) {
+export function buildReadTool(io: FileIO, options: ReadToolOptions = {}) {
+  const provider = options.spanProvider ?? createReadSpanProvider();
+  const reportFault = options.onProviderFault ?? ((message: string) => console.warn(message));
+  let faultLogged = false;
   const def = defineTool({
     name: "read",
     description: READ_DESCRIPTION,
@@ -90,9 +104,9 @@ export function buildReadTool(io: FileIO) {
       },
       mode: {
         type: "string",
-        enum: ["served", "verbatim"],
+        enum: [...READ_MODES],
         description:
-          'Render mode: "served" (default) shows anchored HASH│ rows and records them as served; "verbatim" shows plain text, allocates no anchors and records nothing',
+          'Render mode: "served" (default) shows anchored HASH│ rows and records them as served; "verbatim" shows plain text, allocates no anchors and records nothing; "outline" serves one anchored row per symbol declaration line and ignores caller windows',
       },
     },
     output: {
@@ -121,6 +135,7 @@ export function buildReadTool(io: FileIO) {
                   },
                 },
               },
+              note: { type: "string" },
               presentationMeta: {
                 type: "object",
                 required: true,
@@ -156,20 +171,34 @@ export function buildReadTool(io: FileIO) {
         assertReadRequest(canonical);
         const rawPath = canonical.path;
 
-        const { text, absolutePath, warning, shown, totalLines } = await readAndServe(
-          io,
-          rawPath,
-          cwd,
-          {
-            sessionKey,
-            signal,
-            offset: canonical.offset,
-            limit: canonical.limit,
-            windows: canonical.windows,
-            mode: canonical.mode,
-            encoding: encoding as string | undefined,
-          },
-        );
+        const note: SelectionNoteOptions = {
+          provider,
+          enabled: loadConfig().selectionRange,
+        };
+        const {
+          text,
+          absolutePath,
+          warning,
+          shown,
+          totalLines,
+          note: cardNote,
+          noteFailure,
+        } = await readAndServe(io, rawPath, cwd, {
+          sessionKey,
+          signal,
+          offset: canonical.offset,
+          limit: canonical.limit,
+          windows: canonical.windows,
+          mode: canonical.mode,
+          encoding: encoding as string | undefined,
+          note,
+        });
+        if (noteFailure !== undefined && !faultLogged) {
+          faultLogged = true;
+          reportFault(
+            `dsh-better-edit: selection-range note provider failed (${noteFailure.source}: ${noteFailure.reason}) for ${rawPath}`,
+          );
+        }
         await io.emitObserved(absolutePath, exec, signal);
 
         const lines = shown.map((row) => ({
@@ -182,6 +211,7 @@ export function buildReadTool(io: FileIO) {
           lines,
           totalLines,
           ...(lang === undefined ? {} : { lang }),
+          ...(cardNote === undefined ? {} : { note: cardNote }),
         });
 
         return warning ? { text, warning, presentation } : { text, presentation };

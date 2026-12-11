@@ -14,6 +14,11 @@ import { errCode } from "./utils.js";
 import { SUPPORTED_ENCODINGS } from "./encoding.js";
 import { parseSpanMode, SPAN_MODE_DEFAULT, SPAN_MODE_ENV_VAR } from "./span-mode.js";
 import {
+  parseSelectionRange,
+  SELECTION_RANGE_DEFAULT,
+  SELECTION_RANGE_ENV_VAR,
+} from "./selection-range.js";
+import {
   ENCODING_MIGRATION_CONSENTS,
   ENCODING_MIGRATION_ENV_VAR,
   isEncodingMigrationConsent,
@@ -123,6 +128,7 @@ const StoreConfigSchema = z.object({
   allowEncodingMigration: z.enum(ENCODING_MIGRATION_CONSENTS).optional(),
   supportedEncodings: z.array(z.string()).default([...SUPPORTED_ENCODINGS]),
   spanMode: z.enum(["hint", "strict"]).default("hint"),
+  selectionRange: z.boolean().default(SELECTION_RANGE_DEFAULT),
   undo_ttl_s: z.number().int().min(-1).default(604800),
   storeMaxAgeS: z.number().int().min(1).default(2592000),
   storeMaxTotalBytes: z.number().int().min(0).default(524288000),
@@ -143,6 +149,7 @@ let cachedEnvNormalizeToUtf8: string | undefined;
 let cachedEnvSupportedEncodings: string | undefined;
 let cachedEnvSpanMode: string | undefined;
 let cachedEnvEol: string | undefined;
+let cachedEnvSelectionRange: string | undefined;
 let cachedEnvAllowEncodingMigration: string | undefined;
 
 export function configFilePath(): string {
@@ -177,6 +184,10 @@ supportedEncodings: [${SUPPORTED_ENCODINGS.join(", ")}]
 # served-span policy for edit payloads: "hint" (default; disclose a replaced unserved interior) |
 # "strict" (refuse before any write — audit/CI)
 spanMode: hint
+
+# selection-range note: true (default) prints one leading ◤ line naming what encloses a windowed
+# served read; false silences it without touching outline mode
+selectionRange: true
 
 # line ending a write uses: AUTO = the file's dominant terminator, else the system one | LF | CRLF | CR
 # cross-platform repos relying on .gitattributes: prefer LF
@@ -338,6 +349,16 @@ function fsAdapter(): Partial<StoreConfig> {
         out.spanMode = mode;
       }
     }
+    if (parsed.selectionRange !== undefined) {
+      const enabled = parseSelectionRange(parsed.selectionRange);
+      if (enabled === undefined) {
+        console.warn(
+          `dsh-better-edit: selectionRange "${parsed.selectionRange}" invalid — expected true|false, fallback to ${SELECTION_RANGE_DEFAULT}`,
+        );
+      } else {
+        out.selectionRange = enabled;
+      }
+    }
     if (parsed.supportedEncodings !== undefined) {
       const arr = parseSupportedEncodingsRaw(parsed.supportedEncodings);
       if (arr === undefined)
@@ -443,6 +464,17 @@ function envAdapter(base: StoreConfig): Partial<StoreConfig> {
       out.spanMode = mode;
     }
   }
+  const envSelectionRange = process.env[SELECTION_RANGE_ENV_VAR];
+  if (envSelectionRange !== undefined) {
+    const enabled = parseSelectionRange(envSelectionRange);
+    if (enabled === undefined) {
+      console.warn(
+        `dsh-better-edit: ${SELECTION_RANGE_ENV_VAR} "${envSelectionRange}" invalid — expected true|false, fallback to ${base.selectionRange}`,
+      );
+    } else {
+      out.selectionRange = enabled;
+    }
+  }
   const envEol = process.env[EOL_ENV_VAR];
   if (envEol !== undefined) {
     const setting = parseEnvEolSetting(envEol);
@@ -477,6 +509,8 @@ function complementMissingFieldsSync(yamlPath: string, yamlPartial: Partial<Stor
   if (yamlPartial.supportedEncodings === undefined)
     missingLines.push(`supportedEncodings: [${SUPPORTED_ENCODINGS.join(", ")}]`);
   if (yamlPartial.spanMode === undefined) missingLines.push("spanMode: hint");
+  if (yamlPartial.selectionRange === undefined)
+    missingLines.push(`selectionRange: ${SELECTION_RANGE_DEFAULT}`);
   if (yamlPartial.undo_ttl_s === undefined) missingLines.push("undo_ttl_s: 604800");
   if (yamlPartial.storeMaxAgeS === undefined) missingLines.push("storeMaxAgeS: 2592000");
   if (yamlPartial.storeMaxTotalBytes === undefined)
@@ -514,6 +548,7 @@ export function loadConfig(): StoreConfig {
   const envSpanMode = process.env[SPAN_MODE_ENV_VAR];
   const envEol = process.env[EOL_ENV_VAR];
   const envConsent = process.env[ENCODING_MIGRATION_ENV_VAR];
+  const envSelectionRange = process.env[SELECTION_RANGE_ENV_VAR];
 
   if (
     cachedConfig !== undefined &&
@@ -526,7 +561,8 @@ export function loadConfig(): StoreConfig {
     cachedEnvSupportedEncodings === envSup &&
     cachedEnvSpanMode === envSpanMode &&
     cachedEnvEol === envEol &&
-    cachedEnvAllowEncodingMigration === envConsent
+    cachedEnvAllowEncodingMigration === envConsent &&
+    cachedEnvSelectionRange === envSelectionRange
   ) {
     return cachedConfig;
   }
@@ -568,6 +604,7 @@ export function loadConfig(): StoreConfig {
   cachedEnvSpanMode = envSpanMode;
   cachedEnvEol = envEol;
   cachedEnvAllowEncodingMigration = envConsent;
+  cachedEnvSelectionRange = envSelectionRange;
   return cfg;
 }
 
@@ -583,4 +620,5 @@ export function _resetConfigCache(): void {
   cachedEnvSpanMode = undefined;
   cachedEnvEol = undefined;
   cachedEnvAllowEncodingMigration = undefined;
+  cachedEnvSelectionRange = undefined;
 }

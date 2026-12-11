@@ -22,7 +22,14 @@ import {
   terminatorKindsUsed,
 } from "../eol-config.js";
 import { normFromText } from "../file-view.js";
-import { scanDrift, loadServed, loadServedCanons, loadRetiredAnchors } from "../session-view.js";
+import {
+  scanDrift,
+  loadServed,
+  loadServedCanons,
+  loadRetiredAnchors,
+  loadOutlineFolds,
+} from "../session-view.js";
+import type { OutlineFoldRange } from "../outline-folds.js";
 import { applyEdit, resEdit, type HEdit, type NEdit } from "../hashline/anchor-pipeline.js";
 import type { LeaseSpanSource } from "../hashline/served-evidence.js";
 import { lineHashes } from "../hashline/hash.js";
@@ -257,6 +264,7 @@ function resolveSameFileCopy(args: {
   mode: EditMode | undefined;
   leaseSource: LeaseSpanSource | undefined;
   spanMode: SpanMode;
+  outlineFolds?: readonly OutlineFoldRange[];
 }): string {
   const probe = resEdit({
     anchor_from: args.ref.anchor_from,
@@ -276,6 +284,7 @@ function resolveSameFileCopy(args: {
       args.mode,
       args.leaseSource,
       args.spanMode,
+      args.outlineFolds,
     );
     const literalBypass = formatWarning("W_LITERAL_BYPASS", {});
     for (const warning of probed.warnings ?? []) {
@@ -348,6 +357,7 @@ async function resolveForeignCopy(args: {
   });
   const served = await loadServed(args.sessionKey, args.sourceAbsolutePath);
   const servedCanons = await loadServedCanons(args.sessionKey, args.sourceAbsolutePath);
+  const outlineFolds = await loadOutlineFolds(args.sessionKey, args.sourceAbsolutePath);
   const leaseStore = await loadLeaseStore();
   const leaseSource =
     leaseStore === undefined
@@ -371,6 +381,7 @@ async function resolveForeignCopy(args: {
       args.mode,
       leaseSource,
       args.spanMode,
+      outlineFolds,
     );
     const literalBypass = formatWarning("W_LITERAL_BYPASS", {});
     for (const warning of probed.warnings ?? []) {
@@ -420,6 +431,8 @@ export interface ApplyOneInput {
   leaseSource?: LeaseSpanSource;
   /** Served-span policy resolved once by the batch for this file ("hint" default). */
   spanMode?: SpanMode;
+  /** The outline fold record for this file (T4); empty/absent leaves the gate inert. */
+  outlineFolds?: readonly OutlineFoldRange[];
   sessionKey?: string;
   /** Pre-resolved edit (single path keeps resEdit before IO for error order). */
   edit?: HEdit;
@@ -494,6 +507,7 @@ export async function applyOne(
       input.mode,
       input.leaseSource,
       input.spanMode,
+      input.outlineFolds,
     );
   } catch (error) {
     if (error instanceof AnchorMismatchError || error instanceof ServedRejectionError) {
@@ -922,6 +936,7 @@ export async function runFileEdits(
 
   const served = await loadServed(opts.sessionKey, absolutePath);
   const servedCanons = await loadServedCanons(opts.sessionKey, absolutePath);
+  const outlineFolds = await loadOutlineFolds(opts.sessionKey, absolutePath);
   const warnings: string[] = [];
   let neverServedTotal = 0;
   let bareServedTotal = 0;
@@ -1050,6 +1065,7 @@ export async function runFileEdits(
         item.mode,
         originalLeaseSource,
         spanMode,
+        outlineFolds,
       );
     } catch (error) {
       if (!(error instanceof DomainError)) throw error;
@@ -1104,6 +1120,7 @@ export async function runFileEdits(
               mode: item.mode,
               leaseSource,
               spanMode,
+              outlineFolds,
             });
       } catch (error) {
         if (error instanceof AnchorMismatchError || error instanceof ServedRejectionError) {
@@ -1152,6 +1169,7 @@ export async function runFileEdits(
         mode: item.mode,
         leaseSource,
         spanMode,
+        outlineFolds,
       },
       async (error) => {
         if (error instanceof AnchorMismatchError || error instanceof ServedRejectionError) {

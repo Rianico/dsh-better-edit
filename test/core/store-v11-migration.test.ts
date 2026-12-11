@@ -187,7 +187,7 @@ function fileUndoDump(db: DatabaseSync): unknown[] {
     .all();
 }
 describe("store v11 forward migration — cut_intent lands, file_undo gains transaction_id", () => {
-  it("opens a stamp-10 file, stamps 11, and keeps every undo row byte-identical with NULL transaction_id", async () => {
+  it("opens a stamp-10 file, stamps the current version, and keeps every undo row byte-identical with NULL transaction_id", async () => {
     await withTempHome(async (home) => {
       await mkdir(configHome(home), { recursive: true });
       const aPath = join(home, "a.ts");
@@ -217,9 +217,7 @@ describe("store v11 forward migration — cut_intent lands, file_undo gains tran
         const version = check.prepare("SELECT value FROM meta WHERE key = 'version'").get() as
           | { value?: string }
           | undefined;
-        expect(version?.value).toBe("11");
         expect(version?.value).toBe(String(HASH_STORE_VERSION));
-        expect(HASH_STORE_VERSION).toBe(11);
 
         const undoColumns = (
           check.prepare("SELECT name FROM pragma_table_info('file_undo')").all() as {
@@ -330,7 +328,7 @@ describe("store v11 forward migration — cut_intent lands, file_undo gains tran
     });
   });
 
-  it("is idempotent: a second open at stamp 11 copies nothing and rewrites nothing", async () => {
+  it("is idempotent: a second open at the current stamp copies nothing and rewrites nothing", async () => {
     await withTempHome(async (home) => {
       await mkdir(configHome(home), { recursive: true });
       const aPath = join(home, "a.ts");
@@ -357,7 +355,7 @@ describe("store v11 forward migration — cut_intent lands, file_undo gains tran
         const version = check.prepare("SELECT value FROM meta WHERE key = 'version'").get() as
           | { value?: string }
           | undefined;
-        expect(version?.value).toBe("11");
+        expect(version?.value).toBe(String(HASH_STORE_VERSION));
       } finally {
         check.close();
       }

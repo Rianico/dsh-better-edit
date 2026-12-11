@@ -67,6 +67,12 @@ const NOTICE_STYLE: CSSProperties = {
   fontStyle: "italic",
   color: TERTIARY_LABEL,
 };
+const READ_NOTE_STYLE: CSSProperties = {
+  font: MONO_FONT,
+  whiteSpace: "pre",
+  color: TERTIARY_LABEL,
+  paddingBottom: "4px",
+};
 const SECTION_HEADER_STYLE: CSSProperties = {
   display: "flex",
   gap: "8px",
@@ -400,6 +406,13 @@ function ReadToolview(props: ToolviewProps): ReactElement {
           className: "dsh-better-edit-read",
           [TOOLVIEW_VIEW_ATTRIBUTE]: TOOLVIEW_VIEW_MARKERS.read,
         },
+        model.note === undefined
+          ? null
+          : createElement(
+              "div",
+              { className: "dsh-better-edit-read-note", style: READ_NOTE_STYLE },
+              model.note,
+            ),
         createElement(ReadBlock, {
           label: model.label,
           lines: model.lines,

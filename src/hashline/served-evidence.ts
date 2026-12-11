@@ -16,6 +16,7 @@ import { HASH_SEP, canon } from "./hash-assign.js";
 import { SERVED_ECHO_CAP } from "../constants.js";
 import type { SpanMode } from "../span-mode.js";
 import { formatUnservedSpanMessage } from "../unserved-span-message.js";
+import type { OutlineFoldRange } from "../outline-folds.js";
 
 export type ServedCode = "E_STALE_RANGE" | "E_UNSERVED_RANGE";
 
@@ -75,6 +76,43 @@ export function servedPositionsOf(served: (string | null)[], hash: string): numb
     if (served[i] === hash) out.push(i);
   }
   return out;
+}
+
+/**
+ * The outline fold gate (ADR-0065 decision 6): a multi-line replacement whose STRICT interior
+ * covers a recorded fold line that is still unserved fails closed. A served mirror row disarms
+ * that line; a single-line span has no interior and skips the gate entirely.
+ */
+export function verifyOutlineFolds(args: {
+  served: (string | null)[];
+  startLine: number;
+  endLine: number;
+  folds: readonly OutlineFoldRange[];
+  fileHashes: string[];
+  fileLines: string[];
+  filePath?: string;
+}): void {
+  if (args.endLine <= args.startLine + 1) return;
+  const where = args.filePath ? ` in ${args.filePath}` : "";
+  const interiorStart = args.startLine + 1;
+  const interiorEnd = args.endLine - 1;
+  for (const fold of args.folds) {
+    const first = Math.max(fold.startLine, interiorStart);
+    const last = Math.min(fold.endLine, interiorEnd);
+    for (let line = first; line <= last; line++) {
+      if (line < 1 || line > args.fileLines.length) continue;
+      if (args.served[line - 1] !== null && args.served[line - 1] !== undefined) continue;
+      const echoRows = buildRangeEcho(args.startLine, args.endLine, args.fileHashes);
+      throw new ServedRejectionError({
+        code: "E_STALE_RANGE",
+        headline: `line ${line}${where} is inside a folded outline body that was never served; re-read those lines before replacing across them.`,
+        servedBlock: fmtServedRows(echoRows, args.fileLines),
+        servedRows: echoRows,
+        firstOffendingLine: line,
+        cause: "never-served",
+      });
+    }
+  }
 }
 
 export function buildRangeEcho(

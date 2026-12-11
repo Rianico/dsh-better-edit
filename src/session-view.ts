@@ -20,6 +20,7 @@ import {
   type InternalHashStore,
 } from "./hash-store.js";
 import { SERVED_ECHO_CAP } from "./constants.js";
+import type { OutlineFoldRange } from "./outline-folds.js";
 import type { ServedRow } from "./domain-errors.js";
 import { fmtServedRows, moreRowsHint, servedPositionsOf } from "./hashline/served-evidence.js";
 import type { ResolvedRange } from "./hashline/served-evidence.js";
@@ -250,6 +251,11 @@ export interface ServeContext {
    * can never hand one out. Independent of `fullRead`: a partial page still proves the deletion.
    */
   retiredHashes?: Iterable<string>;
+  /**
+   * The outline fold record this serve owns. `undefined` leaves the column untouched;
+   * `null` or an empty list clears it; a list writes the 1-based gaps. A full read always clears.
+   */
+  outlineFolds?: readonly OutlineFoldRange[] | null;
 }
 
 /**
@@ -304,6 +310,36 @@ function grantServeLeases(
   internal.commitSnapshot({ path, content, hashes: [...hashes], leases: { sessionKey, rows } });
 }
 
+/** The stored fold record, or [] when missing or unparsable (the gate stays inert). */
+export async function loadOutlineFolds(
+  sessionKey: string,
+  path: string,
+): Promise<OutlineFoldRange[]> {
+  try {
+    const store = await loadServedStore();
+    return store.getOutlineFolds(sessionKey, path);
+  } catch {
+    return [];
+  }
+}
+
+/** Write the fold column this serve owns; a full read, `null`, or an empty list clears it. */
+function writeOutlineFolds(
+  store: ServedPersistence,
+  sessionKey: string,
+  path: string,
+  full: ServeContext | undefined,
+): void {
+  if (full === undefined) return;
+  if (full.fullRead === true || full.outlineFolds === null || full.outlineFolds?.length === 0) {
+    store.clearOutlineFolds(sessionKey, path);
+    return;
+  }
+  if (full.outlineFolds !== undefined) {
+    store.upsertOutlineFolds(sessionKey, path, JSON.stringify(full.outlineFolds));
+  }
+}
+
 /**
  * Record a serve — the `served` row merge and the lease grant derived from it — as ONE unit, and
  * report whether it landed.
@@ -323,12 +359,13 @@ export async function recordServed(
   lineCount?: number,
   full?: ServeContext,
 ): Promise<boolean> {
-  if (rows.length === 0) return true;
+  if (rows.length === 0 && full?.outlineFolds === undefined) return true;
   try {
     const store = await loadServedStore();
     const isFullRead = full?.fullRead === true;
     if (isFullRead && full !== undefined) warnOnNonDenseFullReadMirror(path, rows, full);
     withStore(() => {
+      writeOutlineFolds(store, sessionKey, path, full);
       const current = store.getServed(sessionKey, path);
       const updated = _mergeServedRows(
         current,

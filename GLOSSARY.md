@@ -246,7 +246,7 @@ _Avoid_: boundaryDups
 ### Read payload
 
 **render mode**:
-`read`'s output policy for one call: `served` (default) returns anchored `HASH│content` rows and records them as served; `verbatim` returns plain rows, allocates no anchors, records nothing as served, persists no retirement, and leaves reported drift alone. `outline` is upstream-only and not advertised (ADR-0064).
+`read`'s output policy for one call: `served` (default) returns anchored `HASH│content` rows and records them as served; `verbatim` returns plain rows, allocates no anchors, records nothing as served, persists no retirement, and leaves reported drift alone; `outline` serves one leased single-line row per symbol declaration line under a single `◤ outline` banner, ignores caller windows, records the folds between declaration rows, carries no selection-range note, and leaves every body line unserved (ADR-0065).
 _Avoid_: read mode (ambiguous with the edit `mode: general|literal`)
 
 **verbatim read**:

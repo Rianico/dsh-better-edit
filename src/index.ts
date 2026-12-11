@@ -15,9 +15,11 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { FileSystem } from "@deepseek-ai/dsh-fs";
 import { wrapToolWithAgentStore } from "./agent-store.js";
 import { ctxFsIO } from "./fs-bridge.js";
+import { agentCwd } from "./workspace-context.js";
 import { FsSandboxController } from "./sandbox.js";
 import { buildReadTool } from "./tool-read.js";
 import { buildEditTool } from "./tool-edit.js";
+import { createReadSpanProvider } from "./selection-note/read-provider.js";
 import { buildStrReplaceEditorTool } from "./tool-str-replace-editor.js";
 import { buildUndoTool } from "./tool-undo.js";
 import { registerWriteHook } from "./write-hook.js";
@@ -191,9 +193,14 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
         return false;
       }
     };
-
-    const hashReadDef = wrapToolWithAgentStore(buildReadTool(io), (message) =>
-      rootCtx.logger.warn(message),
+    const spanProvider = createReadSpanProvider();
+    void Promise.resolve(spanProvider.prefetch?.(agentCwd(agent))).catch(() => undefined);
+    const hashReadDef = wrapToolWithAgentStore(
+      buildReadTool(io, {
+        spanProvider,
+        onProviderFault: (message) => rootCtx.logger.warn(message),
+      }),
+      (message) => rootCtx.logger.warn(message),
     );
     registerTool("read", hashReadDef);
     readInstalled = hasTool("read", hashReadDef);

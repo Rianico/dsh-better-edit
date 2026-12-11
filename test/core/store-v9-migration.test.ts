@@ -110,7 +110,7 @@ function seedStampEightStore(home: string, path: string) {
 }
 
 describe("store v9 forward migration — served shell copied into served_session_meta", () => {
-  it("copies every payload column, leaves the v6 shell byte-identical, and stamps 9", async () => {
+  it("copies every payload column, leaves the v6 shell byte-identical, and stamps the current version", async () => {
     await withTempHome(async (home) => {
       await mkdir(configHome(home), { recursive: true });
       const path = join(home, "p.ts");
@@ -153,7 +153,6 @@ describe("store v9 forward migration — served shell copied into served_session
           | { value?: string }
           | undefined;
         expect(version?.value).toBe(String(HASH_STORE_VERSION));
-        expect(HASH_STORE_VERSION).toBe(11);
       } finally {
         check.close();
       }
