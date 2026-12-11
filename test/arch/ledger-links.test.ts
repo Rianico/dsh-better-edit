@@ -90,16 +90,15 @@ describe("ledger links — the outline/note port is recorded", () => {
     }
   });
 
-  it("CHANGELOG carries one unattributed Unreleased bullet for the port", () => {
+  it("CHANGELOG records the outline/note port in the Unreleased ledger", () => {
     const changelog = read("CHANGELOG.md");
     const unreleased = changelog.slice(
       changelog.indexOf("## [Unreleased]"),
       changelog.indexOf("## [1.6.0]"),
     );
-    const bullets = unreleased.split("\n").filter((line) => line.startsWith("* "));
-    expect(bullets).toHaveLength(1);
-    expect(bullets[0]).toContain("* **read:**");
-    expect(bullets[0]).toContain("ADR-0065");
+    const port = unreleased.split("\n").find((line) => line.startsWith("* **read:**"));
+    expect(port).toBeDefined();
+    expect(port).toContain("ADR-0065");
   });
 
   it("the seeded read guidance states outline instead of denying it", () => {

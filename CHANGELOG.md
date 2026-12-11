@@ -11,6 +11,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Bug Fixes
+
+* **install:** warn once per created agent when the bundle row stayed inactive because an injected service such as `fs` is missing, through a second fs-free `dsh-better-edit/health` row that reads the shared install record and names the missing service; a healthy profile still logs only its `tool set` line, and a profile that disables the plugin must disable both rows (ADR-0066). No tool-set or store change.
+
 ## [1.7.0] - 2026-12-11
 
 ### Features

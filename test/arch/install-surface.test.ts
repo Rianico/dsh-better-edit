@@ -15,7 +15,7 @@ const ROOT = join(import.meta.dirname, "..", "..");
 
 type Manifest = {
   main?: string;
-  exports?: Record<string, { default?: string } | string>;
+  exports?: Record<string, { default?: string; types?: string } | string>;
   files?: string[];
   scripts?: Record<string, string>;
   dsh?: { bundle?: { patch?: string } };
@@ -87,5 +87,30 @@ describe("install surface (manifest)", () => {
       prepublishChain,
       "neither prepublishOnly nor the scripts it runs may swallow a failure",
     ).not.toContain("|| true");
+  });
+
+  it("ships the health subpath as its own built row", () => {
+    const entry = pkg.exports?.["./health"];
+    const built = typeof entry === "string" ? entry : entry?.default;
+    const types = typeof entry === "string" ? undefined : entry?.types;
+    expect(built).toBe("./lib/health.js");
+    expect(types).toBe("./lib/types/health.d.ts");
+    expect(existsSync(join(ROOT, "src", "health.ts"))).toBe(true);
+  });
+
+  it("mounts the health row after the main row in the bundle patch", () => {
+    const patch = pkg.dsh?.bundle?.patch;
+    expect(patch).toBeDefined();
+    const text = readFileSync(join(ROOT, patch!), "utf8");
+    const main = text.indexOf("name: dsh-better-edit\n");
+    const healthRow = text.indexOf("name: dsh-better-edit/health");
+    expect(main, "the main row is present").toBeGreaterThanOrEqual(0);
+    expect(healthRow, "the health row follows the main row").toBeGreaterThan(main);
+  });
+
+  it("keeps the health row free of tool, fs, and guidance imports", () => {
+    const source = readFileSync(join(ROOT, "src", "health.ts"), "utf8");
+    const local = [...source.matchAll(/from\s+"(\.\/[^"]+)"/g)].map((match) => match[1]);
+    expect(local.sort()).toEqual(["./install-diagnostics.js", "./required-services.js"]);
   });
 });

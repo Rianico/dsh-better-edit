@@ -3,6 +3,13 @@
 # The plugin hooks agent/created and shadows the built-in read/edit tools
 # (plus batch_edit / undo_last_edit) on each agent's own scope layer, so no
 # preset editing or user config is needed.
+#
+# The health row is mounted SECOND on purpose: agent/created is dispatched
+# serially in mount order, so the main listener's install promise settles and
+# writes the per-agent record before the health listener looks for it.
+# Ref: docs/adr/0066-inactive-row-health-probe.md
 - insert:
     - id: dsh-better-edit
       name: dsh-better-edit
+    - id: dsh-better-edit-health
+      name: dsh-better-edit/health
