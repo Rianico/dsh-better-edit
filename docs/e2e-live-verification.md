@@ -95,6 +95,32 @@ Expected views per session: `read`, `diff`, `read`, plus a `diff` whose text car
 card (`undo_last_edit`). Also confirm `--dump-config` lists the `# == dsh-better-edit` layer and the
 server log has no `did not activate` warning.
 
+## Latest run — 2026-12-11 (post-#342, note + outline)
+
+- Host `@deepseek-ai/dsh@0.2.1-rc.2`, `scripts/e2e-live.sh up` (fresh `web`-template profile,
+  plain `dsh plugin add`, no config row), `DeepSeek-V4.1-Flash` agent. Ran against `main` at
+  `158dffed` (PR #342); `up` activated the row with no `did not activate` line and
+  `--dump-config` carried `# == dsh-better-edit`.
+- New surface: `read` on `sample.ts` with `offset: 14, limit: 5` rendered
+  `◤ starts in class Rectangle > method area · span 14-16` above the read block
+  (`showing 5 of 26 lines`). The note is chrome: no anchor row and no page header.
+- New surface: `read` with `mode: "outline"` rendered one banner,
+  `◤ outline · /tmp/dsh-e2e-live-ws/sample.ts · 7 symbols in 26 lines · 5 folded regions`, then
+  seven anchored declaration rows (`VERSION`, `Point`, `Rectangle`, `constructor`, `area`, `scale`,
+  `createSquare`) with no per-row tick.
+- Read → edit → read → undo rendered `read`/`diff`/`read` cards; `notes.txt` was byte-identical
+  to the seed afterwards.
+- The stale-anchor prompt rendered `Edit refused [E_STALE_ANCHOR]` and left `ALPHA` on disk.
+- The batch prompt applied `2 of 2` edits (`+2 −2`) and one undo restored both lines.
+- Verbatim rendered plain line-numbered text with no `HASH│` rows and no note; the anchor window
+  returned `showing 2 of 3 lines` with anchored rows; the unknown anchor returned
+  `[Window warning: Anchor '0000' not found; window omitted]` and still succeeded. The anchor
+  window carried no note because `notes.txt` has no blank-line paragraph delimiter, so the
+  paragraph provider declines by design.
+- DOM markers: `read` for both note reads, `read` for outline, `read`/`diff`/`read` for
+  read/edit/undo, a `diff` carrying `refused [E_STALE_ANCHOR]`, and `generic` for undo and the
+  warning-only read. `down` removed the profile and workspace.
+
 ## Latest run — 2026-12-09 (v1.6.0, post-release)
 
 - Host `@deepseek-ai/dsh@0.2.1-rc.2`, `scripts/e2e-live.sh up` (fresh `web`-template profile,
