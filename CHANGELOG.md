@@ -13,7 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
-* **read:** absorb the selection-range note and outline mode (ADR-0065) as leading chrome — one `◤` line per annotated block, leased declaration rows with a banner, an optional digest-pinned `web-tree-sitter` host, the outline fold record with its `E_STALE_RANGE` gate, store schema 12's `outline_folds`, and the read-card note.
+* **read:** absorb the selection-range note and outline mode (ADR-0065) as leading chrome — one `◤` line per annotated block, leased declaration rows with a banner, an optional digest-pinned `web-tree-sitter` host, the outline fold record with its `E_STALE_RANGE` gate, store schema 12's `outline_folds`, and the read-card note. (#342)
 
 ## [1.6.0] - 2026-12-09
 
