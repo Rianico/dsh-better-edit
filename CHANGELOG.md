@@ -15,7 +15,7 @@ All notable changes to this project will be documented in this file.
 
 * **install:** warn once per created agent when the bundle row stayed inactive because an injected service such as `fs` is missing, through a second fs-free `dsh-better-edit/health` row that reads the shared install record and names the missing service; a healthy profile still logs only its `tool set` line, and a profile that disables the plugin must disable both rows (ADR-0066). No tool-set or store change. (#346)
 
-* **preset:** decline the hashline `read` for an agent whose delegation filter denies a `read` the bound preset composes — no registration, no `tool:read` guidance, no self-heal entry — while every fallback (no `agentPresets`, preset-free, probe failure, a preset composing no tools) still installs it; the probe now reads the bound generation and the agent view as two keys, and the install record gains `readComposed`/`readAdmitted` (ADR-0032 amendment). A filter that denies only `edit` still gets `read`.
+* **preset:** decline the hashline `read` for an agent whose delegation filter denies a `read` the bound preset composes — no registration, no `tool:read` guidance, no self-heal entry — while every fallback (no `agentPresets`, preset-free, probe failure, a preset composing no tools) still installs it; the probe now reads the bound generation and the agent view as two keys, and the install record gains `readComposed`/`readAdmitted` (ADR-0032 amendment). A filter that denies only `edit` still gets `read`. (#347)
 
 ## [1.7.0] - 2026-12-11
 
