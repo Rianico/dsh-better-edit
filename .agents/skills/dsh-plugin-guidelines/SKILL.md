@@ -161,11 +161,11 @@ activation policy and still a takeover.
 ```ts
 interface RegistrationRecord { definition: unknown; when?: unknown }
 
+// literal form of src/reclaim.ts:isRegistrationRecord (note the ||)
 const isRecord = (v: unknown): v is RegistrationRecord =>
   typeof v === 'object' && v !== null && 'definition' in v
-  // a definition (callable execute / string name) is never a record:
-  && typeof (v as { name?: unknown }).name !== 'string'
-  && typeof (v as { execute?: unknown }).execute !== 'function'
+  && (typeof (v as { name?: unknown }).name !== 'string'
+    || typeof (v as { execute?: unknown }).execute !== 'function')
 
 function currentDefinition(stored: unknown): unknown {
   if (!isRecord(stored) || stored.when !== undefined) return stored
