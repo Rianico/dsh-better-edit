@@ -1,9 +1,16 @@
-import { Context } from "@deepseek-ai/cordis";
 import { createScope } from "@deepseek-ai/dsh-scope";
 import { describe, expect, it } from "vitest";
 
 import { probeToolset } from "../../src/preset-toolset.js";
-
+import {
+  createHost,
+  definition,
+  dispatch,
+  installOnce,
+  probeHost,
+  resolveStep,
+  scopedTools,
+} from "./support/tools-next-host.js";
 /**
  * WHY this suite runs the published 0.2.2 registry: the plugin's decide-then-register install
  * reduces to one `register` per admitted name after the probe, and only the real registry
@@ -14,128 +21,6 @@ import { probeToolset } from "../../src/preset-toolset.js";
  * identity re-validation and dispatch, not peer-level scope/session identity (its 0.2.2 peers
  * resolve to the 0.2.1 baseline), the plugin's `agent/created` wiring, or HMR ordering.
  */
-const TOOLS_NEXT = "@deepseek-ai/dsh-tools-next";
-const PIPELINE_NEXT = "@deepseek-ai/dsh-tools-next/pipeline";
-
-interface ResolvedSet {
-  dispose(): void;
-}
-
-interface ToolOutcome {
-  result: {
-    isError: boolean;
-    error?: { info?: { code?: string } };
-  };
-}
-
-interface ToolsServiceLike {
-  setExecutor(executor: unknown): void;
-  restrict(filter: { allow?: readonly string[]; deny?: readonly string[] }): () => void;
-  register(definition: unknown): () => void;
-  resolve(context: unknown): Promise<ResolvedSet>;
-  schemas(scope: unknown, set: ResolvedSet): Array<{ name: string }>;
-  execute(input: unknown): Promise<{ results: ToolOutcome[] }>;
-}
-
-interface ToolsNextModule {
-  ToolsService: new (ctx: Context) => ToolsServiceLike;
-  defineTool(definition: unknown): unknown;
-  projectToolSchema(definition: unknown, detach: boolean): unknown;
-}
-
-interface PipelineNextModule {
-  ToolExecutionPipeline: new (ctx: Context) => unknown;
-  executeToolBatch(input: unknown, pipeline: unknown, max: () => number): unknown;
-}
-
-const toolsNext = (await import(TOOLS_NEXT)) as ToolsNextModule;
-const pipelineNext = (await import(PIPELINE_NEXT)) as PipelineNextModule;
-
-interface Host {
-  root: Context;
-  tools: ToolsServiceLike;
-  agent: { id: string };
-  signal: AbortSignal;
-}
-
-function definition(name: string): unknown {
-  return toolsNext.defineTool({
-    name,
-    description: `probe ${name}`,
-    parameters: {},
-    output: {
-      schema: { type: "object", additionalProperties: true },
-      render: () => [],
-    },
-    async execute() {
-      return { ok: name };
-    },
-  });
-}
-
-function createHost(): Host {
-  const root = new Context();
-  (root as unknown as { systemPrompt: unknown }).systemPrompt = {
-    tools: () => () => {},
-    section: () => () => {},
-    getSectionOrder: () => 0,
-  };
-  const tools = new toolsNext.ToolsService(root);
-  const pipeline = new pipelineNext.ToolExecutionPipeline(root);
-  tools.setExecutor({
-    describe: (definitions: readonly unknown[]) => ({
-      schemas: definitions.map((tool) => toolsNext.projectToolSchema(tool, true)),
-      knownNames: definitions.map((tool) => (tool as { name: string }).name),
-    }),
-    execute: (input: unknown) => pipelineNext.executeToolBatch(input, pipeline, () => 8),
-  });
-  return { root, tools, agent: { id: "agent-1" }, signal: new AbortController().signal };
-}
-
-/** The decide-then-register install: one registration per admitted name. */
-function installOnce(host: Host, names: readonly string[]): Array<() => void> {
-  return names.map((name) => host.tools.register(definition(name)));
-}
-
-async function resolveStep(host: Host, agent: unknown = host.agent): Promise<ResolvedSet> {
-  return host.tools.resolve({
-    agent,
-    modelSelection: { provider: "probe", model: "probe" },
-    signal: host.signal,
-  });
-}
-
-async function dispatch(
-  host: Host,
-  name: string,
-  toolSet?: ResolvedSet,
-  agent: unknown = host.agent,
-): Promise<ToolOutcome> {
-  const result = await host.tools.execute({
-    calls: [{ id: `call-${name}`, name, arguments: "{}" }],
-    signal: host.signal,
-    agent,
-    ...(toolSet === undefined ? {} : { toolSet }),
-  });
-  return result.results[0]!;
-}
-
-/** The scoped tool service the 0.2.2 module exposes; the augmentation stays out of this program. */
-function scopedTools(ctx: Context): ToolsServiceLike {
-  return (ctx as unknown as { tools: ToolsServiceLike }).tools;
-}
-
-/** The probe host the plugin receives: the real registry plus a bound preset id. */
-function probeHost(host: Host): { get(service: string): object | undefined } {
-  return {
-    get: (service) =>
-      service === "tools"
-        ? (host.tools as object)
-        : service === "agentPresets"
-          ? { composedPreset: () => "standard" }
-          : undefined,
-  };
-}
 describe("0.2.2 identity-pinned step admission", () => {
   it("admits and dispatches every name the install registered exactly once", async () => {
     for (const names of [["read"], ["read", "edit", "undo_last_edit"]] as const) {

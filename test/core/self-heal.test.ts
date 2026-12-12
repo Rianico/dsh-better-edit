@@ -19,19 +19,29 @@ function createMocks(opts?: {
   global?: Record<string, unknown>;
   replace?: "installs" | "noop" | "throws";
   realScheduler?: boolean;
+  hostShape?: "record" | "definition";
 }) {
+  const hostShape = opts?.hostShape ?? "record";
   const readDef = { name: "read" };
   const editDef = opts?.editDef ?? { name: "edit" };
   const strReplaceDef = opts?.strReplaceDef;
   const undoDef = opts?.undoDef;
   let clock = 0;
 
+  const asStored = (def: unknown): unknown =>
+    hostShape === "definition" ? def : { definition: def, when: undefined };
+  const storedDefinition = (stored: unknown): unknown => {
+    if (hostShape === "definition" || stored === undefined) return stored;
+    return (stored as { definition?: unknown }).definition;
+  };
+
   const toolMap = new Map<string, unknown>([
-    ["read", readDef],
-    ["edit", editDef],
+    ["read", asStored(readDef)],
+    ["edit", asStored(editDef)],
   ]);
-  if (strReplaceDef) toolMap.set("str_replace_editor", strReplaceDef);
-  if (undoDef) toolMap.set("undo_last_edit", undoDef);
+  if (strReplaceDef) toolMap.set("str_replace_editor", asStored(strReplaceDef));
+  if (undoDef) toolMap.set("undo_last_edit", asStored(undoDef));
+  const liveDef = (name: string): unknown => storedDefinition(toolMap.get(name));
   const layer = {
     get: (name: string) => toolMap.get(name),
     data: toolMap,
@@ -65,7 +75,7 @@ function createMocks(opts?: {
         if (failuresLeft > 0) {
           failuresLeft -= 1;
           if (peerOnFailure !== undefined) {
-            toolMap.set(definition.name, peerOnFailure);
+            toolMap.set(definition.name, asStored(peerOnFailure));
             notify();
           }
           throw new Error(`tool "${definition.name}" is already registered in this scope`);
@@ -74,7 +84,7 @@ function createMocks(opts?: {
           throw new Error(`tool "${definition.name}" is already registered in this scope`);
         }
         if (!scoped.has(agent)) scoped.set(agent, { tools: layer });
-        toolMap.set(definition.name, def);
+        toolMap.set(definition.name, asStored(def));
         notify();
         return () => toolMap.delete(definition.name);
       },
@@ -92,7 +102,7 @@ function createMocks(opts?: {
   const toolsSvc: Record<string, unknown> = {
     layers: { scoped },
     get(name: string, scope?: unknown) {
-      if (scope === agent) return toolMap.get(name) ?? opts?.global?.[name];
+      if (scope === agent) return liveDef(name) ?? opts?.global?.[name];
       return opts?.global?.[name];
     },
   };
@@ -100,7 +110,7 @@ function createMocks(opts?: {
   if (opts?.replace === "installs") {
     toolsSvc.replace = (def: unknown, scope?: unknown) => {
       replaceScopes.push(scope);
-      toolMap.set((def as { name: string }).name, def);
+      toolMap.set((def as { name: string }).name, asStored(def));
       notify();
     };
   } else if (opts?.replace === "noop") {
@@ -153,7 +163,12 @@ function createMocks(opts?: {
   });
 
   const takeOver = (name: string, def: unknown): void => {
-    toolMap.set(name, def);
+    toolMap.set(name, asStored(def));
+    notify();
+  };
+
+  const takeOverConditional = (name: string, def: unknown): void => {
+    toolMap.set(name, { definition: def, when: () => true });
     notify();
   };
 
@@ -166,7 +181,7 @@ function createMocks(opts?: {
   };
 
   const takeOverAll = (entries: ReadonlyArray<readonly [string, unknown]>): void => {
-    for (const [name, def] of entries) toolMap.set(name, def);
+    for (const [name, def] of entries) toolMap.set(name, asStored(def));
     notify();
   };
 
@@ -192,12 +207,15 @@ function createMocks(opts?: {
     strReplaceDef,
     undoDef,
     toolMap,
+    liveDef,
+    entry: (name: string) => toolMap.get(name),
     warnCalls,
     errorCalls,
     states,
     agent,
     scoped,
     takeOver,
+    takeOverConditional,
     takeOverAll,
     remove,
     idleChange,
@@ -237,7 +255,7 @@ describe("self-heal watcher", () => {
     const mocks = createMocks();
     mocks.takeOver("edit", { name: "builtin-edit" });
 
-    expect(mocks.toolMap.get("edit")).toBe(mocks.editDef);
+    expect(mocks.liveDef("edit")).toBe(mocks.editDef);
     const plugin = mocks.states().find((state) => state.tool === "edit");
     expect(plugin).toMatchObject({ agent: "agent-1", active: "plugin", gap: false });
   });
@@ -252,8 +270,8 @@ describe("self-heal watcher", () => {
     ]);
 
     expect(mocks.registerCalls).toBe(2);
-    expect(mocks.toolMap.get("read")).toBe(mocks.readDef);
-    expect(mocks.toolMap.get("edit")).toBe(mocks.editDef);
+    expect(mocks.liveDef("read")).toBe(mocks.readDef);
+    expect(mocks.liveDef("edit")).toBe(mocks.editDef);
     const plugins = mocks.states().filter((state) => state.active === "plugin");
     expect(plugins.map((state) => state.tool).sort()).toEqual(["edit", "read"]);
   });
@@ -287,7 +305,7 @@ describe("self-heal watcher", () => {
     mocks.advance(20);
     mocks.takeOver("edit", { name: "builtin-edit" });
 
-    expect(mocks.toolMap.get("edit")).toBe(mocks.editDef);
+    expect(mocks.liveDef("edit")).toBe(mocks.editDef);
     expect(healBackoffs(mocks.states())).toEqual([10, 20, 40]);
     expect(mocks.errorCalls).toEqual([]);
   });
@@ -303,7 +321,7 @@ describe("self-heal watcher", () => {
     mocks.advance(55);
     mocks.takeOver("edit", { name: "builtin-edit" });
 
-    expect(mocks.toolMap.get("edit")).toBe(mocks.editDef);
+    expect(mocks.liveDef("edit")).toBe(mocks.editDef);
     expect(healBackoffs(mocks.states())).toEqual([10, 20, 25, 25]);
     expect(mocks.warnCalls.some((message) => message.includes("self-heal disabled"))).toBe(false);
   });
@@ -317,7 +335,7 @@ describe("self-heal watcher", () => {
     mocks.advance(35);
     mocks.takeOver("edit", { name: "builtin-edit" });
 
-    expect(mocks.toolMap.get("edit")).toBe(mocks.editDef);
+    expect(mocks.liveDef("edit")).toBe(mocks.editDef);
     expect(healBackoffs(mocks.states())).toEqual([20, 40, 20]);
   });
 
@@ -329,7 +347,7 @@ describe("self-heal watcher", () => {
     const intruder = { name: "second-intruder" };
     mocks.takeOver("edit", intruder);
 
-    expect(mocks.toolMap.get("edit")).toBe(intruder);
+    expect(mocks.liveDef("edit")).toBe(intruder);
     const gap = mocks.states().find((state) => state.gap === true);
     expect(gap).toMatchObject({ tool: "edit", active: "builtin", backoffMs: 10, retryInMs: 8 });
     expect(mocks.retries).toHaveLength(1);
@@ -338,7 +356,7 @@ describe("self-heal watcher", () => {
     mocks.advance(8);
     mocks.retries[0]!.run();
 
-    expect(mocks.toolMap.get("edit")).toBe(mocks.editDef);
+    expect(mocks.liveDef("edit")).toBe(mocks.editDef);
     expect(mocks.states().filter((state) => state.active === "plugin").length).toBe(2);
   });
 
@@ -354,7 +372,7 @@ describe("self-heal watcher", () => {
     mocks.advance(8);
     mocks.takeOver("edit", { name: "builtin-edit" });
 
-    expect(mocks.toolMap.get("edit")).toBe(mocks.editDef);
+    expect(mocks.liveDef("edit")).toBe(mocks.editDef);
     expect(mocks.retries[0]!.cancelled).toBe(true);
   });
 
@@ -375,7 +393,7 @@ describe("self-heal watcher", () => {
     const intruder = { name: "builtin-edit" };
     mocks.takeOver("edit", intruder);
 
-    expect(mocks.toolMap.get("edit")).toBe(intruder);
+    expect(mocks.liveDef("edit")).toBe(intruder);
     const failed = mocks.states().find((state) => state.active === "builtin");
     expect(failed).toMatchObject({ tool: "edit", active: "builtin", gap: false });
   });
@@ -386,7 +404,7 @@ describe("self-heal watcher", () => {
     mocks.failNextRegistrations(1, peer);
     mocks.takeOver("edit", { name: "builtin-edit" });
 
-    expect(mocks.toolMap.get("edit")).toBe(peer);
+    expect(mocks.liveDef("edit")).toBe(peer);
     const state = mocks.states().find((entry) => entry.active === "builtin");
     expect(state).toBeDefined();
   });
@@ -409,11 +427,11 @@ describe("self-heal watcher", () => {
   it("uses the host replace seam when it actually installs the definition", () => {
     const mocks = createMocks({ replace: "installs" });
     const snapshots: boolean[] = [];
-    mocks.observe(() => snapshots.push(mocks.toolMap.get("edit") === mocks.editDef));
+    mocks.observe(() => snapshots.push(mocks.liveDef("edit") === mocks.editDef));
 
     mocks.takeOver("edit", { name: "builtin-edit" });
 
-    expect(mocks.toolMap.get("edit")).toBe(mocks.editDef);
+    expect(mocks.liveDef("edit")).toBe(mocks.editDef);
     expect(mocks.registerCalls).toBe(0);
     expect(snapshots.length).toBeGreaterThan(0);
     expect(snapshots.every(Boolean)).toBe(true);
@@ -424,7 +442,7 @@ describe("self-heal watcher", () => {
     mocks.takeOver("edit", { name: "builtin-edit" });
 
     expect(mocks.registerCalls).toBe(1);
-    expect(mocks.toolMap.get("edit")).toBe(mocks.editDef);
+    expect(mocks.liveDef("edit")).toBe(mocks.editDef);
   });
 
   it("falls back to reclaim + register when the host replace throws", () => {
@@ -432,13 +450,13 @@ describe("self-heal watcher", () => {
     mocks.takeOver("edit", { name: "builtin-edit" });
 
     expect(mocks.registerCalls).toBe(1);
-    expect(mocks.toolMap.get("edit")).toBe(mocks.editDef);
+    expect(mocks.liveDef("edit")).toBe(mocks.editDef);
   });
 
   it("heals inside the change turn — a post-handler observer never sees the owned tool missing", () => {
     const mocks = createMocks();
     const snapshots: boolean[] = [];
-    mocks.observe(() => snapshots.push(mocks.toolMap.get("edit") === mocks.editDef));
+    mocks.observe(() => snapshots.push(mocks.liveDef("edit") === mocks.editDef));
 
     mocks.takeOver("edit", { name: "builtin-edit" });
 
@@ -450,7 +468,7 @@ describe("self-heal watcher", () => {
     const mocks = createMocks();
     mocks.takeOver("str_replace_editor", { name: "builtin-str-replace" });
 
-    expect(mocks.toolMap.get("str_replace_editor")).toEqual({ name: "builtin-str-replace" });
+    expect(mocks.liveDef("str_replace_editor")).toEqual({ name: "builtin-str-replace" });
     expect(mocks.warnCalls).toEqual([]);
   });
 
@@ -504,7 +522,7 @@ describe("self-heal watcher", () => {
     mocks.stop();
     mocks.takeOver("edit", { name: "builtin-edit" });
 
-    expect(mocks.toolMap.get("edit")).toEqual({ name: "builtin-edit" });
+    expect(mocks.liveDef("edit")).toEqual({ name: "builtin-edit" });
     expect(mocks.warnCalls.length).toBe(0);
     expect(editDef).toBeDefined();
   });
@@ -516,7 +534,7 @@ describe("self-heal watcher", () => {
 
     expect(mocks.states()).toEqual([]);
     mocks.takeOver("edit", { name: "builtin-edit" });
-    expect(mocks.toolMap.get("edit")).toBe(mocks.editDef);
+    expect(mocks.liveDef("edit")).toBe(mocks.editDef);
     expect(healBackoffs(mocks.states())).toEqual([10]);
   });
 
@@ -525,8 +543,8 @@ describe("self-heal watcher", () => {
 
     mocks.dropLayer();
 
-    expect(mocks.toolMap.get("edit")).toBe(mocks.editDef);
-    expect(mocks.toolMap.get("read")).toBe(mocks.readDef);
+    expect(mocks.liveDef("edit")).toBe(mocks.editDef);
+    expect(mocks.liveDef("read")).toBe(mocks.readDef);
     expect(mocks.scoped.has(mocks.agent)).toBe(true);
   });
 
@@ -536,7 +554,7 @@ describe("self-heal watcher", () => {
 
     mocks.takeOver("undo_last_edit", { name: "builtin-undo" });
 
-    expect(mocks.toolMap.get("undo_last_edit")).toBe(undoDef);
+    expect(mocks.liveDef("undo_last_edit")).toBe(undoDef);
     const state = mocks.states().find((entry) => entry.tool === "undo_last_edit");
     expect(state).toMatchObject({ active: "plugin" });
   });
@@ -553,7 +571,7 @@ describe("self-heal watcher", () => {
     mocks.takeOver("edit", { name: "third-intruder" });
 
     expect(mocks.retries[0]!.cancelled).toBe(true);
-    expect(mocks.toolMap.get("edit")).toBe(mocks.editDef);
+    expect(mocks.liveDef("edit")).toBe(mocks.editDef);
     expect(healBackoffs(mocks.states())).toEqual([10, 10]);
   });
 
@@ -573,7 +591,7 @@ describe("self-heal watcher", () => {
     const mocks = createMocks({ replace: "installs" });
     mocks.takeOver("edit", { name: "builtin-edit" });
 
-    expect(mocks.toolMap.get("edit")).toBe(mocks.editDef);
+    expect(mocks.liveDef("edit")).toBe(mocks.editDef);
     expect(mocks.replaceScopes).toEqual([mocks.agent]);
   });
 
@@ -600,12 +618,12 @@ describe("self-heal watcher", () => {
 
     mocks.takeOver("edit", { name: "builtin-edit" });
     mocks.takeOver("edit", intruder);
-    expect(mocks.toolMap.get("edit")).toBe(intruder);
+    expect(mocks.liveDef("edit")).toBe(intruder);
     expect(mocks.retries).toEqual([]);
 
     await new Promise((resolve) => setTimeout(resolve, 60));
 
-    expect(mocks.toolMap.get("edit")).toBe(mocks.editDef);
+    expect(mocks.liveDef("edit")).toBe(mocks.editDef);
   });
 
   it("does not arm a retry after a re-entrant dispose", () => {
@@ -628,9 +646,91 @@ describe("self-heal watcher", () => {
     expect(mocks.retries).toHaveLength(1);
 
     mocks.advance(38);
-    mocks.toolMap.set("edit", mocks.editDef);
-    mocks.idleChange();
+    mocks.takeOver("edit", mocks.editDef);
 
     expect(mocks.retries[0]!.cancelled).toBe(true);
+  });
+
+  it("re-registers nothing on an unrelated change to a record-shaped host", () => {
+    const mocks = createMocks();
+    const readEntry = mocks.entry("read");
+    const editEntry = mocks.entry("edit");
+
+    mocks.idleChange();
+
+    expect(mocks.registerCalls).toBe(0);
+    expect(mocks.warnCalls).toEqual([]);
+    expect(mocks.entry("read")).toBe(readEntry);
+    expect(mocks.entry("edit")).toBe(editEntry);
+    expect(mocks.entry("read")).toEqual({ definition: mocks.readDef, when: undefined });
+  });
+
+  it("classifies a plugin-owned registration record as plugin while healing a sibling", () => {
+    const mocks = createMocks();
+    const readEntry = mocks.entry("read");
+
+    mocks.takeOver("edit", { name: "builtin-edit" });
+
+    expect(mocks.registerCalls).toBe(1);
+    expect(mocks.entry("read")).toBe(readEntry);
+    expect(mocks.states().map((state) => state.tool)).toEqual(["edit"]);
+    expect(mocks.states()[0]).toMatchObject({ active: "plugin" });
+    expect(mocks.warnCalls.some((message) => message.includes('"tool":"read"'))).toBe(false);
+  });
+
+  it("heals a record-shaped takeover by the definition inside it, storing a record again", () => {
+    const mocks = createMocks();
+    const intruder = { name: "builtin-edit" };
+
+    mocks.takeOver("edit", intruder);
+
+    expect(mocks.liveDef("edit")).toBe(mocks.editDef);
+    expect(mocks.entry("edit")).toEqual({ definition: mocks.editDef, when: undefined });
+    expect(mocks.registerCalls).toBe(1);
+    expect(mocks.states()).toContainEqual(
+      expect.objectContaining({ tool: "edit", active: "plugin" }),
+    );
+  });
+
+  it("restores the raw record, not the definition, when a refused registration leaves the name empty", () => {
+    const mocks = createMocks({ healMinIntervalMs: 10, stableWindowMs: 10_000 });
+    mocks.failNextRegistrations(1);
+    const intruder = { name: "builtin-edit" };
+
+    mocks.takeOver("edit", intruder);
+
+    expect(mocks.entry("edit")).toEqual({ definition: intruder, when: undefined });
+    expect(mocks.liveDef("edit")).toBe(intruder);
+    expect(mocks.states()).toContainEqual(
+      expect.objectContaining({ tool: "edit", active: "builtin" }),
+    );
+  });
+
+  it("still heals and reports on a definition-shaped host", () => {
+    const mocks = createMocks({ hostShape: "definition" });
+
+    mocks.idleChange();
+    expect(mocks.registerCalls).toBe(0);
+
+    mocks.takeOver("edit", { name: "builtin-edit" });
+
+    expect(mocks.entry("edit")).toBe(mocks.editDef);
+    expect(mocks.liveDef("edit")).toBe(mocks.editDef);
+    expect(mocks.registerCalls).toBe(1);
+    expect(mocks.states()).toContainEqual(
+      expect.objectContaining({ tool: "edit", active: "plugin" }),
+    );
+  });
+
+  it("treats a conditional record wrapping our definition as a takeover", () => {
+    const mocks = createMocks();
+
+    mocks.takeOverConditional("edit", mocks.editDef);
+
+    expect(mocks.registerCalls).toBe(1);
+    expect(mocks.entry("edit")).toEqual({ definition: mocks.editDef, when: undefined });
+    expect(mocks.states()).toContainEqual(
+      expect.objectContaining({ tool: "edit", active: "plugin" }),
+    );
   });
 });
