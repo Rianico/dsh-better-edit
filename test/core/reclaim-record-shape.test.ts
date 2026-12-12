@@ -99,7 +99,7 @@ describe("registeredDefinition", () => {
 });
 
 describe("registerWithReclaim on a registration-record host", () => {
-  it("treats an already-present record for the same definition as ours: no reclaim, register or warning", () => {
+  it("treats an already-present record as ours: no reclaim, register or warning, and the no-op disposer does not own the first install's registration", () => {
     const def = { name: "read" };
     const host = createReclaimHost({ read: { definition: def, when: undefined } });
 
@@ -111,7 +111,7 @@ describe("registerWithReclaim on a registration-record host", () => {
     expect(host.warnings).toEqual([]);
   });
 
-  it("keeps the same no-op for a host that stores the definition directly", () => {
+  it("keeps the same non-owning no-op for a host that stores the definition directly", () => {
     const def = { name: "read" };
     const host = createReclaimHost({ read: def });
 

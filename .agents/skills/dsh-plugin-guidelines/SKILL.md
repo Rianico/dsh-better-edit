@@ -163,7 +163,9 @@ interface RegistrationRecord { definition: unknown; when?: unknown }
 
 const isRecord = (v: unknown): v is RegistrationRecord =>
   typeof v === 'object' && v !== null && 'definition' in v
-  && typeof (v as { name?: unknown }).name !== 'string' // a definition is not a record
+  // a definition (callable execute / string name) is never a record:
+  && typeof (v as { name?: unknown }).name !== 'string'
+  && typeof (v as { execute?: unknown }).execute !== 'function'
 
 function currentDefinition(stored: unknown): unknown {
   if (!isRecord(stored) || stored.when !== undefined) return stored

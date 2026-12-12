@@ -179,10 +179,6 @@ export function createSelfHealWatcher(options: SelfHealOptions): () => void {
   };
 
   const healTool = (tool: WatchedTool): void => {
-    if (currentFor(tool.name) === tool.def) {
-      report(tool);
-      return;
-    }
     if (replaceHostTool(toolsSvc, tool.def, agent) && currentFor(tool.name) === tool.def) {
       report(tool);
       return;

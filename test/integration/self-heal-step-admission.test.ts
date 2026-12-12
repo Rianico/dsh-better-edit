@@ -167,11 +167,11 @@ describe("self-heal against the real 0.2.2 registry", () => {
       expect(setup.changes, "child creation churns nothing").toBe(1);
       expect(host.tools.executable("read", agentKey, held)).toBe(readDef);
       expect(host.tools.executable("edit", agentKey, held)).toBe(editDef);
-      const outcome = await dispatch(host, "read", held, agentKey, {
-        path: join(mkdtempSync(join(tmpdir(), "p349-child-")), "unused.txt"),
-      });
-      expect(outcome.result.isError).toBe(true);
-      expect(outcome.result.error?.info?.code).not.toBe("UNKNOWN_TOOL");
+      const childFile = join(mkdtempSync(join(tmpdir(), "p349-child-")), "held.txt");
+      writeFileSync(childFile, FILE_TEXT, "utf-8");
+      const outcome = await dispatch(host, "read", held, agentKey, { path: childFile });
+      expect(outcome.result.isError).toBe(false);
+      expect(JSON.stringify(outcome.result.content)).toContain("alpha line");
     } finally {
       setup.stop();
       setup.disposeWatched();
