@@ -47,18 +47,13 @@ import { configDir, releaseHashStore } from "./store/index.js";
 import { ensureDefaultConfig } from "./store-config.js";
 import { detachAgent } from "./store-lifecycle-slot.js";
 import { onAppStart, onSessionStart } from "./store/index.js";
+import { REQUIRED_SERVICES } from "./required-services.js";
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = "dsh-better-edit";
 
-/**
- * Services the plugin's per-agent install touches: `tools` and `systemPrompt`
- * for the shadow registrations, `fs` for the IO bridge. Cordis refuses
- * property access to an undeclared service ("cannot get property X without
- * inject"), so these MUST be listed or every agent install fails at
- * session-start.
- */
-export const inject = ["tools", "systemPrompt", "fs"];
+/** The services every per-agent install touches; the health row names a missing one. */
+export const inject = [...REQUIRED_SERVICES];
 
 /** One per-agent registration bundle, disposed with the agent. */
 interface AgentTools {

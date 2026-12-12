@@ -1,0 +1,78 @@
+# ADR-0066 — An inactive bundle row announces itself per agent
+
+Date: 2026-12-11
+
+## Status
+
+Accepted (fix for #344, split out of #341)
+
+Related: [ADR-0032](0032-install-consults-preset-tool-policy.md) (the per-agent install record
+this row reads), [ADR-0057](0057-session-scoped-per-workspace-store-lifecycle.md) (the row-owned
+fiber lifetime the listener rides).
+
+## Context
+
+`cordis.patch.yml` mounts one plugin row. When a service that row injects is absent — the #341
+reproduction disables the row providing `fs` — Cordis holds the row `pending` and never calls
+`apply`. Nothing in the plugin runs: no `agent/created` listener, no install record, no
+`dsh-better-edit:` line. The user sees every agent silently lose `read`/`edit`/`undo_last_edit`,
+and the only evidence is the host's startup activation list (`pending (waiting for service: fs)`).
+
+A healthy install emits one `dsh-better-edit: tool set {...}` line per agent. Silence therefore
+cannot distinguish "nothing to report" from "the plugin is not running". The plugin also cannot
+diagnose its own absence from inside the row that its missing service keeps from loading.
+
+## Decision
+
+1. **A second, fs-free bundle row observes the same event.** `dsh-better-edit/health` is its own
+   subpath export and its own patch row. It declares an empty `inject`, so it activates while the
+   main row is still `pending`. It registers no tool, guidance section, or self-heal watcher.
+2. **Absence of the install record is the signal.** The health listener asks
+   `installDiagnosticFor(agent.id)`. A record means the main row installed for that agent (even a
+   #345-declined `read`, because the record is written either way), so health stays silent.
+   Absence means the install never happened, so health warns once for that agent id.
+3. **The warning names the agent and any determinable missing service.** It lists
+   `REQUIRED_SERVICES.filter((service) => ctx.get(service) === undefined)`, using the same
+   `src/required-services.ts` list the main row's `inject` is built from, so the two rows cannot
+   disagree about what the install needs.
+4. **The health row is mounted after the main row.** `agent/created` is dispatched serially in
+   mount order and the main listener returns its install promise, so the record is written before
+   the health listener reads it. The order is pinned by `test/arch/install-surface.test.ts` and
+   must not be reordered by a profile patch or bundle list.
+5. **Both rows share one in-process module instance.** `install-diagnostics.ts` keeps the record in
+   a module-level map; both rows import it as a package-relative module, so the loader's module
+   graph gives them the same map. No IPC, no file, no new service.
+6. **One line per agent id, and only while the row lives.** A row-local `Set<string>` dedupes
+   repeated `agent/created`; the listener is disposed with the health row, like any `ctx.on`.
+
+## Consequences
+
+- An inactive main row is loud: one `dsh-better-edit: plugin did not install for agent <id>:
+the bundle row is mounted but inactive (missing service: fs)` line per created agent.
+- A healthy profile is unchanged: the health row emits nothing and adds no listener-visible
+  behavior; the existing `tool set` record is the only install line.
+- The row adds no tool surface, no prompt section, and no watcher, so it cannot change the
+  admitted tool catalog or a step's identity pins.
+- **Disabling only the main row now warns on every agent.** The #341 workaround
+  (`- id: dsh-better-edit, disabled: true`) leaves the health row active. A profile that means to
+  turn the plugin off must disable both rows; an operator who leaves only the main row disabled
+  gets the truthful "did not install" signal. The host has no "disabled on purpose" marker.
+- The dedupe map is not cleared on `agent/disposed`, matching `installDiagnostics` (which also
+  retains the last record per id). A host that reused an id for a later agent would suppress the
+  second warning; ids are per session today, so this is noted rather than widened in scope.
+- A row that fails to resolve the `./health` subpath fails in the loader, which the unit suite
+  cannot see. The `exports` and patch pins plus `pnpm run build` emitting `lib/health.js` and
+  `lib/types/health.d.ts` are the local evidence; the live E2E rig remains the release gate.
+
+## Alternatives considered
+
+- **Read the host's activation list from the main row.** Unavailable: the main row never activates,
+  and the plugin has no loader/activation service to query.
+- **Retry the install without `fs`.** Rejected by the issue's out-of-scope line: the dependency is
+  real. A read/edit tool without the fs bridge would fail every call.
+- **Warn from `apply` itself.** Impossible: `apply` is what does not run.
+- **Use a separate process or a file the main row writes.** Rejected: the two rows already share
+  one module instance in the loader's graph; a file would add ordering, permission, and cleanup
+  failure modes for a diagnostic.
+- **Warn on every `agent/created`.** Rejected: a resumed or re-announced agent would repeat the
+  line, and the issue asks for exactly one per agent.

@@ -47,6 +47,10 @@
       "default": "./lib/index.js"
     },
     "./client": "./lib/client.js",
+    "./health": {
+      "types": "./lib/types/health.d.ts",
+      "default": "./lib/health.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {

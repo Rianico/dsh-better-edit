@@ -86,6 +86,31 @@ compiled unconditional behavior.
   pre-gate behavior; it never removes `read`.
 
 **Evidence.** `src/preset-toolset.ts`, ADR-0032, issue #110.
+**Evidence.** `src/preset-toolset.ts`, ADR-0032, issue #110.
+
+### U-20 Inactive-row health probe
+
+**Problem.** When a service the bundle row injects is missing, Cordis holds the row `pending` and
+never calls `apply`. Every agent silently loses `read`/`edit`/`undo_last_edit`, and a healthy
+install's only line is its per-agent `tool set` record, so "silent" cannot be told from "nothing
+to report".
+
+**Design.** A second fs-free row (`dsh-better-edit/health`, empty `inject`) listens on
+`agent/created`. It reads `installDiagnosticFor(agent.id)`: a record means the install ran (a
+`read` declined by #345 still records), absence means it did not, so it warns once with the agent id
+and the missing services from the shared `REQUIRED_SERVICES` list. It registers no tool, section,
+or watcher. The patch mounts it after the main row; serial dispatch awaits the main listener's
+install promise first.
+
+**Invariants.**
+
+- The health signal is the install record's presence, never `read: true`.
+- One line per agent id; silence in a healthy profile.
+- The health row imports neither the main row nor any tool, fs, or guidance module.
+- The health row mounts after the main row; the order is pinned by the install-surface guard.
+
+**Evidence.** `src/health.ts`, `src/required-services.ts`, `cordis.patch.yml`,
+`test/core/install-health.test.ts`, `test/arch/install-surface.test.ts`, ADR-0066.
 
 ## 2. Guidance
 
