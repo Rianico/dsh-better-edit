@@ -1,5 +1,8 @@
 import { Context } from "@deepseek-ai/cordis";
+import { createScope } from "@deepseek-ai/dsh-scope";
 import { describe, expect, it } from "vitest";
+
+import { probeToolset } from "../../src/preset-toolset.js";
 
 /**
  * WHY this suite runs the published 0.2.2 registry: the plugin's decide-then-register install
@@ -27,6 +30,7 @@ interface ToolOutcome {
 
 interface ToolsServiceLike {
   setExecutor(executor: unknown): void;
+  restrict(filter: { allow?: readonly string[]; deny?: readonly string[] }): () => void;
   register(definition: unknown): () => void;
   resolve(context: unknown): Promise<ResolvedSet>;
   schemas(scope: unknown, set: ResolvedSet): Array<{ name: string }>;
@@ -93,24 +97,45 @@ function installOnce(host: Host, names: readonly string[]): Array<() => void> {
   return names.map((name) => host.tools.register(definition(name)));
 }
 
-async function resolveStep(host: Host): Promise<ResolvedSet> {
+async function resolveStep(host: Host, agent: unknown = host.agent): Promise<ResolvedSet> {
   return host.tools.resolve({
-    agent: host.agent,
+    agent,
     modelSelection: { provider: "probe", model: "probe" },
     signal: host.signal,
   });
 }
 
-async function dispatch(host: Host, name: string, toolSet?: ResolvedSet): Promise<ToolOutcome> {
+async function dispatch(
+  host: Host,
+  name: string,
+  toolSet?: ResolvedSet,
+  agent: unknown = host.agent,
+): Promise<ToolOutcome> {
   const result = await host.tools.execute({
     calls: [{ id: `call-${name}`, name, arguments: "{}" }],
     signal: host.signal,
-    agent: host.agent,
+    agent,
     ...(toolSet === undefined ? {} : { toolSet }),
   });
   return result.results[0]!;
 }
 
+/** The scoped tool service the 0.2.2 module exposes; the augmentation stays out of this program. */
+function scopedTools(ctx: Context): ToolsServiceLike {
+  return (ctx as unknown as { tools: ToolsServiceLike }).tools;
+}
+
+/** The probe host the plugin receives: the real registry plus a bound preset id. */
+function probeHost(host: Host): { get(service: string): object | undefined } {
+  return {
+    get: (service) =>
+      service === "tools"
+        ? (host.tools as object)
+        : service === "agentPresets"
+          ? { composedPreset: () => "standard" }
+          : undefined,
+  };
+}
 describe("0.2.2 identity-pinned step admission", () => {
   it("admits and dispatches every name the install registered exactly once", async () => {
     for (const names of [["read"], ["read", "edit", "undo_last_edit"]] as const) {
@@ -187,5 +212,127 @@ describe("0.2.2 identity-pinned step admission", () => {
     disposeRead();
     disposeEdit();
     set.dispose();
+  });
+
+  it("declines a composed read the agent's delegation filter denies", async () => {
+    const host = createHost();
+    const generationKey = {};
+    const generation = createScope(host.root, generationKey);
+    const generationDisposers = ["read", "edit"].map((name) =>
+      scopedTools(generation.ctx).register(definition(name)),
+    );
+    const agentKey = {};
+    const agentScope = createScope(host.root, agentKey, { parent: generationKey });
+    const lift = scopedTools(agentScope.ctx).restrict({ deny: ["read"] });
+
+    try {
+      const probe = probeToolset(probeHost(host), { ctx: agentScope.ctx });
+      expect(probe.fallback).toBeUndefined();
+      expect(probe.answers).toEqual({
+        readComposed: true,
+        readAdmitted: false,
+        edit: true,
+        strReplaceEditor: false,
+        write: false,
+      });
+      expect(probe.toolset).toMatchObject({ read: false, edit: true, undo: true });
+
+      const installs: Array<() => void> = [];
+      if (probe.toolset.read)
+        installs.push(scopedTools(agentScope.ctx).register(definition("read")));
+      if (probe.toolset.edit)
+        installs.push(scopedTools(agentScope.ctx).register(definition("edit")));
+
+      const set = await resolveStep(host, agentKey);
+      expect(host.tools.schemas(agentKey, set).map((schema) => schema.name)).toEqual(["edit"]);
+
+      const read = await dispatch(host, "read", set, agentKey);
+      expect(read.result.isError).toBe(true);
+      expect(read.result.error?.info?.code).toBe("UNKNOWN_TOOL");
+      const edit = await dispatch(host, "edit", set, agentKey);
+      expect(edit.result.isError).toBe(false);
+
+      set.dispose();
+      for (const dispose of installs) dispose();
+    } finally {
+      lift();
+      for (const dispose of generationDisposers) dispose();
+      await agentScope.dispose();
+      await generation.dispose();
+    }
+  });
+
+  it("keeps read when the same filter denies only edit", async () => {
+    const host = createHost();
+    const generationKey = {};
+    const generation = createScope(host.root, generationKey);
+    const generationDisposers = ["read", "edit"].map((name) =>
+      scopedTools(generation.ctx).register(definition(name)),
+    );
+    const agentKey = {};
+    const agentScope = createScope(host.root, agentKey, { parent: generationKey });
+    const lift = scopedTools(agentScope.ctx).restrict({ deny: ["edit"] });
+
+    try {
+      const probe = probeToolset(probeHost(host), { ctx: agentScope.ctx });
+      expect(probe.answers).toEqual({
+        readComposed: true,
+        readAdmitted: true,
+        edit: false,
+        strReplaceEditor: false,
+        write: false,
+      });
+      expect(probe.toolset).toMatchObject({ read: true, edit: false });
+
+      const disposeRead = scopedTools(agentScope.ctx).register(definition("read"));
+      const set = await resolveStep(host, agentKey);
+      expect(host.tools.schemas(agentKey, set).map((schema) => schema.name)).toEqual(["read"]);
+
+      const read = await dispatch(host, "read", set, agentKey);
+      expect(read.result.isError).toBe(false);
+      const edit = await dispatch(host, "edit", set, agentKey);
+      expect(edit.result.error?.info?.code).toBe("UNKNOWN_TOOL");
+
+      set.dispose();
+      disposeRead();
+    } finally {
+      lift();
+      for (const dispose of generationDisposers) dispose();
+      await agentScope.dispose();
+      await generation.dispose();
+    }
+  });
+
+  it("shows an own-layer read bypassing the same filter, the defect the install must police", async () => {
+    const host = createHost();
+    const generationKey = {};
+    const generation = createScope(host.root, generationKey);
+    const generationDisposers = ["read", "edit"].map((name) =>
+      scopedTools(generation.ctx).register(definition(name)),
+    );
+    const agentKey = {};
+    const agentScope = createScope(host.root, agentKey, { parent: generationKey });
+    const lift = scopedTools(agentScope.ctx).restrict({ deny: ["read"] });
+
+    try {
+      const disposeRead = scopedTools(agentScope.ctx).register(definition("read"));
+      const set = await resolveStep(host, agentKey);
+      expect(
+        host.tools
+          .schemas(agentKey, set)
+          .map((schema) => schema.name)
+          .sort(),
+      ).toEqual(["edit", "read"]);
+      const read = await dispatch(host, "read", set, agentKey);
+      expect(read.result.isError).toBe(false);
+
+      set.dispose();
+      disposeRead();
+    } finally {
+      lift();
+      for (const dispose of generationDisposers) dispose();
+      await agentScope.dispose();
+      await generation.dispose();
+    }
   });
 });

@@ -188,25 +188,27 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
         return false;
       }
     };
-    const spanProvider = createReadSpanProvider();
-    void Promise.resolve(spanProvider.prefetch?.(agentCwd(agent))).catch(() => undefined);
-    const hashReadDef = wrapToolWithAgentStore(
-      buildReadTool(io, {
-        spanProvider,
-        onProviderFault: (message) => rootCtx.logger.warn(message),
-      }),
-      (message) => rootCtx.logger.warn(message),
-    );
-    registerTool("read", hashReadDef);
-    readInstalled = hasTool("read", hashReadDef);
-    if (!readInstalled) {
+    if (toolset.read) {
+      const spanProvider = createReadSpanProvider();
+      void Promise.resolve(spanProvider.prefetch?.(agentCwd(agent))).catch(() => undefined);
+      const hashReadDef = wrapToolWithAgentStore(
+        buildReadTool(io, {
+          spanProvider,
+          onProviderFault: (message) => rootCtx.logger.warn(message),
+        }),
+        (message) => rootCtx.logger.warn(message),
+      );
       registerTool("read", hashReadDef);
       readInstalled = hasTool("read", hashReadDef);
-    }
-    if (!readInstalled) {
-      rootCtx.logger.warn(
-        `dsh-better-edit: install incomplete for agent ${agent.id}: read is missing after one retry`,
-      );
+      if (!readInstalled) {
+        registerTool("read", hashReadDef);
+        readInstalled = hasTool("read", hashReadDef);
+      }
+      if (!readInstalled) {
+        rootCtx.logger.warn(
+          `dsh-better-edit: install incomplete for agent ${agent.id}: read is missing after one retry`,
+        );
+      }
     }
 
     const mutating: Array<{

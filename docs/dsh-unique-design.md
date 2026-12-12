@@ -23,8 +23,8 @@ agent unwinds them automatically.
 **Invariants.**
 
 - Registration happens inside `agent/created`, before any eager peer can claim the name.
-- `read` is installed synchronously and unconditionally; the mutating tools may land a microtask
-  later because `agentPresets.acquireScope` is async in dsh 0.2.x.
+- `read` installs synchronously from the same probe answer as the mutating tools; it is declined
+  only when the bound composition resolves it and the agent's effective pre-install view denies it.
 - A factory fault for one tool must not cost the remaining tools or the guidance sections.
   Each step is isolated and logged.
 - The install holds its own tool definitions. It must never read `layer.get("read")` to verify
@@ -74,19 +74,23 @@ Registering `edit` for an agent whose preset never composed `edit` would grant a
 preset deliberately withheld.
 
 **Design.** `resolveToolset` reads the composed preset's layer through the optional
-`agentPresets` service. `read` stays unconditional. `edit`, `undo_last_edit`,
-`str_replace_editor`, and the write hook follow the preset. A host without the service keeps the
-compiled unconditional behavior.
+`read` stays unconditional except when the bound composition resolves it and the agent's
+effective pre-install view denies it; then the plugin declines it for that agent. `edit`,
+`undo_last_edit`, `str_replace_editor`, and the write hook follow the preset. A host without the
+service keeps the compiled unconditional behavior.
 
 **Invariants.**
 
 - `undo` follows `edit`.
 - `str_replace_editor` is shadowed only when the preset composed that tool.
 - Every failure path (no service, no preset, no scope-read API, thrown error) degrades to the
-  pre-gate behavior; it never removes `read`.
+  pre-gate behavior; it never removes `read`. A composed-and-denied `read` is a policy answer, not
+  a failure path.
+- The probe reads two keys: the agent view (`tools.get(name, agentScopeKey)`) and the bound
+  generation (`tools.get(name, scopeParentOf(agentScopeKey))`).
 
-**Evidence.** `src/preset-toolset.ts`, ADR-0032, issue #110.
-**Evidence.** `src/preset-toolset.ts`, ADR-0032, issue #110.
+**Evidence.** `src/preset-toolset.ts`, `src/reclaim.ts` (`agentPresetKey`), ADR-0032, issues #110
+and #345.
 
 ### U-20 Inactive-row health probe
 
