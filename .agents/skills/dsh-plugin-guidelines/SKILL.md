@@ -133,6 +133,64 @@ definition *and* registration are the exact objects captured at `resolve`. Any u
   current step's admission is already invalid) and expect `tools/change`-driven
   re-assembly on the next step.
 
+### The layer value is a registration record, not the definition (0.2.2+)
+
+`tools.register()` stores a registration record so per-step `when` conditions can be
+evaluated. The 0.2.1 baseline stored the definition itself; that shape is the
+fallback every unwrap must preserve.
+
+| host | `register()` stores | `layer.get(name)` returns |
+| ---- | ------------------- | ------------------------- |
+| 0.2.1 (fallback) | the definition | the definition |
+| 0.2.2+ | `{ definition, when }` | the record |
+
+So `layer.get(name) === myDefinition` — the natural ownership probe — is always
+false on 0.2.2. A watcher built on it classifies *every* `tools/change` (a delegated
+child's `agent/created` install, a sibling registration, a peer tool) as a takeover,
+deletes and re-registers its own names, and §2b's identity-pinned admission silently
+empties every in-flight step for the rest of that turn (`UNKNOWN_TOOL`, nothing
+logged). The install-side collision check in `registerWithReclaim` has the identical
+probe, so a repeat install reclaims and re-registers instead of returning the
+existing registration.
+
+Unwrap at the boundary, and treat "ours" as an *unconditional* record of the owned
+definition: `register(def, options)` always writes a `when` property — `undefined`
+when unconditional — so a conditional record wrapping your definition is a peer's
+activation policy and still a takeover.
+
+```ts
+interface RegistrationRecord { definition: unknown; when?: unknown }
+
+const isRecord = (v: unknown): v is RegistrationRecord =>
+  typeof v === 'object' && v !== null && 'definition' in v
+  && typeof (v as { name?: unknown }).name !== 'string' // a definition is not a record
+
+function currentDefinition(stored: unknown): unknown {
+  if (!isRecord(stored) || stored.when !== undefined) return stored
+  return stored.definition
+}
+
+const ours = (stored: unknown, myDef: object): boolean =>
+  isRecord(stored) ? stored.definition === myDef && stored.when === undefined
+                   : stored === myDef
+```
+
+- Use `tools.get(name, agent)` when the question is "what does this agent see": it
+  unwraps. Reserve the raw layer read for ownership and reclaim.
+- Never mutate when the current definition is already yours: a re-register is a
+  step-invalidating write, not a no-op.
+- The record object is **not** an identity key: every `register` mints a fresh one,
+  so a re-minted record for the same definition is not a change to repair.
+- Restore-on-throw writes the **raw** stored value back. An unwrapped definition in
+  `layer.data` makes `view()` read `registration.definition === undefined`, and the
+  name vanishes from the visible map with no warning.
+- Test-double drift: a mock whose `get` returns definitions models 0.2.1 and hides
+  this entirely. Store `{ definition, when }`, make `layer.get` return the raw stored
+  value, make `register` write a record and its disposer remove only its own
+  insertion, and make the `tools.get` equivalent unwrap — plus one integration pin
+  against the real service (`dsh-tools-next` alias) that holds a resolved step across
+  an unrelated `tools/change`.
+
 ---
 
 ## 3. Plugin forms & configuration
@@ -253,6 +311,9 @@ To replace `edit`/`read`/`write` for a session, register on the **agent's own sc
    a same-turn replace invalidates every step that already resolved (§2b). Heal
    `undefined` eagerly. For a live foreign definition, log `builtin` and wait for a
    step boundary unless you own the name.
+   A heal decision compares the *definition* — a 0.2.2 registration record unwrapped —
+   against the owned definition, and skips the write when the visible definition is
+   already ours (§2b shape rule).
 
 ### The Canonical Installation Pattern
 
