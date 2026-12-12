@@ -9,7 +9,13 @@
  * @module dsh-better-edit/self-heal
  */
 
-import { getAgentScopedToolLayer, reclaimToolEntry, replaceHostTool } from "./reclaim.js";
+import {
+  getAgentScopedToolLayer,
+  reclaimToolEntry,
+  replaceHostTool,
+  scopedDefinition,
+  type ScopedToolDefinition,
+} from "./reclaim.js";
 
 /** Which definition currently answers a watched name. */
 type ActiveToolState = "plugin" | "builtin" | "unregistered";
@@ -47,7 +53,7 @@ export interface SelfHealOptions {
 }
 
 /** One registered tool definition as the layer retains it; identity is the only test. */
-type RegisteredDefinition = object;
+type RegisteredDefinition = ScopedToolDefinition;
 
 interface WatchedTool {
   name: string;
@@ -129,8 +135,8 @@ export function createSelfHealWatcher(options: SelfHealOptions): () => void {
 
   const currentFor = (name: string): RegisteredDefinition | undefined => {
     const layer = getAgentScopedToolLayer(toolsSvc, agent, agentCtx);
-    const scoped = layer?.get?.(name) ?? layer?.data?.get?.(name);
-    if (scoped !== undefined) return scoped as RegisteredDefinition;
+    const scoped = scopedDefinition(layer, name);
+    if (scoped !== undefined) return scoped;
     const registry = toolsSvc as
       | { get?: (toolName: string, scope?: unknown) => unknown }
       | undefined;
@@ -173,6 +179,10 @@ export function createSelfHealWatcher(options: SelfHealOptions): () => void {
   };
 
   const healTool = (tool: WatchedTool): void => {
+    if (currentFor(tool.name) === tool.def) {
+      report(tool);
+      return;
+    }
     if (replaceHostTool(toolsSvc, tool.def, agent) && currentFor(tool.name) === tool.def) {
       report(tool);
       return;

@@ -60,6 +60,45 @@ export function getAgentScopedToolLayer(
   const tagged = scopeKey !== undefined && scopeKey !== agent ? scoped.get(scopeKey) : undefined;
   return (tagged ?? scoped.get(agent))?.tools as ScopedToolLayer | undefined;
 }
+
+/** One definition as a scoped layer retains it; identity is the only ownership test. */
+export type ScopedToolDefinition = object;
+
+/**
+ * The definition a scoped-layer entry stands for, normalized across host shapes.
+ * dsh 0.2.2 stores `{definition, when}` per registration so step-time conditions can be
+ * evaluated; the 0.2.1 baseline stores the definition itself. A record carrying a `when`
+ * is a peer's conditional registration — this plugin only registers unconditionally — and
+ * is returned unchanged so it never compares equal to an owned definition.
+ * @param stored - the raw value `layer.get(name)` or `layer.data.get(name)` retained.
+ * @returns the retained definition, or the raw value when it is not an unconditional record.
+ */
+export function registeredDefinition(stored: unknown): ScopedToolDefinition | undefined {
+  if (isRegistrationRecord(stored) && stored.when === undefined) {
+    return asDefinition(stored.definition);
+  }
+  return asDefinition(stored);
+}
+
+/** Read one scoped-layer entry and normalize it with {@link registeredDefinition}. */
+export function scopedDefinition(
+  layer: ScopedToolLayer | undefined,
+  name: string,
+): ScopedToolDefinition | undefined {
+  return registeredDefinition(layer?.get?.(name) ?? layer?.data?.get?.(name));
+}
+
+function asDefinition(value: unknown): ScopedToolDefinition | undefined {
+  return typeof value === "object" && value !== null ? value : undefined;
+}
+
+function isRegistrationRecord(stored: unknown): stored is { definition?: unknown; when?: unknown } {
+  if (typeof stored !== "object" || stored === null) return false;
+  if (!("definition" in stored)) return false;
+  const candidate = stored as { name?: unknown; execute?: unknown };
+  return typeof candidate.name !== "string" || typeof candidate.execute !== "function";
+}
+
 /**
  * Reclaim an entry by deleting it from the scoped layer's data map.
  */
@@ -104,14 +143,14 @@ export function registerWithReclaim(options: {
 }): (() => void) | undefined {
   const { toolsSvc, agent, agentCtx, name, def, logger } = options;
   const layer = getAgentScopedToolLayer(toolsSvc, agent, agentCtx);
-  const current = layer?.get?.(name) ?? layer?.data?.get?.(name);
-  if (current === def) return () => {};
+  const stored = layer?.get?.(name) ?? layer?.data?.get?.(name);
+  if (registeredDefinition(stored) === def) return () => {};
 
   try {
     return agentCtx.tools.register(def);
   } catch (initialError) {
     const errorStr = String(initialError);
-    const isCollision = errorStr.includes("already registered") || current != null;
+    const isCollision = errorStr.includes("already registered") || stored != null;
     if (!isCollision) {
       logger?.warn(
         `dsh-better-edit: tool "${name}" registration failed with non-collision error: ${errorStr} (#123)`,

@@ -1,18 +1,23 @@
 # ADR-0032 — The install consults the composed preset's own tool policy
 
-Status: Accepted (fix for #110, lane `i110`). Renumbered from 0031 to 0032 after #117 landed a different ADR-0031 while this branch was in flight. Amended 2026-12-05 for #276 (decisions 10-12); amended 2026-12-06 for #292 (decisions 6, 7, 9, 10, 11); amended 2026-12-11 for #345 (decisions 1, 6, 7, 10, 12, consequences, alternatives).
+Status: Accepted (fix for #110, lane `i110`). Renumbered from 0031 to 0032 after #117 landed a different ADR-0031 while this branch was in flight. Amended 2026-12-05 for #276 (decisions 10-12); amended 2026-12-06 for #292 (decisions 6, 7, 9, 10, 11); amended 2026-12-11 for #345 (decisions 1, 6, 7, 10, 12, consequences, alternatives); amended 2026-12-12 for #349 (decisions 11, 12, downstream records, testing note).
 Downstream records: `src/preset-toolset.ts` (`HashlineToolset`, `toolsetFor`, `sectionsForToolset`,
 `probeToolset`), `src/tool-policy.ts` (`toolPolicyFrom`, the `shadow`/`provide` config and environment
 override), `src/install-diagnostics.ts` (the per-agent record), `src/index.ts` (`installAgentTools`),
-`src/self-heal.ts` (the heal set is the installed set), `src/reclaim.ts` (the host replace seam, the
-scope-key lookup, and `agentPresetKey`'s scope-parent read via `@deepseek-ai/dsh-scope`),
+`src/self-heal.ts` (the heal set is the installed set, classified by the retained entry's
+definition), `src/reclaim.ts` (the host replace seam, the retained-entry normalizer
+`registeredDefinition`/`scopedDefinition`, the scope-key lookup, and `agentPresetKey`'s
+scope-parent read via `@deepseek-ai/dsh-scope`),
 `test/core/preset-tools-gate.test.ts` (the install pins),
-`test/integration/step-admission-identity.test.ts` (the real 0.2.2 admission pin).
+`test/integration/step-admission-identity.test.ts` (the real 0.2.2 admission pin),
+`test/integration/self-heal-step-admission.test.ts` (the real 0.2.2 watcher pin).
 Upstream: none — `pi-better-edit` has no preset layer, so this decision is downstream-only and
 moves no sync cursor.
 Testing note: the 0.2.2 admission pin is a dev-only alias (`@deepseek-ai/dsh-tools-next`) that exercises
 `ToolsService.resolve` identity re-validation on unscoped contexts. Its 0.2.2 peers resolve to the 0.2.1
 baseline, so `pnpm peers check` warns; the pin does not cover peer-level scope/session identity.
+The self-heal pin starts the real watcher against the same registry, so held-step survival is
+proven end to end rather than at `ToolsService.resolve` alone.
 `pnpm install --frozen-lockfile` stays clean.
 
 ## Context
@@ -100,6 +105,10 @@ into `UNKNOWN_TOOL`. A redeclared `standard` preset could therefore lose its has
     tool into `UNKNOWN_TOOL`. The claim-then-reconcile path was exactly that churn, so it is
     removed rather than repaired. After installation, every expected name is asserted against
     the agent layer; an admitted `read` is retried once and then logged as an install failure.
+    Install-side collision detection reads the retained entry's definition, so a repeat install
+    over an agent that already holds our definition is a no-op: on 0.2.2 the entry is
+    `{definition, when}`, not the definition, and a raw identity probe would reclaim and
+    re-register it.
 12. **Self-heal replaces in the noticing turn, retries on a timer, and backs off instead of
     disabling.** A watched definition is restored with the host's in-place replace when the
     registry exposes one and the installed identity verifies, else with one synchronous
@@ -111,6 +120,14 @@ into `UNKNOWN_TOOL`. A redeclared `standard` preset could therefore lose its has
     passed since the last heal attempt, and every transition or suppressed attempt emits one
     final-state line naming the active tool. The watched set is the installed set,
     `undo_last_edit` included; a declined `read` is simply absent from it.
+    A scoped-layer entry is classified by the definition it retains — the record's `definition`
+    on 0.2.2, the definition itself on 0.2.1 — never by the record's identity, which every
+    `register` re-mints; "ours" is that definition plus an absent `when`, because the plugin
+    only registers unconditionally, so a conditional wrapper is a takeover. An unrelated
+    `tools/change` therefore performs no delete-and-register, and `healTool` returns early when
+    the visible definition is already ours. The restore-on-throw snapshot stays the raw retained
+    value: an unwrapped definition written back makes `view()` read
+    `registration.definition === undefined` and drops the name from the visible map.
 
 ## Consequences
 

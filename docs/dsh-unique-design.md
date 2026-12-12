@@ -39,7 +39,9 @@ agent unwinds them automatically.
 this plugin. dsh's registry does not arbitrate ownership for same-scope registrations.
 
 **Design.** `registerWithReclaim` claims the name, inspects the resolved entry, and reclaims it
-when the entry is not the definition this install built. It returns a disposer either way.
+when the entry is not the definition this install built. It returns a disposer either way. The
+inspection unwraps a 0.2.2 registration record (`{definition, when}`) to its definition;
+a definition a 0.2.1 host stores directly reads as itself.
 
 **Invariants.**
 
