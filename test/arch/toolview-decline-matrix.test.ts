@@ -2,9 +2,10 @@
  * #249: the decline-safety matrix for the inline `edit`/`read` cards. Persisted metadata is
  * untrusted on cold replay — it may come from an older or newer build — so every seam (both
  * narrowers, both card models) must decline the same inputs and none of them may throw. The
- * matrix crosses the five decline families (unknown version, foreign kind, non-record, throwing
- * getter, empty payload) with the two wire variants, and pins the result-phase gate the browser
- * rows run before they narrow anything.
+ * matrix crosses the decline families (unknown version, foreign kind, non-record, throwing getter,
+ * empty payload, a `sub` row that carries an anchor) with the two wire variants, and pins the
+ * result-phase gate the browser rows run before they narrow anything. #358: an anchorless `sub` row
+ * is accepted chrome whose bytes a decline still re-prints from the generic row.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -19,6 +20,7 @@ import {
   editCardModel,
   readCardModel,
   resultBlock,
+  contentText,
 } from "../../src/client/toolview.js";
 
 const EDIT_HUNK: DiffHunk = {
@@ -34,6 +36,27 @@ const EDIT_HUNK: DiffHunk = {
   removed: 1,
 };
 const READ_ROW = { number: 1, text: "a" };
+
+const SUB_ROW_TEXT = "     \u2502 \u25B2 [col 2: U+00A0 NO-BREAK SPACE removed]";
+
+/** The same hunk with the sub row the T2 grammar emits: anchorless, after the row it describes. */
+const EDIT_HUNK_WITH_SUB: DiffHunk = {
+  ...EDIT_HUNK,
+  rows: [
+    { marker: "-", anchor: "Kd4m", text: "a" },
+    { marker: "sub", text: SUB_ROW_TEXT },
+    { marker: "+", anchor: "Rq7x", text: "b" },
+  ],
+};
+
+const EDIT_HUNK_WITH_ANCHORED_SUB: DiffHunk = {
+  ...EDIT_HUNK,
+  rows: [
+    { marker: "-", anchor: "Kd4m", text: "a" },
+    { marker: "sub", anchor: "Kd4m", text: SUB_ROW_TEXT },
+    { marker: "+", anchor: "Rq7x", text: "b" },
+  ],
+};
 
 function editMeta(
   diffs: unknown[],
@@ -102,6 +125,35 @@ describe("toolview decline-safety matrix (#249)", () => {
     expect(readCardModel(readMeta(READ_CONTENT))).toBeDefined();
     expect(declinesEditCard(editMeta([EDIT_HUNK]))).toBe(false);
     expect(declinesReadCard(readMeta(READ_CONTENT))).toBe(false);
+  });
+
+  it("accepts the anchorless sub row and declines one that carries an anchor (#358)", () => {
+    const accepted = editMeta([EDIT_HUNK_WITH_SUB]);
+    expect(narrowEditPresentation(accepted)).toBeDefined();
+    expect(editCardModel(accepted)).toBeDefined();
+    expect(declinesEditCard(accepted)).toBe(false);
+    expect(
+      editCardModel(accepted)?.warnings,
+      "the sub row is chrome, so it raises no warning chip",
+    ).toEqual({ count: 0, codes: [] });
+    expectAllDeclined(editMeta([EDIT_HUNK_WITH_ANCHORED_SUB]), "a sub row that carries an anchor");
+  });
+
+  it("re-prints a declined sub-row result verbatim from the generic row (#358)", () => {
+    const declined = editMeta([EDIT_HUNK_WITH_ANCHORED_SUB]);
+    expect(declinesEditCard(declined)).toBe(true);
+    const diffText = ["-Kd4m\u2502a", SUB_ROW_TEXT, "+Rq7x\u2502b"].join("\n");
+    const block = { meta: declined, content: [{ type: "text", text: diffText }] };
+    const settled = resultBlock("result", block);
+    expect(settled, "a settled non-error result block reaches the card gate").toBe(block);
+    expect(
+      editCardModel(settled?.meta),
+      "the composed card declines, so the generic row renders",
+    ).toBeUndefined();
+    expect(
+      contentText(settled),
+      "the generic row re-prints the tool's own bytes, sub row included",
+    ).toBe(diffText);
   });
 
   it("declines an unknown or future version on every seam", () => {

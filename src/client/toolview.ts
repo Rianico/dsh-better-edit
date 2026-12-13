@@ -90,17 +90,23 @@ export interface EditCardSlice {
 
 /**
  * Clamp a file's rows to `maxLines` by keeping both ends and folding the middle into one notice. A
- * cap below 2 cannot show both ends, so the rows pass whole rather than half-rendered.
+ * cap below 2 cannot show both ends, so the rows pass whole rather than half-rendered. A `sub`
+ * row belongs to the row before it, so a boundary never splits the pair: the head absorbs a `sub`
+ * at its edge, the tail reaches back to the sub's row, and a budget the pairs consume returns
+ * every row unfolded.
  */
 export function editCardSlice(rows: readonly EditRow[], maxLines: number): EditCardSlice {
   if (rows.length <= maxLines || maxLines < 2) return { head: [...rows], tail: [] };
-  const headLen = Math.ceil(maxLines / 2);
-  const tailLen = maxLines - headLen;
-  const hidden = rows.length - maxLines;
+  const half = Math.ceil(maxLines / 2);
+  let headEnd = half;
+  while (rows[headEnd]?.marker === "sub") headEnd++;
+  let tailStart = rows.length - (maxLines - half);
+  while (rows[tailStart]?.marker === "sub") tailStart--;
+  if (tailStart - headEnd <= 0) return { head: [...rows], tail: [] };
   return {
-    head: rows.slice(0, headLen),
-    tail: rows.slice(rows.length - tailLen),
-    fold: `Show ${hidden} more diff lines (lines ${headLen + 1}–${rows.length - tailLen})`,
+    head: rows.slice(0, headEnd),
+    tail: rows.slice(tailStart),
+    fold: `Show ${tailStart - headEnd} more diff lines (lines ${headEnd + 1}–${tailStart})`,
   };
 }
 

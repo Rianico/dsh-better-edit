@@ -241,7 +241,7 @@ function noticeLine(text: string, key: string): ReactElement {
 }
 
 function rowLine(row: EditRow, key: string): ReactElement {
-  if (row.marker === "fold") return noticeLine(row.text, key);
+  if (row.marker === "fold" || row.marker === "sub") return noticeLine(row.text, key);
   const markerColor =
     row.marker === "+" ? ADDED_COLOR : row.marker === "-" ? REMOVED_COLOR : undefined;
   const background =
