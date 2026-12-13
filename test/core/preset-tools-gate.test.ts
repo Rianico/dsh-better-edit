@@ -2,7 +2,10 @@ import { bindScopeParent } from "@deepseek-ai/dsh-scope";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { apply, installDiagnosticFor, installDiagnostics } from "../../src/index.js";
-import { clearInstallDiagnosticsForTests } from "../../src/install-diagnostics.js";
+import {
+  clearInstallDiagnosticsForTests,
+  isInstallRowActivated,
+} from "../../src/install-diagnostics.js";
 import { getAgentScopedToolLayer } from "../../src/reclaim.js";
 import { Config, TOOL_POLICY_ENV, toolPolicyFrom } from "../../src/tool-policy.js";
 import {
@@ -270,6 +273,15 @@ beforeEach(() => {
 
 afterEach(() => {
   consoleWarnings.restore();
+});
+
+it("marks the main row activated at the production apply seam", () => {
+  expect(isInstallRowActivated()).toBe(false);
+
+  const host = createHost({ mode: "preset", preset: { id: "readonly", tools: ["read"] } });
+  apply(host.rootCtx as never);
+
+  expect(isInstallRowActivated()).toBe(true);
 });
 
 describe("bound-generation preset probe", () => {

@@ -53,6 +53,7 @@ export function apply(ctx: Context): void {
           settle();
         }, INSTALL_SETTLE_POLL_MS);
         timers.add(timer);
+        (timer as { unref?: () => void }).unref?.();
         return;
       }
       const missing = REQUIRED_SERVICES.filter((service) => ctx.get(service) === undefined);

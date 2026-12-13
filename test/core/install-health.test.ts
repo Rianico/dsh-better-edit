@@ -86,8 +86,8 @@ function healthLines(warnings: readonly string[]): string[] {
   return warnings.filter((message) => !message.startsWith("dsh-better-edit: tool set "));
 }
 
-/** Let the health row's deferred record check run. */
-function flushDeferredCheck(): Promise<void> {
+/** Let the row's synchronous check or its 10 ms settle poll run once. */
+function flushSettleChecks(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
@@ -109,7 +109,7 @@ describe("inactive-row health probe (#344)", () => {
     health.apply(stub.ctx as never);
 
     stub.announce("agent-1");
-    await flushDeferredCheck();
+    await flushSettleChecks();
 
     const lines = healthLines(consoleWarnings.messages);
     expect(lines).toHaveLength(1);
@@ -125,7 +125,7 @@ describe("inactive-row health probe (#344)", () => {
 
     stub.announce("agent-1");
     stub.announce("agent-1");
-    await flushDeferredCheck();
+    await flushSettleChecks();
 
     expect(healthLines(consoleWarnings.messages)).toHaveLength(1);
     expect(consoleWarnings.messages[0]).toContain("agent-1");
@@ -137,7 +137,7 @@ describe("inactive-row health probe (#344)", () => {
     health.apply(stub.ctx as never);
 
     stub.announce("agent-1");
-    await flushDeferredCheck();
+    await flushSettleChecks();
 
     expect(healthLines(consoleWarnings.messages)).toEqual([]);
     expect(consoleWarnings.messages).toHaveLength(1);
@@ -149,7 +149,7 @@ describe("inactive-row health probe (#344)", () => {
     health.apply(stub.ctx as never);
 
     stub.announce("agent-1");
-    await flushDeferredCheck();
+    await flushSettleChecks();
 
     const lines = healthLines(consoleWarnings.messages);
     expect(lines).toHaveLength(1);
@@ -163,7 +163,7 @@ describe("inactive-row health probe (#344)", () => {
     stub.dispose();
 
     stub.announce("agent-1");
-    await flushDeferredCheck();
+    await flushSettleChecks();
 
     expect(healthLines(consoleWarnings.messages)).toEqual([]);
   });
@@ -179,7 +179,7 @@ describe("inactive-row health probe (#344)", () => {
     expect(healthLines(consoleWarnings.messages)).toEqual([]);
 
     seedInstallRecord("agent-1");
-    await flushDeferredCheck();
+    await flushSettleChecks();
 
     expect(healthLines(consoleWarnings.messages)).toEqual([]);
   });
@@ -201,15 +201,20 @@ describe("inactive-row health probe (#344)", () => {
   });
 
   it("cancels a pending settle check when the row is disposed", async () => {
-    markInstallRowActivated();
-    const stub = createStub();
-    health.apply(stub.ctx as never);
+    vi.useFakeTimers();
+    try {
+      markInstallRowActivated();
+      const stub = createStub();
+      health.apply(stub.ctx as never);
 
-    stub.announce("agent-1");
-    stub.dispose();
-    await flushDeferredCheck();
+      stub.announce("agent-1");
+      stub.dispose();
+      await vi.advanceTimersByTimeAsync(3_000);
 
-    expect(healthLines(consoleWarnings.messages)).toEqual([]);
+      expect(healthLines(consoleWarnings.messages)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("activates without any injected service", () => {

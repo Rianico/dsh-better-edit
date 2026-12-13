@@ -42,12 +42,13 @@ the channel the plugin's other visible notices already use.
 4. **The health row waits for the install to settle, bounded, and never relies on listener order.**
    `agent/created` is dispatched serially, but Cordis yields between listeners and activation follows
    service readiness, so the health listener can run before the main listener. A single deferred
-   check was not enough: a probe slower than one macrotask (the install's fail-open budget reaches
-   2 s) still produced a false warning. The main row therefore marks its activation synchronously
-   (`markInstallRowActivated`), and the health listener re-checks every 10 ms for up to 2.5 s until
-   the record appears. An unactivated main row has no marker, so it warns on the first check; an
-   activated row warns only after the deadline. `test/arch/install-surface.test.ts` still pins the
-   bundle's row order, but correctness no longer depends on it.
+   check was not enough: a slow install can write the record later than one macrotask. The main row
+   therefore marks its activation synchronously (`markInstallRowActivated`), and the health listener
+   re-checks every 10 ms for up to 2.5 s until the record appears. The record is written
+   synchronously today; 2.5 s is headroom for a future asynchronous install, not a measured budget.
+   An unactivated main row has no marker, so it warns on the first check; an activated row warns
+   only after the deadline. `test/arch/install-surface.test.ts` still pins the bundle's row order,
+   but correctness no longer depends on it.
 5. **Both rows share one in-process module instance.** `install-diagnostics.ts` keeps the record in
    a module-level map; both rows import it as a package-relative module, so the loader's module
    graph gives them the same map. No IPC, no file, no new service.
