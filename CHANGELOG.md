@@ -11,6 +11,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+
+* **edit:** disclose invisible code points on the edit path — every removed and added diff row carrying an in-scope code point gains one caret sub-row naming its 1-indexed code-point column, code point and Unicode name, from a frozen classifier held as in-repo data (no new dependency); the disclosure covers batch sections, foreign-cut member sections, dry-run previews and undo diffs, and the toolview card renders the sub-row as muted notice chrome that an older build declines honestly to the generic row; context rows are never scanned and the edit always applies (ADR-0067).
+
 ### Bug Fixes
 
 * **install:** announce the per-agent install record and the inactive-row health warning on the process warning channel (`console.warn`, the channel the plugin's other notices use) instead of the host root logger, which prints nothing on a real 0.2.2 boot; a successful install emits exactly one `dsh-better-edit: tool set {…}` line per created agent, a disabled main row emits one "did not install" line per agent, the retained in-process record stays the contract of record, and a host logger receives neither line (ADR-0032 and ADR-0066 amendments). No tool or store change. (#353)

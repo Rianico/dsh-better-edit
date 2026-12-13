@@ -113,3 +113,64 @@ describe("ledger links — the outline/note port is recorded", () => {
     expect(read("test/fixtures/guidance-seeds/v1.9.0/read.md")).toContain('`mode: "outline"`');
   });
 });
+
+describe("ledger links — the invisible-codepoint port is recorded", () => {
+  const register = read("docs/divergence-from-upstream.md");
+  const row = (id: string): string =>
+    register.split("\n").find((line) => line.startsWith(`| ${id} `)) ?? "";
+
+  it("ADR-0067 states membership, honest decline, the E2E walk and the stale-sentence correction", () => {
+    const adr = read("docs/adr/0067-invisible-codepoint-disclosure-on-the-edit-path.md");
+    expect(adr).toContain("never the disposition of a particular occurrence");
+    expect(adr).toContain("PRESENTATION_META_VERSION stays 2");
+    expect(adr).toContain("docs/e2e-live-verification.md");
+    expect(adr).toContain("a newly inserted code point is uninspected");
+    expect(adr).toContain("annotates added rows");
+  });
+
+  it("the register flips D-22 to an adapted port and drops the Absent claim", () => {
+    expect(row("D-22")).toContain("`ADAPTED-PORT`");
+    expect(row("D-22")).toContain("ADR-0067");
+    expect(register).not.toContain("Edit diff annotates removed invisible code points");
+    expect(register).toContain("Invisible-codepoint disclosure is **no longer** on this list");
+    expect(register).toContain("under D-22 and ADR-0067");
+    const stale = register
+      .split("\n")
+      .filter((line) => line.includes("Invisible-codepoint disclosure") && line.includes("Absent"));
+    expect(stale).toEqual([]);
+    expect(register).toContain("`docs/adr/0001..0067`");
+    expect(register).not.toContain("`docs/adr/0001..0061`");
+  });
+
+  it("the absorption plan names the upstream basis and the lane", () => {
+    const plan = read("docs/absorption-plan.md");
+    expect(plan).toContain("abc732f5");
+    expect(plan).toContain("lane `codepoints`");
+  });
+
+  it("the glossary carries the two classes and the caret sub-row against ADR-0067", () => {
+    const glossary = read("GLOSSARY.md");
+    const term = (name: string): string => {
+      const start = glossary.indexOf(`**${name}**:`);
+      return start === -1 ? "" : glossary.slice(start, glossary.indexOf("_Avoid_:", start));
+    };
+    expect(term("canon-stripped")).toContain("ADR-0067");
+    expect(term("canon-stripped")).toContain("never the disposition of a particular occurrence");
+    expect(term("canon-surviving")).toContain("ADR-0067");
+    expect(term("canon-surviving")).toContain("never the disposition of a particular occurrence");
+    expect(term("caret sub-row")).toContain("ADR-0067");
+    expect(term("caret sub-row")).toContain("[col N: U+XXXX UNICODE NAME; … removed|added]");
+  });
+
+  it("CHANGELOG records the disclosure in the Unreleased ledger", () => {
+    const changelog = read("CHANGELOG.md");
+    const unreleased = changelog.slice(
+      changelog.indexOf("## [Unreleased]"),
+      changelog.indexOf("## [1.6.0]"),
+    );
+    const bullet = unreleased.split("\n").find((line) => line.startsWith("* **edit:**"));
+    expect(bullet).toBeDefined();
+    expect(bullet).toContain("invisible code points");
+    expect(bullet).toContain("ADR-0067");
+  });
+});
