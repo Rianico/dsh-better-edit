@@ -42,8 +42,14 @@ import {
   makeTestSandbox,
   setupIntegrationTest,
 } from "../support/fixtures.js";
-import { captureConsoleWarnings } from "../support/console-warnings.js";
+import { captureConsoleWarnings, type ConsoleWarnings } from "../support/console-warnings.js";
 
+/** The one visible sink every plugin notice lands on, restored by the suite's `afterEach`. */
+let consoleWarnings: ConsoleWarnings;
+
+beforeEach(() => {
+  consoleWarnings = captureConsoleWarnings();
+});
 /**
  * Liveness of the connection a store actually holds. The public `HashStore` surface exposes no
  * handle, and a closed `node:sqlite` connection finalizes its prepared statements — so a read
@@ -76,10 +82,9 @@ async function callTool(
   return tool.execute(args, exec(args) as unknown as ToolRunContext);
 }
 
-/** The minimal agent-scoped host the install needs: a layer, a register, an effect, a logger. */
+/** The minimal agent-scoped host the install needs: a layer, a register, an effect. */
 interface StubHost {
   rootCtx: {
-    logger: { warn(message: string): void; error(message: string): void };
     get(service: string): unknown;
     fs: { sandboxMode: undefined };
     systemPrompt: { getSectionOrder(): number };
@@ -89,7 +94,7 @@ interface StubHost {
   /** The agent-scoped tool layer `installAgentTools` registered into (`layer.get(name)`). */
   layer: { get(name: string): unknown };
   rootListeners: Map<string, (payload: unknown) => void>;
-  warnings: string[];
+  readonly warnings: readonly string[];
   /** Run the effect cleanups Cordis runs when the agent is disposed. */
   disposeAgent(): void;
 }
@@ -140,17 +145,8 @@ function createStubHost(agentId: string): StubHost {
   };
   agent.ctx = agentCtx;
 
-  const warnings: string[] = [];
   const rootListeners = new Map<string, (payload: unknown) => void>();
   const rootCtx = {
-    logger: {
-      warn(message: string) {
-        warnings.push(message);
-      },
-      error(message: string) {
-        warnings.push(message);
-      },
-    },
     get(service: string) {
       if (service === "tools") return toolsSvc;
       return undefined;
@@ -170,7 +166,7 @@ function createStubHost(agentId: string): StubHost {
     agent,
     layer,
     rootListeners,
-    warnings,
+    warnings: consoleWarnings.messages,
     disposeAgent() {
       for (const run of cleanups) run();
     },
@@ -329,7 +325,6 @@ describe("agent-store — attach, scope and teardown wiring", () => {
   it("E. the agent teardown closes an idle store before its disposer returns", async () => {
     const host = createStubHost("agent-teardown");
     const token = useToken(host.agent.id);
-    const consoleWarnings = captureConsoleWarnings();
     mount(host);
 
     const registered = host.layer.get("read") as {
@@ -367,7 +362,6 @@ describe("agent-store — attach, scope and teardown wiring", () => {
       message.startsWith("dsh-better-edit: tool set "),
     );
     expect(installLines).toHaveLength(1);
-    expect(host.warnings.some((m) => m.includes("dsh-better-edit: tool set "))).toBe(false);
     expect(host.warnings.some((m) => m.includes("store detach failed"))).toBe(true);
     expect(handleIsOpen(reopened)).toBe(true);
   });
@@ -457,6 +451,18 @@ describe("agent-store — attach, scope and teardown wiring", () => {
     expect(reported[0]).toContain("store attach failed");
     expect(reported[0]).toContain("cwd lookup exploded");
     expect(agentPathCount("faulty")).toBe(0);
+
+    const defaulted = wrapToolWithAgentStore({
+      async execute(_args: never, _exec: ToolRunContext) {
+        return "ran-default";
+      },
+    });
+    await expect(defaulted.execute({} as never, exec as never)).resolves.toBe("ran-default");
+    const attachLines = consoleWarnings.messages.filter((message) =>
+      message.includes("store attach failed"),
+    );
+    expect(attachLines, "the default reporter writes exactly one visible line").toHaveLength(1);
+    expect(attachLines[0]).toContain("cwd lookup exploded");
   });
   it("H. a decorated mutating tool applies the edit and owns the store", async () => {
     await writeFile(join(workspace, "h.txt"), "alpha\nbeta\n", "utf-8");
@@ -530,9 +536,7 @@ describe("agent-store — attach, scope and teardown wiring", () => {
         return () => listeners.delete(event);
       },
     };
-    const warnings: string[] = [];
-    const rootCtx = { logger: { warn: (message: string) => warnings.push(message) } };
-    registerWriteHook(rootCtx as never, agentCtx as never, localIO());
+    registerWriteHook(agentCtx as never, localIO());
 
     const exec = {
       ...makeExec(workspace, token)({ file_path: "w.txt", content: "hello\n" }),
@@ -543,7 +547,7 @@ describe("agent-store — attach, scope and teardown wiring", () => {
       kind: "accept",
     }));
     expect(verdict).toEqual({ kind: "accept" });
-    expect(warnings).toEqual([]);
+    expect(consoleWarnings.messages).toEqual([]);
 
     const decision = await listeners.get("tools/post-execute")!(
       exec,

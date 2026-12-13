@@ -17,6 +17,7 @@ import { splitLines } from "../utils.js";
 import { withBusyRetry } from "../store-retry.js";
 import { pairLineage } from "./pairing.js";
 import { withTransaction } from "./txn.js";
+import { emitPluginNotice } from "../notice-channel.js";
 
 /**
  * The snapshot key `(path, snapshotHash)`: the current epoch's prefix plus the content checksum —
@@ -428,7 +429,7 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
               }
             }
           } else {
-            console.warn(
+            emitPluginNotice(
               `dsh-better-edit: repairing corrupt lineage for ${input.path} ` +
                 `(snapshot ${snapshotHash}): ${unusable.message} — discarded the unusable ` +
                 `family and re-materialized it fresh; leases on discarded identities retire.`,

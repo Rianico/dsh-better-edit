@@ -43,7 +43,7 @@ interface Host {
   rootListeners: Map<string, (payload: unknown) => void>;
   leaseCalls: number;
   currentLookups: number;
-  warnCalls: string[];
+  readonly warnCalls: readonly string[];
   builtins: Map<string, unknown>;
   disposeAgent(): void;
   schemas(): string[];
@@ -62,6 +62,8 @@ function createHost(options: {
   mode: HostMode;
   preset?: PresetFixture;
   toolsGetThrows?: boolean;
+  /** Fault switch for the preset read the probe opens with. */
+  composedPresetThrows?: boolean;
   builtinEdit?: boolean;
   currentTools?: readonly string[];
   readRegisterFails?: boolean;
@@ -132,7 +134,10 @@ function createHost(options: {
     options.mode === "service"
       ? undefined
       : {
-          composedPreset: () => (options.mode === "preset-free" ? undefined : options.preset!.id),
+          composedPreset: () => {
+            if (options.composedPresetThrows) throw new Error("preset resolution exploded");
+            return options.mode === "preset-free" ? undefined : options.preset!.id;
+          },
           acquireScope(id?: string) {
             leaseCalls += 1;
             throw new Error(`unexpected acquireScope(${id ?? ""})`);
@@ -182,16 +187,7 @@ function createHost(options: {
   agent.ctx = agentCtx;
   (agentCtx as Record<symbol, unknown>)[Symbol("dsh.scope")] = agentKey;
 
-  const warnCalls: string[] = [];
   const rootCtx = {
-    logger: {
-      warn(message: string) {
-        warnCalls.push(message);
-      },
-      error() {},
-      info() {},
-      debug() {},
-    },
     get(service: string) {
       if (service === "tools") return options.mode === "no-registry" ? undefined : toolsSvc;
       if (service === "agentPresets") return presetsSvc;
@@ -214,7 +210,7 @@ function createHost(options: {
     sections,
     agentListeners,
     rootListeners,
-    warnCalls,
+    warnCalls: consoleWarnings.messages,
     builtins,
     get leaseCalls() {
       return leaseCalls;
@@ -262,6 +258,16 @@ function mountStarted(options: Parameters<typeof createHost>[0]): Host {
 
 function registeredNames(host: Host): string[] {
   return [...host.registrations.keys()].sort();
+}
+
+/**
+ * One fallback event writes exactly one visible line; the substring names which
+ * kind, so a probe that goes back to a host logger fails here.
+ */
+function expectOneFallbackNotice(host: Host, kind: string): void {
+  const notices = host.warnCalls.filter((message) => message.includes("preset tool policy"));
+  expect(notices, "one visible line per fallback").toHaveLength(1);
+  expect(notices[0]).toContain(kind);
 }
 
 let consoleWarnings: ConsoleWarnings;
@@ -364,7 +370,7 @@ describe("bound-generation preset probe", () => {
 
     expect(probe.toolset).toEqual(UNCONDITIONAL_TOOLSET);
     expect(probe.fallback).toBe("no-preset-service");
-    expect(host.warnCalls.some((message) => message.includes("preset tool policy"))).toBe(true);
+    expectOneFallbackNotice(host, "found no agentPresets service");
   });
 
   it("falls back to the unconditional set for a preset-free composition", () => {
@@ -374,7 +380,7 @@ describe("bound-generation preset probe", () => {
 
     expect(probe.toolset).toEqual(UNCONDITIONAL_TOOLSET);
     expect(probe.fallback).toBe("preset-free");
-    expect(host.warnCalls.some((message) => message.includes("preset tool policy"))).toBe(true);
+    expectOneFallbackNotice(host, "found a preset-free composition");
   });
 
   it("falls back to the unconditional set without a tool registry", () => {
@@ -388,7 +394,7 @@ describe("bound-generation preset probe", () => {
     expect(probe.toolset).toEqual(UNCONDITIONAL_TOOLSET);
     expect(probe.fallback).toBe("no-tools-registry");
     expect(probe.presetId).toBe("readonly");
-    expect(host.warnCalls.some((message) => message.includes("preset tool policy"))).toBe(true);
+    expectOneFallbackNotice(host, "found no tool registry");
   });
 
   it("falls back to the unconditional set when the registry read throws", () => {
@@ -402,7 +408,21 @@ describe("bound-generation preset probe", () => {
 
     expect(probe.toolset).toEqual(UNCONDITIONAL_TOOLSET);
     expect(probe.fallback).toBe("probe-failed");
-    expect(host.warnCalls.some((message) => message.includes("preset tool policy"))).toBe(true);
+    expectOneFallbackNotice(host, "probe failed, installing the full tool set: registry exploded");
+  });
+
+  it("falls back to the unconditional set when the preset read throws", () => {
+    const host = createHost({
+      mode: "preset",
+      preset: { id: "readonly", tools: ["read"] },
+      composedPresetThrows: true,
+    });
+
+    const probe = probeToolset(host.rootCtx as never, host.agent as never);
+
+    expect(probe.toolset).toEqual(UNCONDITIONAL_TOOLSET);
+    expect(probe.fallback).toBe("probe-failed");
+    expectOneFallbackNotice(host, "probe failed, installing the full tool set: preset resolution");
   });
 
   it("undo follows edit and str_replace_editor is probed by name", () => {
@@ -619,7 +639,7 @@ describe("preset toolset policy (install)", () => {
     host.agentListeners.get("tools/change")!();
     await flushMicrotasks();
     expect(registeredNames(host)).toEqual(["read"]);
-    expect(host.warnCalls.filter((message) => !message.includes("preset tool policy"))).toEqual([]);
+    expect(host.warnCalls.filter((message) => message.includes("tool state"))).toEqual([]);
     expect(
       consoleWarnings.messages.filter((message) =>
         message.startsWith("dsh-better-edit: tool set "),
@@ -644,7 +664,7 @@ describe("preset toolset policy (install)", () => {
       toolsGetThrows: true,
     });
     expect(registeredNames(host)).toEqual(["edit", "read", "str_replace_editor", "undo_last_edit"]);
-    expect(host.warnCalls.some((message) => message.includes("preset tool policy"))).toBe(true);
+    expectOneFallbackNotice(host, "probe failed, installing the full tool set: registry exploded");
   });
 
   it("runs the install once per agent when agent/created repeats", async () => {
@@ -718,7 +738,10 @@ describe("preset toolset policy (install)", () => {
     const prefix = "dsh-better-edit: tool set ";
     const line = consoleWarnings.messages.find((message) => message.startsWith(prefix));
     expect(line).toBeDefined();
-    expect(host.warnCalls.filter((message) => message.startsWith(prefix))).toEqual([]);
+    expect(
+      host.warnCalls.filter((message) => message.startsWith(prefix)),
+      "the record reaches the one visible sink, once",
+    ).toHaveLength(1);
     const record = JSON.parse(line!.slice(prefix.length));
 
     expect(record).toEqual({
@@ -789,18 +812,7 @@ describe("self-heal gift set follows the installed set", () => {
     const layer = { get: (name: string) => toolMap.get(name), data: toolMap };
     const agent = { id: "agent-1" };
     const scoped = new Map<unknown, { tools: typeof layer }>([[agent, { tools: layer }]]);
-    const warnCalls: string[] = [];
-    const rootCtx = {
-      logger: {
-        warn(message: string) {
-          warnCalls.push(message);
-        },
-        error() {},
-      },
-      get() {
-        return undefined;
-      },
-    };
+    const warnCalls = consoleWarnings.messages;
     let changeHandler: (() => void) | undefined;
     const agentCtx = {
       tools: {
@@ -819,7 +831,6 @@ describe("self-heal gift set follows the installed set", () => {
     };
     createSelfHealWatcher({
       agentId: agent.id,
-      rootCtx,
       agent,
       agentCtx: agentCtx as never,
       toolsSvc: { layers: { scoped } },

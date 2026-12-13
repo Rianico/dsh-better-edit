@@ -26,6 +26,7 @@ import {
 } from "./store-tenancy.js";
 import { reportVacuum } from "./snapshot-store/index.js";
 import type { VacuumResult } from "./snapshot-store/index.js";
+import { emitPluginNotice } from "./notice-channel.js";
 
 /**
  * The store face `onStoreOpen` calls, typed structurally: the handle is a leaf here, and
@@ -87,7 +88,7 @@ function handleGitPollution(storePath: string): void {
           appendFileSync(gitignorePath, `${prefix}.dsh_better_edit/\n`);
         }
       } catch (error) {
-        console.warn(
+        emitPluginNotice(
           `dsh-better-edit: failed to update .gitignore for ${ws}: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
@@ -96,11 +97,11 @@ function handleGitPollution(storePath: string): void {
 
     if (warnedGitWarn.has(ws)) return;
     warnedGitWarn.add(ws);
-    console.warn(
+    emitPluginNotice(
       `dsh-better-edit: workspace store at ${ws}/.dsh_better_edit/ not in .gitignore — add ".dsh_better_edit/" to .gitignore or set storeDir: central / autoGitignore: true`,
     );
   } catch (error) {
-    console.warn(
+    emitPluginNotice(
       `dsh-better-edit: handleGitPollution failed: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
@@ -148,20 +149,20 @@ async function checkpointStoreFile(dbPath: string): Promise<void> {
     try {
       db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
     } catch (error) {
-      console.warn(
+      emitPluginNotice(
         `dsh-better-edit: wal_checkpoint failed for ${dbPath}: ${error instanceof Error ? error.message : String(error)}`,
       );
     } finally {
       try {
         db.close();
       } catch (error) {
-        console.warn(
+        emitPluginNotice(
           `dsh-better-edit: close failed for ${dbPath}: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
     }
   } catch (error) {
-    console.warn(
+    emitPluginNotice(
       `dsh-better-edit: checkpoint open failed for ${dbPath}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
@@ -196,7 +197,7 @@ async function pruneOlderGenerations(
       try {
         await rm(sibling, { force: true });
       } catch (error) {
-        console.warn(
+        emitPluginNotice(
           `dsh-better-edit: could not prune ${sibling}: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
@@ -213,7 +214,7 @@ export async function runCentralJanitorIfDue(): Promise<void> {
   try {
     cfg = loadConfig();
   } catch (error) {
-    console.warn(
+    emitPluginNotice(
       `dsh-better-edit: loadConfig failed in janitor: ${error instanceof Error ? error.message : String(error)}`,
     );
     return;
@@ -264,7 +265,7 @@ export async function runCentralJanitorIfDue(): Promise<void> {
         files,
       });
     } catch (error) {
-      console.warn(
+      emitPluginNotice(
         `dsh-better-edit: stat failed for central dir ${dir}: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
@@ -316,7 +317,7 @@ export async function onStoreOpen(
   try {
     stmts.servedMetaPruneOlderThan(Date.now() - SERVED_TTL_MS);
   } catch (error) {
-    console.warn(
+    emitPluginNotice(
       `dsh-better-edit: served prune failed for ${storePath}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
@@ -326,7 +327,7 @@ export async function onStoreOpen(
       store.pruneUndoOlderThan(Date.now() - cfg.undo_ttl_s * 1000);
     }
   } catch (error) {
-    console.warn(
+    emitPluginNotice(
       `dsh-better-edit: undo prune failed for ${storePath}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
@@ -338,7 +339,7 @@ export async function onStoreOpen(
       store.pruneMissing().catch((e) => console.error("pruneMissing failed:", e));
     }
   } catch (error) {
-    console.warn(
+    emitPluginNotice(
       `dsh-better-edit: pruneMissing throttling check failed: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
@@ -346,7 +347,7 @@ export async function onStoreOpen(
   try {
     reportVacuum(store.vacuumSnapshots(), `store open ${storePath}`);
   } catch (error) {
-    console.warn(
+    emitPluginNotice(
       `dsh-better-edit: snapshot vacuum failed at store open for ${storePath}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }

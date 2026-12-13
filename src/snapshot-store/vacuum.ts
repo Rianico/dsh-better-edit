@@ -14,6 +14,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { SERVED_TTL_MS } from "../constants.js";
 import { withBusyRetry } from "../store-retry.js";
 import { withTransaction } from "./txn.js";
+import { emitPluginNotice } from "../notice-channel.js";
 
 export const VACUUM_GLOBAL_BUDGET_BYTES = 50 * 1024 * 1024;
 export const VACUUM_SOFT_OVERFLOW_BYTES = 100 * 1024 * 1024;
@@ -187,7 +188,7 @@ export function reportVacuum(result: VacuumResult, context: string): void {
     }
     if (overflowReported.has(context)) return;
     insertCapped(overflowReported, context, true);
-    console.warn(
+    emitPluginNotice(
       `dsh-better-edit: snapshot vacuum soft overflow (${context}): ` +
         `totalBytes=${result.totalBytes} pinnedBytes=${result.pinnedBytes} ` +
         `deferredBytes=${result.deferredBytes} — pinned snapshots are never evicted and this ` +

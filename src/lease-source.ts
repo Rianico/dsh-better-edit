@@ -11,6 +11,7 @@
  * @module dsh-better-edit/lease-source
  */
 
+import { emitPluginNotice } from "./notice-channel.js";
 import { isCurrentSnapshotEpoch } from "./snapshot-store/epoch.js";
 import type { HashStore, InternalHashStore } from "./hash-store.js";
 import type { LeaseSpanSource } from "./hashline/served-evidence.js";
@@ -33,7 +34,7 @@ function reportIdentityDegrade(absolutePath: string, cause: unknown): void {
       if (oldest.done !== true) identityDegradeReported.delete(oldest.value);
     }
     identityDegradeReported.set(absolutePath, true);
-    console.warn(
+    emitPluginNotice(
       `dsh-better-edit: line-identity read failed for ${absolutePath} (${String(cause)}) — ` +
         `anchor resolution proceeds under the unconditional position check.`,
     );

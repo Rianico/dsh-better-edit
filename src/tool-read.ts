@@ -26,6 +26,7 @@ import { withWorkspace } from "./workspace-context.js";
 import { loadConfig } from "./store-config.js";
 import { createReadSpanProvider } from "./selection-note/read-provider.js";
 import type { SpanProvider } from "./selection-note/provider-contract.js";
+import { emitPluginNotice } from "./notice-channel.js";
 import type { SelectionNoteOptions } from "./selection-note/selection-range-note.js";
 
 /** What a session injects once: the note provider, and where its faults are reported. */
@@ -39,12 +40,12 @@ export interface ReadToolOptions {
  * @param _rootCtx - host context.
  * @param agentCtx - the agent's scoped context (own scope layer).
  * @param io - the filesystem bridge.
- * @param options - the session's note provider and fault sink (absent = prose providers, console.warn).
+ * @param options - the session's note provider and fault sink (absent = prose providers, the notice channel).
  * @returns the exact disposer that unregisters the tool.
  */
 export function buildReadTool(io: FileIO, options: ReadToolOptions = {}) {
   const provider = options.spanProvider ?? createReadSpanProvider();
-  const reportFault = options.onProviderFault ?? ((message: string) => console.warn(message));
+  const reportFault = options.onProviderFault ?? emitPluginNotice;
   let faultLogged = false;
   const def = defineTool({
     name: "read",

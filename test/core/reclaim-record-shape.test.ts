@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { captureConsoleWarnings, type ConsoleWarnings } from "../support/console-warnings.js";
 import {
   registeredDefinition,
   registerWithReclaim,
@@ -19,23 +20,30 @@ interface ReclaimHost {
   agent: object;
   data: TrackedMap;
   registerCalls: string[];
-  warnings: string[];
+  readonly warnings: readonly string[];
   layer: ScopedToolLayer;
   toolsSvc: { layers: { scoped: Map<unknown, { tools: ScopedToolLayer }> } };
   agentCtx: { tools: { register(def: unknown): () => void } };
 }
 
-function createReclaimHost(entries: Record<string, unknown> = {}): ReclaimHost {
+/**
+ * @param options.registerError - fault switch: every `register` throws this text, so a
+ *   non-collision failure and a failed post-reclaim retry are both reachable.
+ */
+function createReclaimHost(
+  entries: Record<string, unknown> = {},
+  options: { registerError?: string } = {},
+): ReclaimHost {
   const data = new TrackedMap(Object.entries(entries));
   const layer: ScopedToolLayer = { get: (name) => data.get(name), data };
   const agent = { id: "agent-1" };
   const registerCalls: string[] = [];
-  const warnings: string[] = [];
   const agentCtx = {
     tools: {
       register(def: unknown) {
         const name = (def as { name: string }).name;
         registerCalls.push(name);
+        if (options.registerError !== undefined) throw new Error(options.registerError);
         if (data.has(name)) {
           throw new Error(`tool "${name}" is already registered in this scope`);
         }
@@ -48,7 +56,7 @@ function createReclaimHost(entries: Record<string, unknown> = {}): ReclaimHost {
     agent,
     data,
     registerCalls,
-    warnings,
+    warnings: consoleWarnings.messages,
     layer,
     toolsSvc: { layers: { scoped: new Map([[agent, { tools: layer }]]) } },
     agentCtx,
@@ -62,10 +70,19 @@ function reclaim(host: ReclaimHost, name: string, def: unknown): (() => void) | 
     agentCtx: host.agentCtx,
     name,
     def,
-    logger: { warn: (message) => host.warnings.push(message) },
   });
 }
 
+/** The one visible sink every reclaim notice lands on. */
+let consoleWarnings: ConsoleWarnings;
+
+beforeEach(() => {
+  consoleWarnings = captureConsoleWarnings();
+});
+
+afterEach(() => {
+  consoleWarnings.restore();
+});
 describe("registeredDefinition", () => {
   it("unwraps an unconditional registration record", () => {
     const def = { name: "read" };
@@ -160,5 +177,60 @@ describe("registerWithReclaim on a registration-record host", () => {
     expect(host.data.deletes).toEqual([]);
     expect(host.warnings).toEqual([]);
     expect(host.data.get("edit")).toEqual({ definition: def, when: undefined });
+  });
+
+  it("reports a non-collision registration failure once", () => {
+    const def = { name: "edit" };
+    const host = createReclaimHost({}, { registerError: "invalid definition: bad schema" });
+
+    expect(reclaim(host, "edit", def)).toBeUndefined();
+
+    const notices = host.warnings.filter((message) => message.includes("non-collision error"));
+    expect(notices, "one visible line for one non-collision failure").toHaveLength(1);
+    expect(notices[0]).toContain('tool "edit" registration failed');
+    expect(notices[0]).toContain("#123");
+  });
+
+  it("reports an unresolvable scoped layer once", () => {
+    const def = { name: "read" };
+    const host = createReclaimHost({}, { registerError: 'tool "read" is already registered' });
+    host.toolsSvc.layers.scoped.clear();
+
+    expect(reclaim(host, "read", def)).toBeUndefined();
+
+    const notices = host.warnings.filter((message) => message.includes("layer is unresolvable"));
+    expect(notices, "one visible line for one unresolvable layer").toHaveLength(1);
+    expect(notices[0]).toContain('cannot reclaim tool "read"');
+  });
+
+  it("reports a refused contested reclaim once", () => {
+    const def = { name: "read" };
+    const host = createReclaimHost(
+      { read: { definition: { name: "peer-read" }, when: undefined } },
+      { registerError: 'tool "read" is already registered' },
+    );
+    Object.defineProperty(host.layer, "data", { value: undefined });
+
+    expect(reclaim(host, "read", def)).toBeUndefined();
+
+    const notices = host.warnings.filter((message) =>
+      message.includes("cannot reclaim contested tool"),
+    );
+    expect(notices, "one visible line for one refused reclaim").toHaveLength(1);
+    expect(notices[0]).toContain('"read" from scoped layer');
+  });
+
+  it("reports a failed post-reclaim registration once", () => {
+    const def = { name: "read" };
+    const host = createReclaimHost(
+      { read: { definition: { name: "peer-read" }, when: undefined } },
+      { registerError: 'tool "read" is already registered' },
+    );
+
+    expect(reclaim(host, "read", def)).toBeUndefined();
+
+    const notices = host.warnings.filter((message) => message.includes("after reclaim"));
+    expect(notices, "one visible line for one failed retry").toHaveLength(1);
+    expect(notices[0]).toContain('failed to register tool "read"');
   });
 });

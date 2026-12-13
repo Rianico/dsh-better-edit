@@ -11,6 +11,7 @@
  * drift → persist → render. Tools become thin adapters: validate → delegate → return.
  */
 
+import { format } from "node:util";
 import type { FileIO } from "./fs-bridge.js";
 import type { ToolExecution } from "@deepseek-ai/dsh-tools";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
@@ -33,6 +34,7 @@ import type { EncodingMigration, FileEncodingState } from "./file-encoding-state
 import { resolveEncodingMigrationConsent } from "./encoding-consent.js";
 import type { EncodingMigrationConsent } from "./encoding-consent.js";
 import { loadConfig } from "./store-config.js";
+import { emitPluginNotice } from "./notice-channel.js";
 
 import { loadHashStore } from "./hash-store.js";
 import { repairCutIntents } from "./cut-repair.js";
@@ -360,7 +362,7 @@ export async function commitCutTransaction(opts: {
     const store = await loadHashStore();
     store.deleteCutIntent(txnId);
   } catch (error) {
-    console.warn("Failed to clear the cut intent after commit:", error);
+    emitPluginNotice(format("Failed to clear the cut intent after commit:", error));
   }
 
   return { transactionId: txnId, appliedMigrations };
@@ -492,7 +494,7 @@ export async function execute(opts: {
       await retireAnchors(sessionKey, result.absolutePath, result.newlyRetired);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      console.warn("Failed to retire freed anchors after the edit landed:", error);
+      emitPluginNotice(format("Failed to retire freed anchors after the edit landed:", error));
       result.warnings.push(
         "WARNING: the edit applied and stands — nothing was rolled back — but the anchors it " +
           `freed could not be retired for this session (${detail}). The next use of a freed anchor ` +

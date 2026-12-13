@@ -7,7 +7,7 @@ import type {
   ToolExecution,
   ToolExecutionResult,
 } from "@deepseek-ai/dsh-tools";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { readAndServe } from "../../src/read-and-serve.js";
 import { withWorkspace } from "../../src/workspace-context.js";
 import {
@@ -16,6 +16,7 @@ import {
   servedHashEchoDenial,
 } from "../../src/write-hook.js";
 import { localIO } from "../../src/fs-bridge.js";
+import { captureConsoleWarnings } from "../support/console-warnings.js";
 import { withTempDir } from "../support/fixtures.js";
 
 /**
@@ -81,10 +82,7 @@ describe("write hash-echo guard", () => {
           return () => undefined;
         },
       } as unknown as Context;
-      const rootCtx = {
-        logger: { warn: vi.fn() },
-      } as unknown as Context;
-      registerWriteHook(rootCtx, agentCtx, io);
+      registerWriteHook(agentCtx, io);
 
       const listener = listeners.get("tools/pre-execute") as PreExecuteListener | undefined;
       expect(listener).toBeDefined();
@@ -170,12 +168,11 @@ function makePostHook(io: ReturnType<typeof localIO>) {
       return () => listeners.delete(event);
     },
   } as unknown as Context;
-  const warn = vi.fn();
-  const rootCtx = { logger: { warn } } as unknown as Context;
-  registerWriteHook(rootCtx, agentCtx, io);
+  const warnings = captureConsoleWarnings();
+  registerWriteHook(agentCtx, io);
   const post = listeners.get("tools/post-execute") as PostExecuteListener | undefined;
   if (!post) throw new Error("registerWriteHook registered no tools/post-execute listener");
-  return { post, warn };
+  return { post, warnings };
 }
 
 /** A settled successful `write` result (the host's own content). */
@@ -193,6 +190,9 @@ function makeWriteExec(cwd: string, path: string): ToolExecution {
 }
 
 describe("write auto-read post-execute", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
   it("records the observation once with the served path, execution, and signal", async () => {
     await withTempDir("write-hook-observe-", async (cwd) => {
       const path = join(cwd, "observe.txt");
@@ -200,7 +200,7 @@ describe("write auto-read post-execute", () => {
 
       const emitObserved = vi.fn(async () => {});
       const io = { ...localIO(), emitObserved };
-      const { post, warn } = makePostHook(io);
+      const { post, warnings } = makePostHook(io);
       const exec = makeWriteExec(cwd, path);
 
       const decision = await post(exec, writeResult(), async () => ({
@@ -213,7 +213,7 @@ describe("write auto-read post-execute", () => {
       expect(emitObserved).toHaveBeenCalledOnce();
       expect(emitObserved).toHaveBeenCalledWith(await io.resolve(path, cwd), exec, exec.signal);
       expect(JSON.stringify(decision.content)).toContain("Auto-read (hashline anchors)");
-      expect(warn).not.toHaveBeenCalled();
+      expect(warnings.messages).toEqual([]);
     });
   });
 
@@ -247,7 +247,7 @@ describe("write auto-read post-execute", () => {
           throw Object.assign(new Error("stat exploded"), { code: "FS_NOT_FOUND" });
         }),
       };
-      const { post, warn } = makePostHook(io);
+      const { post, warnings } = makePostHook(io);
       const original = {
         kind: "accept",
         content: [{ type: "text", text: "write ok" }],
@@ -256,8 +256,8 @@ describe("write auto-read post-execute", () => {
       const decision = await post(makeWriteExec(cwd, path), writeResult(), async () => original);
 
       expect(decision).toBe(original);
-      expect(warn).toHaveBeenCalledOnce();
-      expect(String(warn.mock.calls[0]?.[0])).toContain("auto-read after write failed");
+      expect(warnings.messages, "one visible line for one faulted auto-read").toHaveLength(1);
+      expect(warnings.messages[0]).toContain("auto-read after write failed");
     });
   });
 
@@ -268,7 +268,7 @@ describe("write auto-read post-execute", () => {
 
       const emitObserved = vi.fn(async () => {});
       const io = { ...localIO(), emitObserved };
-      const { post, warn } = makePostHook(io);
+      const { post, warnings } = makePostHook(io);
 
       serveStore.fail = true;
       try {
@@ -282,7 +282,7 @@ describe("write auto-read post-execute", () => {
         const rendered = JSON.stringify(decision.content);
         expect(rendered).toContain("NOT recorded as served");
         expect(emitObserved).toHaveBeenCalledOnce();
-        expect(warn).not.toHaveBeenCalled();
+        expect(warnings.messages).toEqual([]);
       } finally {
         serveStore.fail = false;
       }

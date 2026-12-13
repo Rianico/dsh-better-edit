@@ -16,17 +16,13 @@ import {
   scopedDefinition,
   type ScopedToolDefinition,
 } from "./reclaim.js";
+import { emitPluginNotice } from "./notice-channel.js";
 
 /** Which definition currently answers a watched name. */
 type ActiveToolState = "plugin" | "builtin" | "unregistered";
 
 export interface SelfHealOptions {
-  // HACK: Cordis Context.get is service-specific and returns an untyped service instance — narrow immediately at use site to the tools service shape
   agentId: string;
-  rootCtx: {
-    logger: { warn(msg: string): void; error(msg: string): void };
-    get(service: string): any;
-  };
   agent: unknown;
   agentCtx: {
     tools: { register(def: unknown): () => void };
@@ -90,7 +86,6 @@ function stateLine(
 export function createSelfHealWatcher(options: SelfHealOptions): () => void {
   const {
     agentId,
-    rootCtx,
     agent,
     agentCtx,
     toolsSvc,
@@ -122,14 +117,6 @@ export function createSelfHealWatcher(options: SelfHealOptions): () => void {
   let healing = false;
   let stopped = false;
 
-  const warn = (message: string): void => {
-    try {
-      rootCtx.logger.warn(message);
-    } catch {
-      // HACK: a logger that throws must not fail the registry turn this runs in
-    }
-  };
-
   const formatFailMsg = (error: unknown): string =>
     `dsh-better-edit: self-heal failed for agent ${agentId}: ${error instanceof Error ? error.message : String(error)} \u2014 see Rianico/dsh-better-edit#43`;
 
@@ -152,10 +139,12 @@ export function createSelfHealWatcher(options: SelfHealOptions): () => void {
   const report = (tool: WatchedTool, retry?: { scheduledMs: number; retryInMs: number }): void => {
     const active = activeFor(tool);
     if (retry) {
-      warn(stateLine(agentId, tool.name, active, retry.scheduledMs, retry.retryInMs, true));
+      emitPluginNotice(
+        stateLine(agentId, tool.name, active, retry.scheduledMs, retry.retryInMs, true),
+      );
       return;
     }
-    warn(stateLine(agentId, tool.name, active, backoffMs, 0, false));
+    emitPluginNotice(stateLine(agentId, tool.name, active, backoffMs, 0, false));
   };
 
   const clearRetry = (): void => {
@@ -197,7 +186,7 @@ export function createSelfHealWatcher(options: SelfHealOptions): () => void {
           // HACK: the previous definition is already gone; the final-state line reports it
         }
       }
-      warn(formatFailMsg(error));
+      emitPluginNotice(formatFailMsg(error));
       report(tool);
     }
   };
@@ -241,7 +230,7 @@ export function createSelfHealWatcher(options: SelfHealOptions): () => void {
       if (stillMissing) armRetry(nextAttemptAt - clock());
     } catch (error) {
       healing = false;
-      warn(formatFailMsg(error));
+      emitPluginNotice(formatFailMsg(error));
     }
   };
 

@@ -28,7 +28,7 @@ import {
 import { _resetConfigCache } from "../../src/store-config.js";
 import { hashStorePath } from "../../src/store-tenancy.js";
 import { getWritableTempRoot } from "../support/fixtures.js";
-
+import { captureConsoleWarnings } from "../support/console-warnings.js";
 /**
  * Liveness of the connection a store actually holds. The public `HashStore` surface exposes no
  * handle, and a closed `node:sqlite` connection finalizes its prepared statements — so a read that
@@ -82,10 +82,9 @@ async function until(check: () => boolean, what: string): Promise<void> {
   throw new Error(`never observed: ${what}`);
 }
 
-/** The minimal root-scoped host `apply` touches: a logger, an event channel, and a fiber effect. */
+/** The minimal root-scoped host `apply` touches: an event channel and a fiber effect. */
 interface StubHost {
   rootCtx: {
-    logger: { warn(message: string): void; error(message: string): void };
     get(service: string): unknown;
     fs: { sandboxMode: undefined };
     systemPrompt: { getSectionOrder(): number };
@@ -93,7 +92,7 @@ interface StubHost {
     effect(execute: () => unknown): () => void;
   };
   rootListeners: Map<string, (payload: unknown) => void>;
-  warnings: string[];
+  readonly warnings: readonly string[];
   effects: Array<() => unknown>;
   /** Run every effect disposer, as Cordis does when the plugin fiber unloads. */
   disposeRoot(): Promise<void>;
@@ -102,25 +101,20 @@ interface StubHost {
 /**
  * Stub host modelled on the DSH named-entry registry (copied from
  * `test/core/agent-store-lifecycle.test.ts`). Deliberately minimal: the dispose hook under test
- * reads only `logger`, `on` and `effect`, and the agent layer is never driven here.
+ * reads only `get`, `on` and `effect`, and the agent layer is never driven here.
  *
  * `effect` mirrors Cordis: `execute` runs IMMEDIATELY and the disposer it returns is what runs on
  * unload. Nothing else about `apply` is unloaded — Cordis 4.0.5 treats a function plugin as a
  * constructor (`new apply(...)`) and DISCARDS its return value.
+ *
+ * @param options.onWarning - runs after each visible line; case L throws from it once to prove
+ *   the notice channel swallows a broken sink.
  */
-function createStubHost(): StubHost {
-  const warnings: string[] = [];
+function createStubHost(options: { onWarning?: (message: string) => void } = {}): StubHost {
+  const consoleWarnings = captureConsoleWarnings(options.onWarning);
   const effects: Array<() => unknown> = [];
   const rootListeners = new Map<string, (payload: unknown) => void>();
   const rootCtx = {
-    logger: {
-      warn(message: string) {
-        warnings.push(message);
-      },
-      error(message: string) {
-        warnings.push(message);
-      },
-    },
     get(_service: string) {
       return undefined;
     },
@@ -142,7 +136,7 @@ function createStubHost(): StubHost {
   return {
     rootCtx,
     rootListeners,
-    warnings,
+    warnings: consoleWarnings.messages,
     effects,
     async disposeRoot() {
       const disposers = effects.splice(0).reverse();
@@ -355,17 +349,16 @@ describe("releaseHashStore — host release + root dispose", () => {
     await detached;
   });
 
-  it("L. a throw on the dispose chain is caught and warned", async () => {
-    const host = createStubHost();
-    let throwOnce = true;
-    const originalWarn = host.rootCtx.logger.warn;
-    host.rootCtx.logger.warn = (message: string) => {
-      if (throwOnce && message.includes("plugin dispose left a store path unreleased")) {
-        throwOnce = false;
-        throw new Error("warn exploded");
-      }
-      originalWarn(message);
-    };
+  it("L. a throwing warn sink never fails the dispose chain", async () => {
+    let sinkThrew = false;
+    const host = createStubHost({
+      onWarning(message) {
+        if (!sinkThrew && message.includes("plugin dispose left a store path unreleased")) {
+          sinkThrew = true;
+          throw new Error("warn exploded");
+        }
+      },
+    });
     mountRoot(host);
     await loadHashStore(workspace);
 
@@ -376,9 +369,17 @@ describe("releaseHashStore — host release + root dispose", () => {
     closeSpy.mockRestore();
 
     await until(
-      () => host.warnings.some((message) => message.includes("plugin dispose failed")),
-      "the plugin dispose failure warning",
+      () =>
+        host.warnings.some((message) =>
+          message.includes("plugin dispose left a store path unreleased"),
+        ),
+      "the unreleased-path notice",
     );
+    expect(sinkThrew, "the sink was exercised").toBe(true);
+    expect(
+      host.warnings.filter((message) => message.includes("plugin dispose failed")),
+      "a swallowed sink throw is not a dispose failure",
+    ).toEqual([]);
     await flushMicrotasks();
   });
 

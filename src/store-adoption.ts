@@ -25,6 +25,7 @@ import { DatabaseSync } from "node:sqlite";
 import { HASH_STORE_BUSY_TIMEOUT, HASH_STORE_VERSION } from "./constants.js";
 import { isStoreFileName, storeFileNameVersion, storeFileSiblings } from "./store-tenancy.js";
 import { errCode } from "./utils.js";
+import { emitPluginNotice } from "./notice-channel.js";
 
 const TEMP_STALE_MS = 60_000;
 const SNAPSHOT_ATTEMPTS = 2;
@@ -134,7 +135,7 @@ function unlinkQuietly(path: string): void {
     unlinkSync(path);
   } catch (error) {
     if (errCode(error) !== "ENOENT") {
-      console.warn(
+      emitPluginNotice(
         `dsh-better-edit: could not remove stale store temp ${path}: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
@@ -221,7 +222,7 @@ function reclaimLock(lockDir: string, token?: string): void {
   try {
     rmSync(lockDir, { recursive: true, force: true });
   } catch (error) {
-    console.warn(
+    emitPluginNotice(
       `dsh-better-edit: could not remove install lock ${lockDir}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
@@ -368,7 +369,7 @@ export function adoptIfNeeded(storePath: string, excludeSource?: string): string
       }
     }
     if (!snapshotted) {
-      console.warn(
+      emitPluginNotice(
         `dsh-better-edit: could not snapshot store ${source.path}: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
       );
       continue;
@@ -377,7 +378,7 @@ export function adoptIfNeeded(storePath: string, excludeSource?: string): string
     try {
       installed = installSnapshotNoClobber(tempPath, storePath);
     } catch (error) {
-      console.warn(
+      emitPluginNotice(
         `dsh-better-edit: could not install the adopted store at ${storePath}: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
