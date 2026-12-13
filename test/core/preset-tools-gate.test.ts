@@ -1,5 +1,5 @@
 import { bindScopeParent } from "@deepseek-ai/dsh-scope";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { apply, installDiagnosticFor, installDiagnostics } from "../../src/index.js";
 import { clearInstallDiagnosticsForTests } from "../../src/install-diagnostics.js";
@@ -15,6 +15,7 @@ import {
 } from "../../src/preset-toolset.js";
 import { createSelfHealWatcher } from "../../src/self-heal.js";
 import { setupTestHome } from "../support/fixtures.js";
+import { captureConsoleWarnings, type ConsoleWarnings } from "../support/console-warnings.js";
 
 /** Two microtask ticks — settle the promise the async install tail may resolve. */
 function flushMicrotasks(): Promise<void> {
@@ -260,8 +261,15 @@ function registeredNames(host: Host): string[] {
   return [...host.registrations.keys()].sort();
 }
 
+let consoleWarnings: ConsoleWarnings;
+
 beforeEach(() => {
   clearInstallDiagnosticsForTests();
+  consoleWarnings = captureConsoleWarnings();
+});
+
+afterEach(() => {
+  consoleWarnings.restore();
 });
 
 describe("bound-generation preset probe", () => {
@@ -599,9 +607,12 @@ describe("preset toolset policy (install)", () => {
     host.agentListeners.get("tools/change")!();
     await flushMicrotasks();
     expect(registeredNames(host)).toEqual(["read"]);
+    expect(host.warnCalls.filter((message) => !message.includes("preset tool policy"))).toEqual([]);
     expect(
-      host.warnCalls.filter((message) => !message.startsWith("dsh-better-edit: tool set ")),
-    ).toEqual([]);
+      consoleWarnings.messages.filter((message) =>
+        message.startsWith("dsh-better-edit: tool set "),
+      ),
+    ).toHaveLength(1);
   });
 
   it("a preset-free composition installs the same four tools as today", async () => {
@@ -638,6 +649,11 @@ describe("preset toolset policy (install)", () => {
 
     expect(host.registerAttempts.get("read")).toBe(1);
     expect(host.registerAttempts.get("edit")).toBe(1);
+    expect(
+      consoleWarnings.messages.filter((message) =>
+        message.startsWith("dsh-better-edit: tool set "),
+      ),
+    ).toHaveLength(1);
   });
 
   it("disposal leaves no registrations, guidance sections, or watchers", async () => {
@@ -688,8 +704,9 @@ describe("preset toolset policy (install)", () => {
     });
 
     const prefix = "dsh-better-edit: tool set ";
-    const line = host.warnCalls.find((message) => message.startsWith(prefix));
+    const line = consoleWarnings.messages.find((message) => message.startsWith(prefix));
     expect(line).toBeDefined();
+    expect(host.warnCalls.filter((message) => message.startsWith(prefix))).toEqual([]);
     const record = JSON.parse(line!.slice(prefix.length));
 
     expect(record).toEqual({

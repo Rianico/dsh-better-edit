@@ -9,7 +9,7 @@
 import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 
-import { installDiagnosticFor } from "./install-diagnostics.js";
+import { emitInstallNotice, installDiagnosticFor } from "./install-diagnostics.js";
 import { REQUIRED_SERVICES } from "./required-services.js";
 
 /** Cordis plugin name used by loader diagnostics. */
@@ -25,13 +25,16 @@ export const inject: readonly string[] = [];
 export function apply(ctx: Context): void {
   const announced = new Set<string>();
   ctx.on("agent/created", ({ agent }: { agent: Agent }) => {
-    if (installDiagnosticFor(agent.id) !== undefined) return;
     if (announced.has(agent.id)) return;
     announced.add(agent.id);
-    const missing = REQUIRED_SERVICES.filter((service) => ctx.get(service) === undefined);
-    const suffix = missing.length === 0 ? "" : ` (missing service: ${missing.join(", ")})`;
-    ctx.logger.warn(
-      `dsh-better-edit: plugin did not install for agent ${agent.id}: the bundle row is mounted but inactive${suffix}`,
-    );
+    // Ref: docs/adr/0066-inactive-row-health-probe.md — serial dispatch yields after this listener, so the main row's synchronous install record lands before a timer.
+    setTimeout(() => {
+      if (installDiagnosticFor(agent.id) !== undefined) return;
+      const missing = REQUIRED_SERVICES.filter((service) => ctx.get(service) === undefined);
+      const suffix = missing.length === 0 ? "" : ` (missing service: ${missing.join(", ")})`;
+      emitInstallNotice(
+        `dsh-better-edit: plugin did not install for agent ${agent.id}: the bundle row is mounted but inactive${suffix}`,
+      );
+    }, 0);
   });
 }

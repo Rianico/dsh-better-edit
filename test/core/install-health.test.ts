@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import * as health from "../../src/health.js";
 import {
@@ -6,6 +6,7 @@ import {
   recordInstallDiagnostic,
 } from "../../src/install-diagnostics.js";
 import { REQUIRED_SERVICES } from "../../src/required-services.js";
+import { captureConsoleWarnings, type ConsoleWarnings } from "../support/console-warnings.js";
 
 /**
  * A stub root context for the health row alone: no `fs`, no `tools`, no
@@ -76,65 +77,85 @@ function healthLines(warnings: readonly string[]): string[] {
   return warnings.filter((message) => !message.startsWith("dsh-better-edit: tool set "));
 }
 
+/** Let the health row's deferred record check run. */
+function flushDeferredCheck(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+let consoleWarnings: ConsoleWarnings;
+
 beforeEach(() => {
   clearInstallDiagnosticsForTests();
+  consoleWarnings = captureConsoleWarnings();
+});
+
+afterEach(() => {
+  consoleWarnings.restore();
 });
 
 describe("inactive-row health probe (#344)", () => {
-  it("warns once for an inactive main row and names the missing service", () => {
+  it("warns once for an inactive main row and names the missing service", async () => {
     const stub = createStub(["tools", "systemPrompt"]);
     health.apply(stub.ctx as never);
 
     stub.announce("agent-1");
+    await flushDeferredCheck();
 
-    const lines = healthLines(stub.warnings);
+    const lines = healthLines(consoleWarnings.messages);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("agent-1");
     expect(lines[0]).toContain("did not install");
     expect(lines[0]).toContain("missing service: fs");
+    expect(stub.warnings).toEqual([]);
   });
 
-  it("does not repeat the warning for a second agent/created of the same id", () => {
+  it("does not repeat the warning for a second agent/created of the same id", async () => {
     const stub = createStub();
     health.apply(stub.ctx as never);
 
     stub.announce("agent-1");
     stub.announce("agent-1");
+    await flushDeferredCheck();
 
-    expect(healthLines(stub.warnings)).toHaveLength(1);
-    expect(stub.warnings[0]).toContain("agent-1");
+    expect(healthLines(consoleWarnings.messages)).toHaveLength(1);
+    expect(consoleWarnings.messages[0]).toContain("agent-1");
   });
 
-  it("stays silent when the install record exists, even for a declined read", () => {
+  it("stays silent when the install record exists, even for a declined read", async () => {
     const stub = createStub();
     seedInstallRecord("agent-1");
     health.apply(stub.ctx as never);
 
     stub.announce("agent-1");
+    await flushDeferredCheck();
 
-    expect(healthLines(stub.warnings)).toEqual([]);
+    expect(healthLines(consoleWarnings.messages)).toEqual([]);
+    expect(consoleWarnings.messages).toHaveLength(1);
+    expect(consoleWarnings.messages[0]).toMatch(/^dsh-better-edit: tool set /);
   });
 
-  it("warns without a missing-service clause when every required service is available", () => {
+  it("warns without a missing-service clause when every required service is available", async () => {
     const stub = createStub(REQUIRED_SERVICES);
     health.apply(stub.ctx as never);
 
     stub.announce("agent-1");
+    await flushDeferredCheck();
 
-    const lines = healthLines(stub.warnings);
+    const lines = healthLines(consoleWarnings.messages);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("did not install");
     expect(lines[0]).not.toContain("missing service");
   });
 
-  it("disposal removes the listener", () => {
+  it("disposal removes the listener", async () => {
     const stub = createStub();
     health.apply(stub.ctx as never);
     stub.dispose();
 
     stub.announce("agent-1");
+    await flushDeferredCheck();
 
-    expect(healthLines(stub.warnings)).toEqual([]);
+    expect(healthLines(consoleWarnings.messages)).toEqual([]);
   });
 
   it("activates without any injected service", () => {

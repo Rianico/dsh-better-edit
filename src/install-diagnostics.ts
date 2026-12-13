@@ -1,9 +1,11 @@
 /**
- * One structured install record per agent, kept in-process so the desktop
- * packaging path can read it even when `logger.warn` is not surfaced. The same
- * record is emitted as a single log line.
+ * One structured install record per agent, retained in-process as the contract
+ * of record, plus the visible warning that announces it. Both the install and
+ * the inactive-row health probe announce through `emitInstallNotice`, so the
+ * line reaches the process stderr a real boot exposes.
  *
  * Ref: docs/adr/0032-install-consults-preset-tool-policy.md
+ * Ref: docs/adr/0066-inactive-row-health-probe.md
  */
 import type { ProbeAnswers, ProbeFallback, ToolPolicy } from "./preset-toolset.js";
 
@@ -23,25 +25,32 @@ export interface InstallDiagnostic {
 
 const diagnostics = new Map<string, InstallDiagnostic>();
 
-/** Render the one-line record the host logger receives. */
+/** Render the one-line record the visible warning channel receives. */
 export function formatInstallDiagnostic(record: InstallDiagnostic): string {
   return `dsh-better-edit: tool set ${JSON.stringify(record)}`;
 }
 
 /**
- * Retain one record and emit it. A logger that throws or is absent changes
- * nothing: the in-process surface is the contract of record.
+ * Announce one install notice on the process warning channel. A host root
+ * logger is silent on a real 0.2.2 boot while `console.warn` reaches stderr.
+ *
+ * Ref: docs/adr/0032-install-consults-preset-tool-policy.md
  */
-export function recordInstallDiagnostic(
-  record: InstallDiagnostic,
-  logger?: { warn(message: string): void },
-): void {
-  diagnostics.set(record.agent, record);
+export function emitInstallNotice(message: string): void {
   try {
-    logger?.warn(formatInstallDiagnostic(record));
+    console.warn(message);
   } catch {
-    // HACK: diagnostics must never fail an install
+    // HACK: observability only — a broken console must never fail an install
   }
+}
+
+/**
+ * Retain one record and announce it once. A console that throws or is absent
+ * changes nothing: the in-process surface is the contract of record.
+ */
+export function recordInstallDiagnostic(record: InstallDiagnostic): void {
+  diagnostics.set(record.agent, record);
+  emitInstallNotice(formatInstallDiagnostic(record));
 }
 
 /** Retrievable debug surface: the most recent install record for one agent. */

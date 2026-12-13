@@ -4,7 +4,7 @@ Date: 2026-12-11
 
 ## Status
 
-Accepted (fix for #344, split out of #341)
+Accepted (fix for #344, split out of #341). Amended 2026-12-13 for #341: decision 4 replaces the serial-order assumption with a deferred check, and both lines are process-stderr notices.
 
 Related: [ADR-0032](0032-install-consults-preset-tool-policy.md) (the per-agent install record
 this row reads), [ADR-0057](0057-session-scoped-per-workspace-store-lifecycle.md) (the row-owned
@@ -22,6 +22,10 @@ A healthy install emits one `dsh-better-edit: tool set {...}` line per agent. Si
 cannot distinguish "nothing to report" from "the plugin is not running". The plugin also cannot
 diagnose its own absence from inside the row that its missing service keeps from loading.
 
+Both diagnostics were written through `ctx.logger.warn`, which prints nothing on a real 0.2.2 boot.
+#341 routes the install line and this warning through one `emitInstallNotice` sink (`console.warn`),
+the channel the plugin's other visible notices already use.
+
 ## Decision
 
 1. **A second, fs-free bundle row observes the same event.** `dsh-better-edit/health` is its own
@@ -35,10 +39,12 @@ diagnose its own absence from inside the row that its missing service keeps from
    `REQUIRED_SERVICES.filter((service) => ctx.get(service) === undefined)`, using the same
    `src/required-services.ts` list the main row's `inject` is built from, so the two rows cannot
    disagree about what the install needs.
-4. **The health row is mounted after the main row.** `agent/created` is dispatched serially in
-   mount order and the main listener returns its install promise, so the record is written before
-   the health listener reads it. The order is pinned by `test/arch/install-surface.test.ts` and
-   must not be reordered by a profile patch or bundle list.
+4. **The health row defers its record check; it does not rely on listener order.**
+   `agent/created` is dispatched serially, but Cordis yields between listeners and activation follows
+   service readiness, so the health listener can run before the main listener. The health listener
+   therefore schedules its check on the next macrotask; by then the main listener's synchronous
+   install record has landed. `test/arch/install-surface.test.ts` still pins the bundle's row order,
+   but correctness no longer depends on it.
 5. **Both rows share one in-process module instance.** `install-diagnostics.ts` keeps the record in
    a module-level map; both rows import it as a package-relative module, so the loader's module
    graph gives them the same map. No IPC, no file, no new service.
@@ -50,7 +56,9 @@ diagnose its own absence from inside the row that its missing service keeps from
 - An inactive main row is loud: one `dsh-better-edit: plugin did not install for agent <id>:
 the bundle row is mounted but inactive (missing service: fs)` line per created agent.
 - A healthy profile is unchanged: the health row emits nothing and adds no listener-visible
-  behavior; the existing `tool set` record is the only install line.
+  behavior; the one `tool set` line per agent is still the only install line, now on process stderr.
+- Both lines are visible on the process warning channel through `emitInstallNotice`; neither is sent
+  to the host root logger, so a host that later surfaces `logger.warn` cannot double the line.
 - The row adds no tool surface, no prompt section, and no watcher, so it cannot change the
   admitted tool catalog or a step's identity pins.
 - **Disabling only the main row now warns on every agent.** The #341 workaround
@@ -76,3 +84,6 @@ the bundle row is mounted but inactive (missing service: fs)` line per created a
   failure modes for a diagnostic.
 - **Warn on every `agent/created`.** Rejected: a resumed or re-announced agent would repeat the
   line, and the issue asks for exactly one per agent.
+- **Read the record synchronously in the same dispatch turn.** Rejected: serial dispatch awaits
+  between listeners, so the main listener can run after the health listener; the health row would
+  still see an absent record. A deferred check is the only ordering-independent way to read it.

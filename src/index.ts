@@ -282,6 +282,17 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       }
     }
 
+    recordInstallDiagnostic({
+      agent: agent.id,
+      preset: probe?.presetId ?? null,
+      boundKey: probe?.boundKey ?? false,
+      policy,
+      probe: probe?.answers ?? null,
+      tools: [...installed.keys()].sort(),
+      fallback: probe?.fallback ?? null,
+      read: readInstalled,
+    });
+
     return () => {
       disposed = true;
       for (const dispose of disposers) {
@@ -310,20 +321,6 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
     } catch (error) {
       rootCtx.logger.warn(
         `dsh-better-edit: failed to register system prompt guidance: ${error instanceof Error ? error.message : String(error)} (#123)`,
-      );
-    } finally {
-      recordInstallDiagnostic(
-        {
-          agent: agent.id,
-          preset: probe?.presetId ?? null,
-          boundKey: probe?.boundKey ?? false,
-          policy,
-          probe: probe?.answers ?? null,
-          tools: [...installed.keys()].sort(),
-          fallback: probe?.fallback ?? null,
-          read: readInstalled,
-        },
-        rootCtx.logger,
       );
     }
   })()
