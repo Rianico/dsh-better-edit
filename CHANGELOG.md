@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-13
+
 ### Bug Fixes
 
 * **diagnostics:** route every plugin notice through one leaf sink, `emitPluginNotice` in `src/notice-channel.ts` (`console.warn` in a try/catch, no local imports), so host-logger-only diagnostics — install record, health row, self-heal, write-hook, preset-probe fallbacks, guidance, registration, reclaim — and the scattered store/config/lease `console.warn` notices reach stderr on a real 0.2.2 boot; keep the probe-fallback lines because the record's `fallback` is only a code, delete the logger plumbing and five install-site reporters, and pin the rule with source-level plus per-class console-capture tests that fail if a site reverts (ADR-0032, ADR-0066, ADR-0067 amendments). Text unchanged; no tool, store, or guidance change. (#360)
