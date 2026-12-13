@@ -24,6 +24,7 @@ export interface InstallDiagnostic {
 }
 
 const diagnostics = new Map<string, InstallDiagnostic>();
+let installRowActivated = false;
 
 /** Render the one-line record the visible warning channel receives. */
 export function formatInstallDiagnostic(record: InstallDiagnostic): string {
@@ -53,6 +54,16 @@ export function recordInstallDiagnostic(record: InstallDiagnostic): void {
   emitInstallNotice(formatInstallDiagnostic(record));
 }
 
+/** Mark the main bundle row as activated; the health row uses this to wait for a slow install. */
+export function markInstallRowActivated(): void {
+  installRowActivated = true;
+}
+
+/** Whether the main bundle row's `apply` has run in this module instance. */
+export function isInstallRowActivated(): boolean {
+  return installRowActivated;
+}
+
 /** Retrievable debug surface: the most recent install record for one agent. */
 export function installDiagnosticFor(agentId: string): InstallDiagnostic | undefined {
   return diagnostics.get(agentId);
@@ -66,4 +77,5 @@ export function installDiagnostics(): InstallDiagnostic[] {
 /** Test helper: drop retained records so they cannot leak between cases. */
 export function clearInstallDiagnosticsForTests(): void {
   diagnostics.clear();
+  installRowActivated = false;
 }

@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as health from "../../src/health.js";
 import {
   clearInstallDiagnosticsForTests,
+  markInstallRowActivated,
   recordInstallDiagnostic,
 } from "../../src/install-diagnostics.js";
 import { REQUIRED_SERVICES } from "../../src/required-services.js";
@@ -28,8 +29,11 @@ interface Stub {
   dispose(): void;
 }
 
+const stubs: Stub[] = [];
+
 function createStub(services: readonly string[] = []): Stub {
   const warnings: string[] = [];
+  const cleanups: Array<() => void> = [];
   const available = new Set(services);
   const listeners = new Map<string, (payload: { agent: { id: string } }) => void>();
   const ctx: StubContext = {
@@ -44,10 +48,12 @@ function createStub(services: readonly string[] = []): Stub {
       return () => listeners.delete(event);
     },
     effect(fn) {
-      return fn() as () => void;
+      const cleanup = fn();
+      if (typeof cleanup === "function") cleanups.push(cleanup as () => void);
+      return () => {};
     },
   };
-  return {
+  const stub: Stub = {
     ctx,
     warnings,
     announce(agentId) {
@@ -55,8 +61,11 @@ function createStub(services: readonly string[] = []): Stub {
     },
     dispose() {
       listeners.clear();
+      for (const run of cleanups.splice(0)) run();
     },
   };
+  stubs.push(stub);
+  return stub;
 }
 
 /** A seeded declined-read record proves health reads presence, not the tool. */
@@ -90,6 +99,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  for (const stub of stubs.splice(0)) stub.dispose();
   consoleWarnings.restore();
 });
 
@@ -153,6 +163,50 @@ describe("inactive-row health probe (#344)", () => {
     stub.dispose();
 
     stub.announce("agent-1");
+    await flushDeferredCheck();
+
+    expect(healthLines(consoleWarnings.messages)).toEqual([]);
+  });
+
+  it("waits for a slow active install instead of warning on the first macrotask", async () => {
+    markInstallRowActivated();
+    const stub = createStub();
+    health.apply(stub.ctx as never);
+
+    stub.announce("agent-1");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(healthLines(consoleWarnings.messages)).toEqual([]);
+
+    seedInstallRecord("agent-1");
+    await flushDeferredCheck();
+
+    expect(healthLines(consoleWarnings.messages)).toEqual([]);
+  });
+
+  it("warns once the settle deadline passes without a record", async () => {
+    vi.useFakeTimers();
+    try {
+      markInstallRowActivated();
+      const stub = createStub();
+      health.apply(stub.ctx as never);
+
+      stub.announce("agent-1");
+      await vi.advanceTimersByTimeAsync(3_000);
+
+      expect(healthLines(consoleWarnings.messages)).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels a pending settle check when the row is disposed", async () => {
+    markInstallRowActivated();
+    const stub = createStub();
+    health.apply(stub.ctx as never);
+
+    stub.announce("agent-1");
+    stub.dispose();
     await flushDeferredCheck();
 
     expect(healthLines(consoleWarnings.messages)).toEqual([]);

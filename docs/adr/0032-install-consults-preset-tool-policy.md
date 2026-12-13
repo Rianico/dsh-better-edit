@@ -144,10 +144,11 @@ into `UNKNOWN_TOOL`. A redeclared `standard` preset could therefore lose its has
 - One structured record per agent names the agent, preset id, bound-key presence, policy, probe
   answers (`readComposed` and `readAdmitted` included), final tool set, fallback reason, and the
   post-install `read` check (false when `read` was declined by policy). The record remains the
-  in-process contract (`installDiagnosticFor` / `installDiagnostics`) and the `dsh-better-edit: tool
-set {…}` line is its projection on the process warning channel (`console.warn` via
-  `emitInstallNotice`), because the host root logger prints nothing on a real 0.2.2 boot. The line is
-  the user-facing record; the map stays the internal one a future desktop surface can read.
+  in-process contract (`installDiagnosticFor` / `installDiagnostics`); the
+  `dsh-better-edit: tool set {…}` line is its projection on the process warning channel
+  (`console.warn` via `emitInstallNotice`), because the host root logger prints nothing on a real
+  0.2.2 boot. The line is the user-facing record; the map stays the internal one a future desktop
+  surface can read.
 - The probe reads the agent's resolved view, so an inherited restriction that hides a composed
   mutating tool also declines the hashline shadow. For `read` the rule is the conjunction: the
   composition must resolve it **and** the view deny it. That is a deliberate narrowing from #110's

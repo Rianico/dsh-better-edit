@@ -39,17 +39,21 @@ the channel the plugin's other visible notices already use.
    `REQUIRED_SERVICES.filter((service) => ctx.get(service) === undefined)`, using the same
    `src/required-services.ts` list the main row's `inject` is built from, so the two rows cannot
    disagree about what the install needs.
-4. **The health row defers its record check; it does not rely on listener order.**
+4. **The health row waits for the install to settle, bounded, and never relies on listener order.**
    `agent/created` is dispatched serially, but Cordis yields between listeners and activation follows
-   service readiness, so the health listener can run before the main listener. The health listener
-   therefore schedules its check on the next macrotask; by then the main listener's synchronous
-   install record has landed. `test/arch/install-surface.test.ts` still pins the bundle's row order,
-   but correctness no longer depends on it.
+   service readiness, so the health listener can run before the main listener. A single deferred
+   check was not enough: a probe slower than one macrotask (the install's fail-open budget reaches
+   2 s) still produced a false warning. The main row therefore marks its activation synchronously
+   (`markInstallRowActivated`), and the health listener re-checks every 10 ms for up to 2.5 s until
+   the record appears. An unactivated main row has no marker, so it warns on the first check; an
+   activated row warns only after the deadline. `test/arch/install-surface.test.ts` still pins the
+   bundle's row order, but correctness no longer depends on it.
 5. **Both rows share one in-process module instance.** `install-diagnostics.ts` keeps the record in
    a module-level map; both rows import it as a package-relative module, so the loader's module
    graph gives them the same map. No IPC, no file, no new service.
 6. **One line per agent id, and only while the row lives.** A row-local `Set<string>` dedupes
-   repeated `agent/created`; the listener is disposed with the health row, like any `ctx.on`.
+   repeated `agent/created`; every settle timer is owned by a `ctx.effect` cleanup, so disposing the
+   row clears the timers and a freed context can never emit a false missing-service line.
 
 ## Consequences
 
@@ -59,6 +63,9 @@ the bundle row is mounted but inactive (missing service: fs)` line per created a
   behavior; the one `tool set` line per agent is still the only install line, now on process stderr.
 - Both lines are visible on the process warning channel through `emitInstallNotice`; neither is sent
   to the host root logger, so a host that later surfaces `logger.warn` cannot double the line.
+- A slow but successful install stays silent: the health row waits up to 2.5 s for the record and
+  drops its timers on disposal, so neither a delayed install nor a dead row can produce a false
+  "missing service" line.
 - The row adds no tool surface, no prompt section, and no watcher, so it cannot change the
   admitted tool catalog or a step's identity pins.
 - **Disabling only the main row now warns on every agent.** The #341 workaround

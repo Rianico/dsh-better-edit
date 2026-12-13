@@ -32,7 +32,7 @@ import {
   type ToolPolicy,
   type ToolsetProbe,
 } from "./preset-toolset.js";
-import { recordInstallDiagnostic } from "./install-diagnostics.js";
+import { markInstallRowActivated, recordInstallDiagnostic } from "./install-diagnostics.js";
 import { toolPolicyFrom } from "./tool-policy.js";
 import { agentScopeKey, registerWithReclaim } from "./reclaim.js";
 import { initHasher } from "./hashline/hash-assign.js";
@@ -334,6 +334,7 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
 
 /** Mount the bundle: initialize the store, then install tools per agent. */
 export function apply(rootCtx: Context, config?: unknown): void {
+  markInstallRowActivated();
   const policy = toolPolicyFrom(config);
   queueMicrotask(() => {
     onAppStart().catch((e) =>

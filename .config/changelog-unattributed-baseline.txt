@@ -1,2 +1,5 @@
 # Legacy unattributed baseline
+# One in-lane entry is recorded here until the landing PR stamps its (#N);
+# comment lines are skipped by read_baseline; every non-comment line is the
+# exact bytes of entry_identity (gate:82-90), written via --update-baseline.
 **install:** announce the per-agent install record and the inactive-row health warning on the process warning channel (`console.warn`, the channel the plugin's other notices use) instead of the host root logger, which prints nothing on a real 0.2.2 boot; a successful install emits exactly one `dsh-better-edit: tool set {…}` line per created agent, a disabled main row emits one "did not install" line per agent, the retained in-process record stays the contract of record, and a host logger receives neither line (ADR-0032 and ADR-0066 amendments). No tool or store change.
