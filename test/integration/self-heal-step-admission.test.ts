@@ -14,13 +14,13 @@ import { Session } from "@deepseek-ai/dsh-session";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { localIO } from "../../src/fs-bridge.js";
 import { createSelfHealWatcher } from "../../src/self-heal.js";
 import { buildEditTool } from "../../src/tool-edit.js";
 import { buildReadTool } from "../../src/tool-read.js";
 import { getAgentScopedToolLayer } from "../../src/reclaim.js";
+import { captureConsoleWarnings } from "../support/console-warnings.js";
 import { makeTestSandbox } from "../support/fixtures.js";
 import {
   createHost,
@@ -63,7 +63,7 @@ async function startWatchedSetup(): Promise<WatchedSetup> {
   const undoDef = definition("undo_last_edit");
   const disposers = [register(readDef), register(editDef), register(undoDef)];
 
-  const warnCalls: string[] = [];
+  const warnCalls = captureConsoleWarnings().messages;
   const stateLines = (): Array<Record<string, unknown>> =>
     warnCalls
       .filter((message) => message.includes("tool state"))
@@ -77,15 +77,6 @@ async function startWatchedSetup(): Promise<WatchedSetup> {
 
   const stop = createSelfHealWatcher({
     agentId: agentKey.id,
-    rootCtx: {
-      logger: {
-        warn(message: string) {
-          warnCalls.push(message);
-        },
-        error() {},
-      },
-      get: (service: string) => (service === "tools" ? (host.tools as object) : undefined),
-    },
     agent: agentKey,
     agentCtx: scope.ctx as unknown as {
       tools: { register(def: unknown): () => void };
@@ -122,6 +113,9 @@ async function startWatchedSetup(): Promise<WatchedSetup> {
 }
 
 describe("self-heal against the real 0.2.2 registry", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
   it("keeps a held step's read and edit executable across a sibling registration", async () => {
     const setup = await startWatchedSetup();
     const { host, agentKey, held, readDef, editDef } = setup;

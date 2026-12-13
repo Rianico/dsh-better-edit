@@ -19,6 +19,7 @@ import type {
   ToolExecution,
   ToolExecutionResult,
 } from "@deepseek-ai/dsh-tools";
+import { captureConsoleWarnings } from "../support/console-warnings.js";
 import { getWritableTempRoot } from "../support/fixtures.js";
 import { shutdownHashStore } from "../../src/hash-store.js";
 
@@ -195,6 +196,7 @@ describe("write-hook coverage agent-a", () => {
         const io = localIO();
         const sessionKey = "sess-hook-" + Math.random();
         const preview = await withWorkspace(dir, () => readAndServe(io, file, dir, { sessionKey }));
+        const warnings = captureConsoleWarnings();
 
         type PreListener = (
           exec: ToolExecution,
@@ -212,9 +214,8 @@ describe("write-hook coverage agent-a", () => {
             return () => listeners.delete(event);
           },
         } as unknown as Context;
-        const rootCtx = { logger: { warn: vi.fn() } } as unknown as Context;
 
-        const dispose = registerWriteHook(rootCtx, agentCtx, io);
+        const dispose = registerWriteHook(agentCtx, io);
         const pre = listeners.get("tools/pre-execute") as PreListener;
         const post = listeners.get("tools/post-execute") as PostListener;
         expect(pre).toBeDefined();
@@ -283,7 +284,7 @@ describe("write-hook coverage agent-a", () => {
             return () => {};
           },
         } as unknown as Context;
-        registerWriteHook(rootCtx, agentCtx2, badIO);
+        registerWriteHook(agentCtx2, badIO);
         const pre2 = listeners2.get("tools/pre-execute") as PreListener;
         const nextPre5 = vi.fn(async () => ({ kind: "allow" }) as PreToolDecision);
         const dec5 = await pre2(
@@ -296,7 +297,8 @@ describe("write-hook coverage agent-a", () => {
           nextPre5,
         );
         expect(dec5).toEqual({ kind: "allow" });
-        expect(rootCtx.logger.warn).toHaveBeenCalled();
+        expect(warnings.messages, "one visible line for one guard fault").toHaveLength(1);
+        expect(warnings.messages[0]).toContain("pre-write hash-echo guard failed open");
 
         const ctrl = new AbortController();
         ctrl.abort();
@@ -384,8 +386,7 @@ describe("write-hook coverage agent-a", () => {
             return () => {};
           },
         } as unknown as Context;
-        const rootCtx3 = { logger: { warn: vi.fn() } } as unknown as Context;
-        registerWriteHook(rootCtx3, agentCtx3, failIO);
+        registerWriteHook(agentCtx3, failIO);
         const postFail = listeners3.get("tools/post-execute") as PostListener;
         const nextPost6 = vi.fn(
           async () =>
@@ -402,12 +403,17 @@ describe("write-hook coverage agent-a", () => {
           nextPost6,
         );
         expect(res6.kind).toBe("accept");
-        expect(rootCtx3.logger.warn).toHaveBeenCalled();
+        const readFailures = warnings.messages.filter((message) =>
+          message.includes("auto-read after write failed"),
+        );
+        expect(readFailures, "one visible line for one faulted auto-read").toHaveLength(1);
+        expect(readFailures[0]).toContain("fail-read");
 
         dispose();
         expect(listeners.has("tools/pre-execute")).toBe(false);
       } finally {
         shutdownHashStore();
+        vi.restoreAllMocks();
         await rm(dir, { recursive: true, force: true });
         restoreHome();
       }

@@ -4,11 +4,12 @@ Date: 2026-12-11
 
 ## Status
 
-Accepted (fix for #344, split out of #341). Amended 2026-12-13 for #341: decision 4 replaces the serial-order assumption with a deferred check, and both lines are process-stderr notices.
+Accepted (fix for #344, split out of #341). Amended 2026-12-13 for #341: decision 4 replaces the serial-order assumption with a deferred check, and both lines are process-stderr notices. Amended 2026-12-13 for #354: both lines route through the one leaf notice channel ([ADR-0067](0067-one-visible-notice-channel.md)), which the health row imports directly.
 
 Related: [ADR-0032](0032-install-consults-preset-tool-policy.md) (the per-agent install record
 this row reads), [ADR-0057](0057-session-scoped-per-workspace-store-lifecycle.md) (the row-owned
-fiber lifetime the listener rides).
+fiber lifetime the listener rides), [ADR-0067](0067-one-visible-notice-channel.md) (the one channel
+both lines print on).
 
 ## Context
 
@@ -22,9 +23,12 @@ A healthy install emits one `dsh-better-edit: tool set {...}` line per agent. Si
 cannot distinguish "nothing to report" from "the plugin is not running". The plugin also cannot
 diagnose its own absence from inside the row that its missing service keeps from loading.
 
-Both diagnostics were written through `ctx.logger.warn`, which prints nothing on a real 0.2.2 boot.
-#341 routes the install line and this warning through one `emitInstallNotice` sink (`console.warn`),
-the channel the plugin's other visible notices already use.
+Both diagnostics were originally written through `ctx.logger.warn`, which prints nothing on a real
+0.2.2 boot. #341 routed them through one `emitInstallNotice` sink (`console.warn`), the channel the
+plugin's other visible notices already use; #354 then gave that channel a single owner. The sink now
+**delegates to one leaf**, `emitPluginNotice` in `src/notice-channel.ts` ([ADR-0067](0067-one-visible-notice-channel.md)),
+and this row imports that leaf directly so its own line does not route through `emitInstallNotice`;
+it still reads the record from `install-diagnostics.ts`, which is the deliberate read dependency.
 
 ## Decision
 
@@ -62,8 +66,10 @@ the channel the plugin's other visible notices already use.
 the bundle row is mounted but inactive (missing service: fs)` line per created agent.
 - A healthy profile is unchanged: the health row emits nothing and adds no listener-visible
   behavior; the one `tool set` line per agent is still the only install line, now on process stderr.
-- Both lines are visible on the process warning channel through `emitInstallNotice`; neither is sent
-  to the host root logger, so a host that later surfaces `logger.warn` cannot double the line.
+- Both lines are notice-channel diagnostics on the process warning channel: one line per agent, text
+  unchanged. The install line reaches `src/notice-channel.ts` through `emitInstallNotice`; this row's
+  line calls that leaf directly. Neither line is sent to the host root logger, so a host that later
+  surfaces a logger cannot double it.
 - A slow but successful install stays silent: the health row waits up to 2.5 s for the record and
   drops its timers on disposal, so neither a delayed install nor a dead row can produce a false
   "missing service" line.

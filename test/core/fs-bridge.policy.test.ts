@@ -15,6 +15,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import { ctxFsIO, type FileIO, getEncodingState, clearEncodingState } from "../../src/fs-bridge.js";
 import { initHasher } from "../../src/hashline/hash-assign.js";
 import { registerWriteHook } from "../../src/write-hook.js";
+import { captureConsoleWarnings } from "../support/console-warnings.js";
 import { setupIntegrationTest, withTempDir } from "../support/fixtures.js";
 
 beforeEach(() => {
@@ -357,7 +358,6 @@ function makeDiskFs() {
  */
 function makeObservationPolicy() {
   const observed = new Map<string, string>();
-  const warnings: string[] = [];
   const keyOf = (target: { targetKey: string }, exec: unknown) =>
     `${(exec as { agent?: { session?: { id?: string } } })?.agent?.session?.id ?? "no-session"}:${target.targetKey}`;
   const ctx = {
@@ -374,9 +374,8 @@ function makeObservationPolicy() {
         observed.set(keyOf(target, exec), String(present.version));
       }
     }),
-    logger: { warn: (message: string) => warnings.push(message) },
   };
-  return { ctx: ctx as unknown as Context, observed, warnings };
+  return { ctx: ctx as unknown as Context, observed };
 }
 
 describe("post-write auto-read records the fs observation (#109)", () => {
@@ -389,6 +388,7 @@ describe("post-write auto-read records the fs observation (#109)", () => {
       const path = join(cwd, "notes.txt");
       await writeFile(path, "alpha\nbeta\n", "utf-8");
 
+      const consoleWarnings = captureConsoleWarnings();
       const disk = makeDiskFs();
       const policy = makeObservationPolicy();
       const io = ctxFsIO(disk.fs as never, policy.ctx);
@@ -398,7 +398,6 @@ describe("post-write auto-read records the fs observation (#109)", () => {
 
       const listeners = new Map<string, unknown>();
       registerWriteHook(
-        policy.ctx,
         {
           on(event: string, listener: unknown) {
             listeners.set(event, listener);
@@ -435,7 +434,8 @@ describe("post-write auto-read records the fs observation (#109)", () => {
       const { editTool } = setupIntegrationTest(cwd, io);
       await editTool.execute("call-1", { file: path, edits: [[anchor, anchor, "ALPHA"]] });
       await expect(readFile(path, "utf-8")).resolves.toBe("ALPHA\nbeta\ngamma\n");
-      expect(policy.warnings).toEqual([]);
+      expect(consoleWarnings.messages).toEqual([]);
+      consoleWarnings.restore();
     });
   });
 });

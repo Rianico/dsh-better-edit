@@ -1,12 +1,14 @@
 /**
  * One structured install record per agent, retained in-process as the contract
- * of record, plus the visible warning that announces it. Both the install and
- * the inactive-row health probe announce through `emitInstallNotice`, so the
- * line reaches the process stderr a real boot exposes.
+ * of record, plus the visible warning that announces it. `emitInstallNotice`
+ * delegates to the shared notice channel, so the install record and the
+ * inactive-row health probe reach the process stderr a real boot exposes.
  *
  * Ref: docs/adr/0032-install-consults-preset-tool-policy.md
  * Ref: docs/adr/0066-inactive-row-health-probe.md
+ * Ref: docs/adr/0067-one-visible-notice-channel.md
  */
+import { emitPluginNotice } from "./notice-channel.js";
 import type { ProbeAnswers, ProbeFallback, ToolPolicy } from "./preset-toolset.js";
 
 /** The fields one agent's install reports, including the post-install read check. */
@@ -32,17 +34,13 @@ export function formatInstallDiagnostic(record: InstallDiagnostic): string {
 }
 
 /**
- * Announce one install notice on the process warning channel. A host root
- * logger is silent on a real 0.2.2 boot while `console.warn` reaches stderr.
+ * Announce one install notice through the shared notice channel, the only
+ * path a real boot exposes to process stderr.
  *
  * Ref: docs/adr/0032-install-consults-preset-tool-policy.md
  */
 export function emitInstallNotice(message: string): void {
-  try {
-    console.warn(message);
-  } catch {
-    // HACK: observability only — a broken console must never fail an install
-  }
+  emitPluginNotice(message);
 }
 
 /**

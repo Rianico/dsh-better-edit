@@ -12,6 +12,7 @@
 import type { Context } from "@deepseek-ai/cordis";
 
 import { agentPresetKey, agentScopeKey } from "./reclaim.js";
+import { emitPluginNotice } from "./notice-channel.js";
 
 /** The hashline-owned tools one install may register. */
 export interface HashlineToolset {
@@ -109,10 +110,9 @@ export function sectionsForToolset<T extends { name: string }>(
   });
 }
 
-/** The host surface the probe touches; `logger` is optional so a bare host works. */
+/** The host surface the probe touches. */
 export interface PresetProbeHost {
   get(service: string): object | undefined;
-  logger?: { warn(message: string): void };
 }
 
 /** The agent address the probe reads: its context resolves the preset, its object is the scope key. */
@@ -132,14 +132,6 @@ interface PresetService {
 /** Minimal view of the tool registry: `get(name, scope)` resolves one scope's view. */
 interface ToolRegistryLike {
   get(name: string, scope?: unknown): object | undefined;
-}
-
-function warn(host: PresetProbeHost, message: string): void {
-  try {
-    host.logger?.warn(message);
-  } catch {
-    // HACK: diagnostics must never fail an install
-  }
 }
 
 function fallbackProbe(
@@ -192,8 +184,7 @@ export function probeToolset(
           fallback: undefined,
         };
       }
-      warn(
-        host,
+      emitPluginNotice(
         `dsh-better-edit: preset tool policy probe failed, installing the full tool set: ${
           error instanceof Error ? error.message : String(error)
         }`,
@@ -214,16 +205,14 @@ export function probeToolset(
   }
 
   if (!hasService) {
-    warn(
-      host,
+    emitPluginNotice(
       "dsh-better-edit: preset tool policy probe found no agentPresets service, installing the full tool set",
     );
     return fallbackProbe(policy, "no-preset-service");
   }
 
   if (typeof presetId !== "string" || presetId.length === 0) {
-    warn(
-      host,
+    emitPluginNotice(
       "dsh-better-edit: preset tool policy probe found a preset-free composition, installing the full tool set",
     );
     return fallbackProbe(policy, "preset-free");
@@ -231,8 +220,7 @@ export function probeToolset(
 
   const tools = host.get("tools") as ToolRegistryLike | undefined;
   if (!tools || typeof tools.get !== "function") {
-    warn(
-      host,
+    emitPluginNotice(
       "dsh-better-edit: preset tool policy probe found no tool registry, installing the full tool set",
     );
     return fallbackProbe(policy, "no-tools-registry", presetId);
@@ -264,8 +252,7 @@ export function probeToolset(
       fallback: undefined,
     };
   } catch (error) {
-    warn(
-      host,
+    emitPluginNotice(
       `dsh-better-edit: preset tool policy probe failed, installing the full tool set: ${
         error instanceof Error ? error.message : String(error)
       }`,

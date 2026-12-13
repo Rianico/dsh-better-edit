@@ -9,11 +9,8 @@
 import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 
-import {
-  emitInstallNotice,
-  installDiagnosticFor,
-  isInstallRowActivated,
-} from "./install-diagnostics.js";
+import { installDiagnosticFor, isInstallRowActivated } from "./install-diagnostics.js";
+import { emitPluginNotice } from "./notice-channel.js";
 import { REQUIRED_SERVICES } from "./required-services.js";
 
 /** Cordis plugin name used by loader diagnostics. */
@@ -58,7 +55,7 @@ export function apply(ctx: Context): void {
       }
       const missing = REQUIRED_SERVICES.filter((service) => ctx.get(service) === undefined);
       const suffix = missing.length === 0 ? "" : ` (missing service: ${missing.join(", ")})`;
-      emitInstallNotice(
+      emitPluginNotice(
         `dsh-better-edit: plugin did not install for agent ${agent.id}: the bundle row is mounted but inactive${suffix}`,
       );
     };

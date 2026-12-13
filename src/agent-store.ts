@@ -13,8 +13,9 @@ import type { ToolExecution, ToolRunContext } from "@deepseek-ai/dsh-tools";
 import { execCwd } from "./workspace-context.js";
 import { hashStorePath } from "./store-tenancy.js";
 import { attachStore, withStoreScope } from "./store-lifecycle-slot.js";
+import { emitPluginNotice } from "./notice-channel.js";
 
-/** Channel for a best-effort attach failure; the install passes its own logger. */
+/** Channel for a best-effort attach failure; defaults to the plugin notice channel. */
 export type AttachErrorReporter = (message: string) => void;
 
 /**
@@ -24,12 +25,12 @@ export type AttachErrorReporter = (message: string) => void;
  *
  * @param exec - the execution context; its `agent.id` is the store token.
  * @param run - the tool body, run inside the attach + scope.
- * @param onAttachError - channel for a best-effort attach failure (default `console.warn`).
+ * @param onAttachError - channel for a best-effort attach failure (default: the notice channel).
  */
 export function withAgentStore<T>(
   exec: ToolExecution,
   run: () => Promise<T>,
-  onAttachError: AttachErrorReporter = (message) => console.warn(message),
+  onAttachError: AttachErrorReporter = emitPluginNotice,
 ): Promise<T> {
   const token = exec.agent?.id;
   let storePath: string | undefined;
@@ -64,7 +65,7 @@ interface AgentToolDef {
  * that copy for registration and the watcher, never a second object).
  *
  * @param onAttachError - forwarded to `withAgentStore`: one channel per install, so an attach
- * failure reaches the plugin's logger instead of the console.
+ * failure reaches the plugin's notice channel instead of a host logger.
  */
 export function wrapToolWithAgentStore<T extends AgentToolDef>(
   def: T,

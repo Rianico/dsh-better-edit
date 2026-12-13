@@ -10,12 +10,14 @@
  * @module dsh-better-edit/cut-repair
  */
 
+import { format } from "node:util";
 import type { ToolExecution } from "@deepseek-ai/dsh-tools";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 import type { FsSandboxController } from "./sandbox.js";
 import { restoreEndings, stripBOM, type LineEnding } from "./edit-diff.js";
 import type { FileIO } from "./fs-bridge.js";
 import { loadHashStore, type CutTransactionMember } from "./hash-store.js";
+import { emitPluginNotice } from "./notice-channel.js";
 
 type MemberState = "pre" | "post" | "other";
 
@@ -168,7 +170,7 @@ export async function repairCutIntents(opts: CutRepairOptions): Promise<void> {
   try {
     intents = (await loadHashStore()).listCutIntents();
   } catch (error) {
-    console.warn("Failed to list cut intents before repair:", error);
+    emitPluginNotice(format("Failed to list cut intents before repair:", error));
     return;
   }
   for (const intent of intents) {
@@ -176,7 +178,7 @@ export async function repairCutIntents(opts: CutRepairOptions): Promise<void> {
       await repairOne(opts, intent.txnId, intent.targetPath, intent.direction);
     } catch (error) {
       opts.signal?.throwIfAborted();
-      console.warn(`Failed to repair cut intent ${intent.txnId}; keeping it:`, error);
+      emitPluginNotice(format(`Failed to repair cut intent ${intent.txnId}; keeping it:`, error));
     }
   }
 }

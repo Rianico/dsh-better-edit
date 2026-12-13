@@ -10,7 +10,9 @@
  *   non-nested branch of this function. `hash-store`'s `withStore` / undo pair
  *   and `lineage-store`'s `commitSnapshot` all delegate here.
  */
+import { format } from "node:util";
 import { withBusyRetry } from "../store-retry.js";
+import { emitPluginNotice } from "../notice-channel.js";
 
 /**
  * The port this owner needs — and nothing more. `DatabaseSync` satisfies it
@@ -41,7 +43,7 @@ export function withTransaction(db: TxnHandle, fn: () => void): void {
     try {
       db.exec("ROLLBACK");
     } catch (rollbackError) {
-      console.warn(rollbackError);
+      emitPluginNotice(format(rollbackError));
     }
     throw error;
   }

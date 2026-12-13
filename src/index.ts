@@ -47,6 +47,7 @@ import { configDir, releaseHashStore } from "./store/index.js";
 import { ensureDefaultConfig } from "./store-config.js";
 import { detachAgent } from "./store-lifecycle-slot.js";
 import { onAppStart, onSessionStart } from "./store/index.js";
+import { emitPluginNotice } from "./notice-channel.js";
 import { REQUIRED_SERVICES } from "./required-services.js";
 
 /** Cordis plugin name used by loader diagnostics. */
@@ -115,14 +116,14 @@ async function resolveAgentSections(rootCtx: Context, agent: Agent): Promise<Sec
     const sections = await composeSections(presetId, configDir(), sectionOrderFor(rootCtx));
     for (const section of sections) {
       if (section.malformed) {
-        rootCtx.logger.warn(
+        emitPluginNotice(
           `dsh-better-edit: ignoring malformed guidance override ${section.malformed.file}: ${section.malformed.reason}; using compiled default`,
         );
       }
     }
     return sections;
   } catch (error) {
-    rootCtx.logger.warn(
+    emitPluginNotice(
       `dsh-better-edit: guidance resolution failed for agent ${agent.id}, using compiled defaults: ${error instanceof Error ? error.message : String(error)}`,
     );
     return compiledDefaultSections(rootCtx);
@@ -165,14 +166,13 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
           agentCtx: agent.ctx,
           name,
           def,
-          logger: rootCtx.logger,
         });
         if (dispose === undefined) return false;
         registerDisposer(dispose);
         installed.set(name, def);
         return true;
       } catch (error) {
-        rootCtx.logger.warn(
+        emitPluginNotice(
           `dsh-better-edit: failed to register ${name}: ${error instanceof Error ? error.message : String(error)} (#123)`,
         );
         return false;
@@ -194,9 +194,8 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       const hashReadDef = wrapToolWithAgentStore(
         buildReadTool(io, {
           spanProvider,
-          onProviderFault: (message) => rootCtx.logger.warn(message),
+          onProviderFault: emitPluginNotice,
         }),
-        (message) => rootCtx.logger.warn(message),
       );
       registerTool("read", hashReadDef);
       readInstalled = hasTool("read", hashReadDef);
@@ -205,7 +204,7 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
         readInstalled = hasTool("read", hashReadDef);
       }
       if (!readInstalled) {
-        rootCtx.logger.warn(
+        emitPluginNotice(
           `dsh-better-edit: install incomplete for agent ${agent.id}: read is missing after one retry`,
         );
       }
@@ -219,10 +218,7 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       {
         name: "edit",
         field: "edit",
-        build: () =>
-          wrapToolWithAgentStore(buildEditTool(io, sandbox), (message) =>
-            rootCtx.logger.warn(message),
-          ),
+        build: () => wrapToolWithAgentStore(buildEditTool(io, sandbox)),
       },
       {
         name: "str_replace_editor",
@@ -232,10 +228,7 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       {
         name: "undo_last_edit",
         field: "undo",
-        build: () =>
-          wrapToolWithAgentStore(buildUndoTool(io, sandbox), (message) =>
-            rootCtx.logger.warn(message),
-          ),
+        build: () => wrapToolWithAgentStore(buildUndoTool(io, sandbox)),
       },
     ];
 
@@ -244,7 +237,7 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       try {
         registerTool(entry.name, entry.build());
       } catch (error) {
-        rootCtx.logger.warn(
+        emitPluginNotice(
           `dsh-better-edit: failed to build/register ${entry.name}: ${error instanceof Error ? error.message : String(error)} (#123)`,
         );
       }
@@ -252,9 +245,9 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
 
     if (toolset.writeHook) {
       try {
-        registerDisposer(registerWriteHook(rootCtx, agent.ctx, io));
+        registerDisposer(registerWriteHook(agent.ctx, io));
       } catch (error) {
-        rootCtx.logger.warn(
+        emitPluginNotice(
           `dsh-better-edit: failed to register write hook: ${error instanceof Error ? error.message : String(error)} (#123)`,
         );
       }
@@ -265,7 +258,6 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
         registerDisposer(
           createSelfHealWatcher({
             agentId: agent.id,
-            rootCtx,
             agent,
             agentCtx: agent.ctx,
             toolsSvc,
@@ -276,7 +268,7 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
           }),
         );
       } catch (error) {
-        rootCtx.logger.warn(
+        emitPluginNotice(
           `dsh-better-edit: failed to initialize self-heal watcher: ${error instanceof Error ? error.message : String(error)} (#123)`,
         );
       }
@@ -305,7 +297,7 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       disposers.length = 0;
 
       detachAgent(agent.id).catch((error) =>
-        rootCtx.logger.warn(
+        emitPluginNotice(
           `dsh-better-edit: store detach failed for agent ${agent.id}: ${error instanceof Error ? error.message : String(error)}`,
         ),
       );
@@ -319,13 +311,13 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
         registerDisposer(agent.ctx.systemPrompt.section(section));
       }
     } catch (error) {
-      rootCtx.logger.warn(
+      emitPluginNotice(
         `dsh-better-edit: failed to register system prompt guidance: ${error instanceof Error ? error.message : String(error)} (#123)`,
       );
     }
   })()
     .catch((error) => {
-      rootCtx.logger.warn(
+      emitPluginNotice(
         `dsh-better-edit: unhandled async install failure: ${error instanceof Error ? error.message : String(error)} (#123)`,
       );
     })
@@ -338,24 +330,24 @@ export function apply(rootCtx: Context, config?: unknown): void {
   const policy = toolPolicyFrom(config);
   queueMicrotask(() => {
     onAppStart().catch((e) =>
-      rootCtx.logger.warn(
+      emitPluginNotice(
         `dsh-better-edit: central janitor failed: ${e instanceof Error ? e.message : String(e)}`,
       ),
     );
   });
   initHasher().catch((error) => {
-    rootCtx.logger.warn(
+    emitPluginNotice(
       `dsh-better-edit: hasher warm-up failed: ${error instanceof Error ? error.message : String(error)}`,
     );
   });
 
   ensureDefaultConfig().catch((error) => {
-    rootCtx.logger.warn(
+    emitPluginNotice(
       `dsh-better-edit: default config materialization failed: ${error instanceof Error ? error.message : String(error)}`,
     );
   });
-  ensurePresetGuidance(configDir(), (message) => rootCtx.logger.warn(message)).catch((error) => {
-    rootCtx.logger.warn(
+  ensurePresetGuidance(configDir(), emitPluginNotice).catch((error) => {
+    emitPluginNotice(
       `dsh-better-edit: guidance materialization failed: ${error instanceof Error ? error.message : String(error)}`,
     );
   });
@@ -363,14 +355,14 @@ export function apply(rootCtx: Context, config?: unknown): void {
   const registered = new WeakSet<Agent>();
   rootCtx.on("agent/created", ({ agent }) => {
     onSessionStart().catch((e) =>
-      rootCtx.logger.warn(
+      emitPluginNotice(
         `dsh-better-edit: central janitor failed: ${e instanceof Error ? e.message : String(e)}`,
       ),
     );
     if (registered.has(agent)) return;
     registered.add(agent);
     return installAgentTools(rootCtx, agent, policy).catch((error) => {
-      rootCtx.logger.warn(
+      emitPluginNotice(
         `dsh-better-edit: failed to install tools for agent ${agent.id}: ${error instanceof Error ? error.message : String(error)}`,
       );
       return undefined;
@@ -381,11 +373,11 @@ export function apply(rootCtx: Context, config?: unknown): void {
     void releaseHashStore(undefined, { force: true })
       .then((released) => {
         if (!released) {
-          rootCtx.logger.warn("dsh-better-edit: plugin dispose left a store path unreleased");
+          emitPluginNotice("dsh-better-edit: plugin dispose left a store path unreleased");
         }
       })
       .catch((error) => {
-        rootCtx.logger.warn(
+        emitPluginNotice(
           `dsh-better-edit: plugin dispose failed: ${error instanceof Error ? error.message : String(error)}`,
         );
       });

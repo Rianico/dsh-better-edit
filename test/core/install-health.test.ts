@@ -17,14 +17,12 @@ import { captureConsoleWarnings, type ConsoleWarnings } from "../support/console
  */
 interface StubContext {
   get(service: string): unknown;
-  logger: { warn(message: string): void };
   on(event: string, handler: (payload: { agent: { id: string } }) => void): () => void;
   effect(fn: () => unknown): () => void;
 }
 
 interface Stub {
   ctx: StubContext;
-  warnings: string[];
   announce(agentId: string): void;
   dispose(): void;
 }
@@ -32,17 +30,11 @@ interface Stub {
 const stubs: Stub[] = [];
 
 function createStub(services: readonly string[] = []): Stub {
-  const warnings: string[] = [];
   const cleanups: Array<() => void> = [];
   const available = new Set(services);
   const listeners = new Map<string, (payload: { agent: { id: string } }) => void>();
   const ctx: StubContext = {
     get: (service) => (available.has(service) ? { service } : undefined),
-    logger: {
-      warn(message: string) {
-        warnings.push(message);
-      },
-    },
     on(event, handler) {
       listeners.set(event, handler);
       return () => listeners.delete(event);
@@ -55,7 +47,6 @@ function createStub(services: readonly string[] = []): Stub {
   };
   const stub: Stub = {
     ctx,
-    warnings,
     announce(agentId) {
       listeners.get("agent/created")?.({ agent: { id: agentId } });
     },
@@ -116,7 +107,6 @@ describe("inactive-row health probe (#344)", () => {
     expect(lines[0]).toContain("agent-1");
     expect(lines[0]).toContain("did not install");
     expect(lines[0]).toContain("missing service: fs");
-    expect(stub.warnings).toEqual([]);
   });
 
   it("does not repeat the warning for a second agent/created of the same id", async () => {

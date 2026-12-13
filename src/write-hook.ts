@@ -21,6 +21,7 @@ import { withAgentStore } from "./agent-store.js";
 import { HASH_SEP } from "./hashline/hash-assign.js";
 import { abortIf, splitLines } from "./utils.js";
 import { formatError } from "./domain-errors.js";
+import { emitPluginNotice } from "./notice-channel.js";
 const AUTO_READ_HEADING = "--- Auto-read (hashline anchors) ---";
 
 export interface ServedHashEcho {
@@ -83,13 +84,12 @@ export async function servedHashEchoDenial(
  * agent's scope. The guard denies before dispatch; the auto-read replaces only
  * model-facing result content (never the canonical value). Infrastructure
  * failures fail open so the plugin never breaks an otherwise valid write.
- * @param rootCtx - host context for diagnostics.
  * @param agentCtx - the agent's scoped context; the listener receives only
  *   this agent's tool results.
  * @param io - the filesystem bridge.
  * @returns the exact disposer that unregisters the listener.
  */
-export function registerWriteHook(rootCtx: Context, agentCtx: Context, io: FileIO): () => void {
+export function registerWriteHook(agentCtx: Context, io: FileIO): () => void {
   const disposeGuard = agentCtx.on(
     "tools/pre-execute",
     async (exec: ToolExecution, next: () => Promise<PreToolDecision>): Promise<PreToolDecision> => {
@@ -102,16 +102,13 @@ export function registerWriteHook(rootCtx: Context, agentCtx: Context, io: FileI
       const cwd = execCwd(exec);
       return withWorkspace(cwd, async () => {
         try {
-          const reason = await withAgentStore(
-            exec,
-            () =>
-              servedHashEchoDenial(io, rawPath, content, cwd, execSessionKey(exec), exec.signal),
-            (message) => rootCtx.logger.warn(message),
+          const reason = await withAgentStore(exec, () =>
+            servedHashEchoDenial(io, rawPath, content, cwd, execSessionKey(exec), exec.signal),
           );
           return reason === undefined ? next() : { kind: "deny", reason };
         } catch (error) {
           if (exec.signal.aborted) throw error;
-          rootCtx.logger.warn(
+          emitPluginNotice(
             `dsh-better-edit: pre-write hash-echo guard failed open: ${error instanceof Error ? error.message : String(error)}`,
           );
           return next();
@@ -138,34 +135,30 @@ export function registerWriteHook(rootCtx: Context, agentCtx: Context, io: FileI
           (exec.arguments as Record<string, unknown> | undefined)?.path;
         if (typeof rawPath !== "string") return decision;
 
-        return withAgentStore(
-          exec,
-          async () => {
-            try {
-              const cwd = execCwd(exec);
-              const sessionKey = execSessionKey(exec);
-              const signal = exec.signal;
-              const { text, absolutePath } = await readAndServe(io, rawPath, cwd, {
-                sessionKey,
-                signal,
-              });
-              await io.emitObserved(absolutePath, exec, signal);
-              return {
-                kind: "accept" as const,
-                content: [
-                  ...decisionContent,
-                  { type: "text", text: `\n\n${AUTO_READ_HEADING}\n${text}` },
-                ],
-              };
-            } catch (error) {
-              rootCtx.logger.warn(
-                `dsh-better-edit: auto-read after write failed: ${error instanceof Error ? error.message : String(error)}`,
-              );
-              return decision;
-            }
-          },
-          (message) => rootCtx.logger.warn(message),
-        );
+        return withAgentStore(exec, async () => {
+          try {
+            const cwd = execCwd(exec);
+            const sessionKey = execSessionKey(exec);
+            const signal = exec.signal;
+            const { text, absolutePath } = await readAndServe(io, rawPath, cwd, {
+              sessionKey,
+              signal,
+            });
+            await io.emitObserved(absolutePath, exec, signal);
+            return {
+              kind: "accept" as const,
+              content: [
+                ...decisionContent,
+                { type: "text", text: `\n\n${AUTO_READ_HEADING}\n${text}` },
+              ],
+            };
+          } catch (error) {
+            emitPluginNotice(
+              `dsh-better-edit: auto-read after write failed: ${error instanceof Error ? error.message : String(error)}`,
+            );
+            return decision;
+          }
+        });
       });
     },
   );
