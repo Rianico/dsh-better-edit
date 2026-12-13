@@ -58,6 +58,15 @@ export interface CommitSnapshotInput {
   leases?: CommitLeases;
 }
 
+/**
+ * What one commit did: the canonical row and whether THIS call inserted it. Retention is owed only
+ * by an insert — adoption adds no row, so it cannot grow the store's byte budget (ADR-0068).
+ */
+export interface MaterializedSnapshot {
+  snapshotId: number;
+  inserted: boolean;
+}
+
 export interface LineageRow {
   lineNumber: number;
   lineId: number;
@@ -76,8 +85,12 @@ export interface LeaseRow {
 }
 
 export interface LineageStore {
-  /** Create-or-adopt (path, snapshotHash) and grant leases in ONE BEGIN IMMEDIATE. */
-  commitSnapshot(input: CommitSnapshotInput): void;
+  /**
+   * Create-or-adopt (path, snapshotHash) and grant leases in ONE BEGIN IMMEDIATE. `inserted` is true
+   * only when this call wrote the row — a fresh path, or a repair that discarded an unusable family
+   * first — and false when an already-committed usable row was adopted (ADR-0068).
+   */
+  commitSnapshot(input: CommitSnapshotInput): MaterializedSnapshot;
   lineageFor(path: string, snapshotHash: string): LineageRow[];
   /**
    * The newest committed lineage for `path`, in line order — the evidence a checksum-miss alignment
@@ -211,6 +224,11 @@ export function ensureLineageTables(db: DatabaseSync): void {
   db.exec(
     "CREATE INDEX IF NOT EXISTS idx_leases_file_retired " +
       "ON served_leases (file_path, retired_at)",
+  );
+  // Ref: docs/adr/0068-retention-runs-only-on-fresh-snapshot-commits.md — the pin probe matches (file_path, served_snapshot_hash); the trailing retired_at/updated_at keep it covering.
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_leases_file_snapshot " +
+      "ON served_leases (file_path, served_snapshot_hash, retired_at, updated_at)",
   );
   db.exec(
     "CREATE INDEX IF NOT EXISTS idx_leases_session_anchor " +
@@ -407,11 +425,13 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
       const snapshotHash = snapshotHashFor(input.content);
       const curCanons = lines.map((line) => canonDigest(line));
       const now = Date.now();
+      let committed: MaterializedSnapshot | undefined;
       withTransaction(db, () => {
         const existing = getSnapshotStmt.get(input.path, snapshotHash) as
           | { snapshot_id: number }
           | undefined;
         let snapshotId: number | undefined;
+        let inserted = false;
         if (existing !== undefined) {
           // SAFETY: SELECT list matches LineageRecord field-for-field (same statement shape
           const stored = snapshotLineageStmt.all(
@@ -476,6 +496,7 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
           );
           const insertedId = Number(info.lastInsertRowid);
           snapshotId = insertedId;
+          inserted = true;
           for (let index = 0; index < lines.length; index++) {
             let lineId = inherited[index];
             if (lineId === null) {
@@ -498,7 +519,10 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
           grantLeases(snapshotId, snapshotHash, input.path, input.leases, now);
         }
         retireAbsentLeases(snapshotId, input.path, now);
+        committed = { snapshotId, inserted };
       });
+      // SAFETY: withTransaction runs its callback exactly once and rethrows any failure (txn.ts).
+      return committed!;
     },
 
     lineageFor(path, snapshotHash) {

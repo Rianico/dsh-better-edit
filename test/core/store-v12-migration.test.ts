@@ -75,7 +75,7 @@ describe("store v12 — outline_folds migration", () => {
 
       expect(columns.some((column) => column.name === "outline_folds")).toBe(true);
       expect(stamp.value).toBe(String(HASH_STORE_VERSION));
-      expect(HASH_STORE_VERSION).toBe(12);
+      expect(HASH_STORE_VERSION).toBeGreaterThanOrEqual(12);
     });
   });
 

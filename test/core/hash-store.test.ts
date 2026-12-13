@@ -341,10 +341,15 @@ describe("hash-store — schema versioning", () => {
         "idx_leases_line",
         "idx_leases_line_num",
         "idx_leases_file_retired",
+        "idx_leases_file_snapshot",
         "idx_leases_session_anchor",
       ]) {
         expect(indexNames).toContain(expected);
       }
+      const covering = (
+        db.prepare("PRAGMA index_info('idx_leases_file_snapshot')").all() as { name: string }[]
+      ).map((column) => column.name);
+      expect(covering).toEqual(["file_path", "served_snapshot_hash", "retired_at", "updated_at"]);
       db.close();
     });
   });

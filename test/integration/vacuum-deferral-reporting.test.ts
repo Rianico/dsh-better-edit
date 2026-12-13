@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { loadHashStore, type InternalHashStore } from "../../src/hash-store.js";
-import { hashStorePath, storeIdentityFor } from "../../src/store-tenancy.js";
+import { hashStorePath } from "../../src/store-tenancy.js";
 import { initHasher } from "../../src/hashline/index.js";
 import {
   clearVacuumReportForTests,
@@ -74,11 +74,12 @@ async function pinnedBulk(
 }
 
 /**
- * Two files in one workspace are one report context at the materialization site: no warning names
- * a deferral, one debug breadcrumb covers the pair, and the bounded counter records both passes.
+ * Two files in one workspace are one adoption: a read that re-serves an already-committed version
+ * owes no sweep, so it records no deferral and no warning. Where a pass does run, the report key is
+ * the store identity and never a file path (ADR-0064, ADR-0068).
  */
 describe("vacuum deferral reporting", () => {
-  it("two files in one workspace stay quiet and share one counter context", async () => {
+  it("two files in one workspace record no deferral, because adoption owes no sweep", async () => {
     await withTempFile("vacuum-a.txt", DISK_CONTENT, async ({ cwd, path }) => {
       const it = setupIntegrationTest(cwd);
       await storeFace(cwd);
@@ -95,14 +96,8 @@ describe("vacuum deferral reporting", () => {
         expect(warnings.filter((line) => /deferred|skipped/.test(line))).toEqual([]);
         expect(warnings.filter((line) => line.includes(cwd))).toEqual([]);
 
-        expect(debug).toHaveBeenCalledTimes(1);
-        const breadcrumb = String(debug.mock.calls[0]![0]);
-        expect(breadcrumb).toContain("deferred");
-        expect(breadcrumb).not.toContain(cwd);
-
-        const context = `materialize ${storeIdentityFor(hashStorePath(cwd))}`;
-        expect(context).not.toContain(cwd);
-        expect(deferredVacuumPasses()).toEqual([{ context, passes: 2 }]);
+        expect(debug).not.toHaveBeenCalled();
+        expect(deferredVacuumPasses()).toEqual([]);
       } finally {
         debug.mockRestore();
         warn.mockRestore();
