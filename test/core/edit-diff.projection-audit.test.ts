@@ -15,7 +15,10 @@ const splitLines = (content: string): string[] => {
 
 const UNTOUCHED_MARKER = /^ \.\.\. \[(\d+) lines untouched\] \.\.\.$/;
 const DELETED_MARKER = /^ - \.\.\. \[(\d+) lines deleted\] \.\.\.$/;
-
+const SUB_ROW_GUTTER = " ".repeat(ANCHOR_LEN + 1) + HASH_SEP;
+const SUB_ROW_RE = new RegExp(
+  `^ {${ANCHOR_LEN + 1}}${HASH_SEP}( *\\u25B2 | )\\[col \\d+: U\\+[0-9A-F]+`,
+);
 function gapCase(gapSize: number): { oldContent: string; newContent: string } {
   const gap = Array.from({ length: gapSize }, (_, i) => `g${i + 1}`);
   const oldContent = ["a", "b", ...gap, "c", "d"].join("\n") + "\n";
@@ -41,9 +44,24 @@ function auditProjection(oldContent: string, newContent: string, contextLines: n
   let newPos = 0;
   let oldPos = 0;
   const renderedRows: ServedRow[] = [];
+  let lastDiffMarker: string | undefined;
   const rows = diff.split("\n");
   rows.forEach((line, idx) => {
     const at = `context=${contextLines} row ${idx} ${JSON.stringify(line)}`;
+    if (SUB_ROW_RE.test(line)) {
+      const direction = line.endsWith("removed]")
+        ? "removed"
+        : line.endsWith("added]")
+          ? "added"
+          : "";
+      expect(direction, `${at}: a sub-row names one direction`).not.toBe("");
+      const expected = direction === "removed" ? "-" : "+";
+      expect(rows[idx - 1]?.[0], `${at}: a sub-row directly follows its row`).toBe(expected);
+      expect(lastDiffMarker, `${at}: the direction word matches the previous row kind`).toBe(
+        expected,
+      );
+      return;
+    }
     if (line === " ...") {
       expect(idx, `${at}: bare ellipsis away from the leading edge`).toBe(0);
       const next = rows[idx + 1];
@@ -92,6 +110,7 @@ function auditProjection(oldContent: string, newContent: string, contextLines: n
       renderedRows.push({ position: newPos, hash });
       newPos++;
       oldPos++;
+      lastDiffMarker = prefix;
       return;
     }
     if (prefix === "+") {
@@ -99,12 +118,14 @@ function auditProjection(oldContent: string, newContent: string, contextLines: n
       expect(text, at).toBe(newLines[newPos]);
       renderedRows.push({ position: newPos, hash });
       newPos++;
+      lastDiffMarker = prefix;
       return;
     }
     if (prefix === "-") {
       expect(hash, at).toBe(oldHashes[oldPos]);
       expect(text, at).toBe(oldLines[oldPos]);
       oldPos++;
+      lastDiffMarker = prefix;
       return;
     }
     expect.fail(`${at}: unrecognised projection row`);
@@ -194,5 +215,29 @@ describe("projection contract audit — deleted-run corpus (#169/#170)", () => {
     const oldHashes = lineHashesPure(oldContent);
     expect(rows[markerIdx + 1]).toBe(`-${oldHashes[39]}│x39`);
     expect(rows[markerIdx + 2]).toBe(`-${oldHashes[40]}│x40`);
+  });
+});
+
+describe("projection contract audit \u2014 invisible-point sub-rows (#357)", () => {
+  it("discloses removed and added in-scope points with every anchor still aligned", () => {
+    const oldContent = ["keep", "a\u000Bb", "tail"].join("\n") + "\n";
+    const newContent = ["keep", "x\u00A0y", "tail"].join("\n") + "\n";
+    const diff = auditProjection(oldContent, newContent, 1);
+    const rows = diff.split("\n");
+    const subs = rows.filter((line) => SUB_ROW_RE.test(line));
+    expect(subs).toEqual([
+      `${SUB_ROW_GUTTER} \u25B2 [col 2: U+000B LINE TABULATION removed]`,
+      `${SUB_ROW_GUTTER} \u25B2 [col 2: U+00A0 NO-BREAK SPACE added]`,
+    ]);
+    const removedIdx = rows.findIndex((line) => line.startsWith("-") && line.includes("a\u000Bb"));
+    expect(rows[removedIdx + 1]).toBe(subs[0]);
+    const addedIdx = rows.findIndex((line) => line.startsWith("+") && line.includes("x\u00A0y"));
+    expect(rows[addedIdx + 1]).toBe(subs[1]);
+  });
+
+  it("keeps the clean ASCII corpus free of sub-rows", () => {
+    const { oldContent, newContent } = gapCase(5);
+    const diff = auditProjection(oldContent, newContent, 2);
+    expect(diff.split("\n").some((line) => SUB_ROW_RE.test(line))).toBe(false);
   });
 });
