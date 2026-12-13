@@ -148,6 +148,42 @@ B1's atom choice still holds for the row chrome; its "render only `DiffBlock`" r
   `576dc4a46ed55db70ae45b4b956e0d886a5700da32aeaed5bafb478f043f59ff`); the type shim carries the
   citation.
 
+## Amendment 2026-12-13 — card surface alignment and the chip off `PathLabel` (#348)
+
+The 2026-12-03 amendment chose `PathLabel` for the path chip. That choice is retired; the row atom,
+the keyed slot, the `-1` ranks and the persisted metadata contract are unchanged.
+
+- **Why the chip moves off `PathLabel`.** `PathLabel` hard-wires `title={path}` to the string it
+  draws, so folding a leading `..` run for display would fold the native tooltip with it. The chip
+  is now a plugin-drawn `directory`/`filename` span pair: the directory ellipsizes, the filename
+  never shrinks, and the host `Tooltip` supplies the affordance with the **full** persisted `path`
+  as its `label` (`side: "top"`, `portal: true`, `delayMs: 400`, `focusDelayMs: 0`, a `maxWidth`
+  cap for very long paths). No `title` attribute remains anywhere on the card. `Tooltip` clones its
+  anchor in place, so the header's flex row gains no wrapper; `HoverCard` was rejected because its
+  `display: block` root would fight the row's sizing.
+- **Cost accepted.** One more primitive is a runtime export of the pinned tarball, and the chip is
+  plugin-owned markup rather than a host atom — the shim now declares `TooltipProps` so the type
+  surface is explicit. `PathLabel`'s `ResizeObserver` left-fade is not reimplemented; the full path
+  stays one hover or focus away.
+- **Body geometry returns to the host.** The edit body copies `DiffBlock.module.css`: one
+  `overflow-x: auto` grid with `minmax(max-content, 1fr)` columns, `6px 0 20px` body padding,
+  `var(--dsw-font-markdown-code-block)`, and per-line `box-sizing: border-box`, `min-height: 1lh`,
+  `padding: 0 22px`, `white-space: pre`. A line longer than the card now paints its `+`/`-` tint
+  across its own text instead of stopping at the container edge. `DiffBlock` itself still cannot
+  draw the anchor gutter, so the body stays a thin renderer over server rows.
+- **Header scale.** The collapsed header takes the host `ToolRow` rules: the 13px secondary tier,
+  the 2x2 dot (`margin: 0 8px`, `--dsw-alias-label-caption`) between title and chip only, the chip
+  as the filling item, and the totals in `--ds-font-family-code` at
+  `calc(var(--dsh-content-font-size-secondary, 13px) - 2px)` with `margin-left: 10px`. The bare
+  custom-property form inside `calc()` would drop the declaration, so the `var(…)` form is pinned.
+- **Compaction is display-only.** The narrowed card carries `path` (full, for the tooltip) and
+  `displayPath` (folded, for the chip). `compactDisplayPath` is a pure exported function in the
+  DOM-free seam: only a leading run of whole `..` segments folds (`..foo` is an ordinary name), the
+  separator that followed the run is kept (`../` → `…/`), and absolute, UNC, drive-relative,
+  `~`-prefixed, already-folded and interior-`..` paths are unchanged. The persisted metadata and its
+  version owner are untouched. Geometry constants live in `src/client/card-style.ts`, which imports
+  only a `CSSProperties` type, so vitest pins them without a DOM.
+
 ## References
 
 - #245 — the B1 spec; #246 (metadata), #247 (edit row + scaffold), #248 (read row), #249 (this

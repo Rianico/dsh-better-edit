@@ -385,13 +385,15 @@ ADR-0035, ADR-0037, ADR-0045.
 **Design.** T1 persists semantic metadata on the canonical result value (`diffs` for `edit`;
 `label`/`lines`/`totalLines`/`lang` for `read`, both behind a versioned `presentationMeta`). The
 browser half — `src/client/index.ts` plus the DOM-free `src/client/toolview.ts` — composes the
-`edit` row from the host `DisclosureRow`/`PathLabel` atoms over the server's v2 anchored rows
-(`marker` + 4 anchor chars + `│` + content, never re-diffed or re-hashed in the browser) and uses the
-host `ReadBlock` for `read`, all from that persisted metadata alone. A single-file edit row is
-collapsed by default with a summary line; a multi-file call renders one section per file; a dry run
-adds a `dry run` chip and `would be +N −M`; warnings add a count chip whose title lists the codes;
-an `[E_*]` refusal draws a typed row over the tool's own text. There is no live-call dependency, so
-cold replay re-derives the identical card.
+`edit` row from the host `DisclosureRow` atom plus a plugin-drawn path chip anchored by the host
+`Tooltip` (the full path is the label; the drawn text folds a leading `..` run to `…`), over the
+server's v2 anchored rows (`marker` + 4 anchor chars + `│` + content, never re-diffed or re-hashed in
+the browser), inside the host `DiffBlock` body/line geometry, and uses the host `ReadBlock` for
+`read`, all from that persisted metadata alone. A single-file edit row is collapsed by default with a
+summary line; a multi-file call renders one section per file; a dry run adds a `dry run` chip and
+`would be +N −M`; warnings add a count chip whose tooltip lists the codes; an `[E_*]` refusal draws
+a typed row over the tool's own text. There is no live-call dependency, so cold replay re-derives
+the identical card.
 
 **Invariants.**
 

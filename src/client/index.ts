@@ -5,16 +5,49 @@
  * this bundle externalizes both. The edit card re-renders the rows the server sent and never
  * diffs anything, so its line clamp is a slice, not a diff computation. A `[E_*]` refusal draws
  * the same row with the tool's own code and text; only a codeless error takes the generic row.
+ * Style objects live in the DOM-free `card-style.ts`; this module only assembles elements.
  */
 import { Fragment, createElement, useState, type CSSProperties, type ReactElement } from "react";
 import {
   DisclosureRow,
   IconEditOutlineRegular,
-  PathLabel,
   ReadBlock,
+  Tooltip,
 } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { EditRow } from "../presentation-meta.js";
 import {
+  ADDED_BACKGROUND,
+  ADDED_COLOR,
+  BODY_WRAPPER_STYLE,
+  CHIP_STYLE,
+  DIFF_BODY_STYLE,
+  DIFF_LINE_STYLE,
+  DIFF_NOTICE_STYLE,
+  DIFF_SECTION_STYLE,
+  DIFF_STATS_STYLE,
+  DRY_RUN_FRAME_STYLE,
+  ERROR_CHIP_STYLE,
+  GENERIC_ROW_STYLE,
+  HEAD_STRIP_STYLE,
+  HEADER_DOT_STYLE,
+  HEADER_PATH_CHIP_STYLE,
+  NOTICE_STYLE,
+  PATH_CHIP_DIRECTORY_STYLE,
+  PATH_CHIP_FILENAME_STYLE,
+  PATH_TOOLTIP_MAX_WIDTH,
+  READ_NOTE_STYLE,
+  REFUSAL_TEXT_STYLE,
+  REMOVED_BACKGROUND,
+  REMOVED_COLOR,
+  SECTION_HEADER_DIVIDER_STYLE,
+  SECTION_HEADER_STYLE,
+  SECTION_PATH_CHIP_STYLE,
+  SUMMARY_CHIP_STYLE,
+  TRAILING_TEXT_STYLE,
+  WARNING_LINE_STYLE,
+} from "./card-style.js";
+import {
+  chipPathParts,
   EDIT_CARD_DEFAULT_OPEN,
   EDIT_TOOLVIEW_REGISTRATION,
   REFUSAL_DEFAULT_OPEN,
@@ -54,66 +87,14 @@ interface ToolviewProps {
 
 const GUTTER_SEPARATOR = "│";
 const BLANK_ANCHOR = "    ";
-const MONO_FONT = "var(--dsw-font-markdown-code-block)";
-const TERTIARY_LABEL = "var(--dsw-alias-label-tertiary)";
-const ADDED_COLOR = "var(--dsw-alias-state-success-primary)";
-const REMOVED_COLOR = "var(--dsw-alias-state-error-primary)";
-const ADDED_BACKGROUND = "var(--dsw-alias-code-diff-added)";
-const REMOVED_BACKGROUND = "var(--dsw-alias-code-diff-deleted)";
-const ROW_STYLE: CSSProperties = { font: MONO_FONT, whiteSpace: "pre" };
-const NOTICE_STYLE: CSSProperties = {
-  font: MONO_FONT,
-  whiteSpace: "pre",
-  fontStyle: "italic",
-  color: TERTIARY_LABEL,
-};
-const READ_NOTE_STYLE: CSSProperties = {
-  font: MONO_FONT,
-  whiteSpace: "pre",
-  color: TERTIARY_LABEL,
-  paddingBottom: "4px",
-};
-const SECTION_HEADER_STYLE: CSSProperties = {
-  display: "flex",
-  gap: "8px",
-  alignItems: "baseline",
-  paddingTop: "6px",
-};
-const SECTION_HEADER_DIVIDER_STYLE: CSSProperties = {
-  borderTop: `1px solid ${TERTIARY_LABEL}`,
-  marginTop: "6px",
-};
-const CHIP_STYLE: CSSProperties = {
-  border: "1px solid var(--dsw-alias-border-l2)",
-  borderRadius: "4px",
-  padding: "0 4px",
-};
-const WARN_CHIP_STYLE: CSSProperties = {
-  ...CHIP_STYLE,
-  color: "var(--dsw-alias-state-warn-primary)",
-};
-const ERROR_CHIP_STYLE: CSSProperties = {
-  ...CHIP_STYLE,
-  color: "var(--dsw-alias-state-error-primary)",
-};
-const SUMMARY_CHIP_STYLE: CSSProperties = { ...WARN_CHIP_STYLE, marginLeft: "6px" };
-const HEAD_STRIP_STYLE: CSSProperties = { display: "flex", gap: "6px", alignItems: "baseline" };
-const DRY_RUN_FRAME_STYLE: CSSProperties = {
-  border: "1px dashed var(--dsw-alias-border-l2)",
-  borderRadius: "6px",
-  padding: "6px 8px",
-};
-const WARNING_LINE_STYLE: CSSProperties = {
-  font: MONO_FONT,
-  whiteSpace: "pre-wrap",
-  color: TERTIARY_LABEL,
-};
-const REFUSAL_TEXT_STYLE: CSSProperties = {
-  font: MONO_FONT,
-  whiteSpace: "pre-wrap",
-  margin: 0,
-};
-const TRAILING_TEXT_STYLE: CSSProperties = { marginLeft: "6px" };
+
+const CHIP_TOOLTIP = {
+  side: "top",
+  portal: true,
+  delayMs: 400,
+  focusDelayMs: 0,
+  maxWidth: PATH_TOOLTIP_MAX_WIDTH,
+} as const;
 
 /**
  * The generic row, drawn both for a non-result phase (`preparing`/`start`) and for a settled result
@@ -128,7 +109,9 @@ function genericRow(props: ToolviewProps, emptyLabel: "edit" | "read"): ReactEle
       className: "dsh-better-edit-toolview",
       [TOOLVIEW_VIEW_ATTRIBUTE]: TOOLVIEW_VIEW_MARKERS.generic,
     },
-    text === "" ? createElement("span", null, emptyLabel) : createElement("pre", null, text),
+    text === ""
+      ? createElement("span", null, emptyLabel)
+      : createElement("pre", { style: GENERIC_ROW_STYLE }, text),
   );
 }
 
@@ -136,38 +119,77 @@ function warningChipLabel(count: number): string {
   return count === 1 ? "1 warning" : `${count} warnings`;
 }
 
-function stateChip(label: string, key: string, style: CSSProperties, title?: string): ReactElement {
-  return createElement(
+function stateChip(
+  label: string,
+  key: string,
+  style: CSSProperties,
+  tooltip?: string,
+): ReactElement {
+  const chip = createElement(
     "span",
-    {
-      key,
-      className: "dsh-better-edit-state-chip",
-      style,
-      ...(title === undefined ? {} : { title }),
-    },
+    tooltip === undefined
+      ? { key, className: "dsh-better-edit-state-chip", style }
+      : { key, className: "dsh-better-edit-state-chip", style, tabIndex: 0 },
     label,
   );
+  if (tooltip === undefined) return chip;
+  return createElement(Tooltip, { key, ...CHIP_TOOLTIP, label: tooltip, children: chip });
+}
+
+/**
+ * The path chip: a folded directory/name pair anchored by the host `Tooltip`, whose label is the
+ * full persisted path. The host path atom is not used because it hard-wires the text it draws as
+ * `title`, so folding the drawn text would fold the tooltip too. The chip is a tab stop, because
+ * the tooltip's focus trigger needs a focusable anchor and `aria-describedby` is how the full path
+ * reaches assistive technology.
+ */
+function pathChip(
+  path: string,
+  displayPath: string,
+  style: CSSProperties,
+  key: string,
+): ReactElement {
+  const parts = chipPathParts(displayPath);
+  const chip = createElement(
+    "span",
+    { className: "dsh-better-edit-path-chip", style, tabIndex: 0 },
+    parts.directory === ""
+      ? null
+      : createElement(
+          "span",
+          { className: "dsh-better-edit-path-dir", style: PATH_CHIP_DIRECTORY_STYLE },
+          parts.directory,
+        ),
+    createElement(
+      "span",
+      { className: "dsh-better-edit-path-name", style: PATH_CHIP_FILENAME_STYLE },
+      parts.filename,
+    ),
+  );
+  return createElement(Tooltip, { key, ...CHIP_TOOLTIP, label: path, children: chip });
 }
 
 /**
  * The collapsed header: the path (or file count), the dry-run chip, the totals in the tense the
- * run earned, and the warning count whose codes live in the tooltip rather than in prose.
+ * run earned, and the warning count whose codes are the chip's tooltip label. The dot separator
+ * sits between the title and the chip only; the totals are the chip's trailing stat.
  */
 function summaryContent(model: EditCardModel): ReactElement {
   const { summary, dryRun, warnings } = model;
   const parts: ReactElement[] = [];
-  parts.push(
-    summary.path === undefined
-      ? createElement("span", { key: "files" }, `${summary.fileCount} files`)
-      : createElement(PathLabel, { key: "path", path: summary.path }),
-  );
+  if (summary.path !== undefined && summary.displayPath !== undefined) {
+    parts.push(createElement("span", { key: "dot", style: HEADER_DOT_STYLE }));
+    parts.push(pathChip(summary.path, summary.displayPath, HEADER_PATH_CHIP_STYLE, "path"));
+  } else {
+    parts.push(createElement("span", { key: "files" }, `${summary.fileCount} files`));
+  }
   if (dryRun) parts.push(stateChip("dry run", "dry-run", SUMMARY_CHIP_STYLE));
   if (summary.added !== undefined && summary.removed !== undefined) {
     parts.push(
       createElement(
         "span",
-        { key: "totals", className: "dsh-better-edit-diff-totals", style: ROW_STYLE },
-        ` · ${totalsLabel(summary.added, summary.removed, dryRun)}`,
+        { key: "totals", className: "dsh-better-edit-diff-totals", style: DIFF_STATS_STYLE },
+        totalsLabel(summary.added, summary.removed, dryRun),
       ),
     );
   }
@@ -213,7 +235,7 @@ function refusalContent(refusal: RefusalModel): ReactElement {
 function noticeLine(text: string, key: string): ReactElement {
   return createElement(
     "div",
-    { key, className: "dsh-better-edit-diff-notice", style: NOTICE_STYLE },
+    { key, className: "dsh-better-edit-diff-notice", style: DIFF_NOTICE_STYLE },
     text,
   );
 }
@@ -229,7 +251,7 @@ function rowLine(row: EditRow, key: string): ReactElement {
     {
       key,
       className: "dsh-better-edit-diff-row",
-      style: background === undefined ? ROW_STYLE : { ...ROW_STYLE, background },
+      style: background === undefined ? DIFF_LINE_STYLE : { ...DIFF_LINE_STYLE, background },
     },
     createElement(
       "span",
@@ -257,10 +279,10 @@ function sectionHeader(
         ? { ...SECTION_HEADER_STYLE, ...SECTION_HEADER_DIVIDER_STYLE }
         : SECTION_HEADER_STYLE,
     },
-    createElement(PathLabel, { path: section.path }),
+    pathChip(section.path, section.displayPath, SECTION_PATH_CHIP_STYLE, "path"),
     createElement(
       "span",
-      { className: "dsh-better-edit-diff-totals", style: ROW_STYLE },
+      { className: "dsh-better-edit-diff-totals", style: DIFF_STATS_STYLE },
       totalsLabel(section.added, section.removed, dryRun),
     ),
   );
@@ -279,13 +301,13 @@ function sectionRows(
 }
 
 /**
- * The expanded body: the dry-run head strip and the `[W_*]` lines the tool emitted, then one block
- * per file. Only a dry run frames the body — a landed edit keeps the plain chrome.
+ * The expanded body: the dry-run head strip and the `[W_*]` lines the tool emitted, then one grid
+ * item per file inside the card's one horizontal scroll port. Only a dry run frames the body.
  */
 function editCardBody(model: EditCardModel, warnings: readonly string[]): ReactElement {
-  const children: ReactElement[] = [];
+  const chrome: ReactElement[] = [];
   if (model.dryRun) {
-    children.push(
+    chrome.push(
       createElement(
         "div",
         { key: "dry-run", className: "dsh-better-edit-dry-run", style: HEAD_STRIP_STYLE },
@@ -294,7 +316,7 @@ function editCardBody(model: EditCardModel, warnings: readonly string[]): ReactE
     );
   }
   if (warnings.length > 0) {
-    children.push(
+    chrome.push(
       createElement(
         "div",
         { key: "warnings", className: "dsh-better-edit-warnings" },
@@ -304,16 +326,17 @@ function editCardBody(model: EditCardModel, warnings: readonly string[]): ReactE
       ),
     );
   }
+  const sections: ReactElement[] = [];
   for (const [index, section] of model.sections.entries()) {
     const keyPrefix = `section-${index}`;
     const sectionChildren: ReactElement[] = section.showHeader
       ? [sectionHeader(section, model.dryRun, index > 0, `${keyPrefix}-header`)]
       : [];
     sectionChildren.push(...sectionRows(section, model.maxLines, keyPrefix));
-    children.push(
+    sections.push(
       createElement(
         "div",
-        { key: keyPrefix, className: "dsh-better-edit-diff-section" },
+        { key: keyPrefix, className: "dsh-better-edit-diff-section", style: DIFF_SECTION_STYLE },
         sectionChildren,
       ),
     );
@@ -321,10 +344,15 @@ function editCardBody(model: EditCardModel, warnings: readonly string[]): ReactE
   return createElement(
     "div",
     {
-      className: "dsh-better-edit-diff-body",
-      style: model.dryRun ? DRY_RUN_FRAME_STYLE : undefined,
+      className: "dsh-better-edit-body",
+      style: model.dryRun ? { ...BODY_WRAPPER_STYLE, ...DRY_RUN_FRAME_STYLE } : BODY_WRAPPER_STYLE,
     },
-    children,
+    chrome,
+    createElement(
+      "div",
+      { className: "dsh-better-edit-diff-body", style: DIFF_BODY_STYLE },
+      sections,
+    ),
   );
 }
 

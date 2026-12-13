@@ -112,6 +112,7 @@ describe("edit toolview card model (#247, #280)", () => {
     const model = editCardModel(editMeta(ONE_HUNK));
     expect(model?.summary).toEqual({
       path: "src/a.ts",
+      displayPath: "src/a.ts",
       fileCount: 1,
       added: 1,
       removed: 1,
@@ -197,6 +198,7 @@ describe("edit toolview card model (#247, #280)", () => {
     expect(model?.sections[0]?.rows).toEqual(diffs[0]?.rows);
     expect(model?.summary).toEqual({
       path: "src/new.ts",
+      displayPath: "src/new.ts",
       fileCount: 1,
       added: 1,
       removed: 0,

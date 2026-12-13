@@ -6,7 +6,7 @@
  * narrowers it reuses.
  */
 import { narrowEditPresentation, narrowReadPresentation } from "../presentation-meta.js";
-import type { EditRow, PresentationWarnings } from "../presentation-meta.js";
+import type { DiffHunk, EditRow, PresentationWarnings } from "../presentation-meta.js";
 
 /**
  * The DOM view markers: one attribute carrying which branch drew the row. `diff`/`read` name the
@@ -43,16 +43,24 @@ export type EditCardSurface = "chat" | "details";
  * multi-file edit, plus per-file totals only when they describe a single file. A multi-file edit
  * never re-aggregates the per-file numbers the server already sent.
  */
+/**
+ * The collapsed header's content: the one path a single-file edit touched (full for the tooltip,
+ * `displayPath` folded for the chip), or the file count for a multi-file edit, plus per-file
+ * totals only when they describe a single file. A multi-file edit never re-aggregates the numbers
+ * the server already sent.
+ */
 export interface EditCardSummary {
   path?: string;
+  displayPath?: string;
   fileCount: number;
   added?: number;
   removed?: number;
 }
 
-/** One file's block in the expanded body: its path, its own totals and the rows to render. */
+/** One file's block in the expanded body: its path, its folded chip text and the rows to render. */
 export interface EditCardSection {
   path: string;
+  displayPath: string;
   absolutePath: string;
   added: number;
   removed: number;
@@ -96,6 +104,44 @@ export function editCardSlice(rows: readonly EditRow[], maxLines: number): EditC
   };
 }
 
+const ELLIPSIS = "…";
+const LEADING_DOT_SEGMENT_RE = /^(?:\.\/|\.\\)/;
+const LEADING_PARENT_RUN_RE = /^\.\.(?:[\\/]\.\.)*([\\/]|$)/;
+
+/**
+ * Fold a leading `..` run into one `…` for display only. The persisted `path` is the tooltip's full
+ * value; this is the chip's text. Split on both separators (a Windows path can replay elsewhere),
+ * match only whole `..` segments, and keep the separator that followed the run so `../` becomes
+ * `…/`. A path with no leading `..` run — absolute, UNC, drive-relative, `~`-prefixed, already
+ * folded, interior `..` — returns unchanged, including a leading `./` that has no run behind it.
+ */
+export function compactDisplayPath(path: string): string {
+  let rest = path;
+  while (LEADING_DOT_SEGMENT_RE.test(rest)) rest = rest.slice(2);
+  const run = LEADING_PARENT_RUN_RE.exec(rest);
+  if (run === null) return path;
+  return `${ELLIPSIS}${run[1]}${rest.slice(run[0].length)}`;
+}
+
+export interface ChipPathParts {
+  directory: string;
+  filename: string;
+}
+
+/** Split a chip path at its last separator, so the directory can ellipsize and the name cannot. */
+export function chipPathParts(displayPath: string): ChipPathParts {
+  const separator = Math.max(displayPath.lastIndexOf("/"), displayPath.lastIndexOf("\\"));
+  if (separator < 0) return { directory: "", filename: displayPath };
+  return {
+    directory: displayPath.slice(0, separator + 1),
+    filename: displayPath.slice(separator + 1),
+  };
+}
+
+function cardSection(diff: DiffHunk, showHeader: boolean): EditCardSection {
+  return { ...diff, displayPath: compactDisplayPath(diff.path), showHeader };
+}
+
 /** Map persisted `edit` metadata to the composed row; `undefined` declines to the generic row. */
 export function editCardModel(
   meta: unknown,
@@ -108,8 +154,14 @@ export function editCardModel(
   if (presentation.diffs.length === 1) {
     const [single] = presentation.diffs;
     return {
-      summary: { path: single.path, fileCount: 1, added: single.added, removed: single.removed },
-      sections: [{ ...single, showHeader: false }],
+      summary: {
+        path: single.path,
+        displayPath: compactDisplayPath(single.path),
+        fileCount: 1,
+        added: single.added,
+        removed: single.removed,
+      },
+      sections: [cardSection(single, false)],
       maxLines,
       dryRun,
       warnings,
@@ -117,7 +169,7 @@ export function editCardModel(
   }
   return {
     summary: { fileCount: presentation.diffs.length },
-    sections: presentation.diffs.map((diff) => ({ ...diff, showHeader: true })),
+    sections: presentation.diffs.map((diff) => cardSection(diff, true)),
     maxLines,
     dryRun,
     warnings,
