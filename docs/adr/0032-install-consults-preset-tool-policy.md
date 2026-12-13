@@ -1,6 +1,6 @@
 # ADR-0032 — The install consults the composed preset's own tool policy
 
-Status: Accepted (fix for #110, lane `i110`). Renumbered from 0031 to 0032 after #117 landed a different ADR-0031 while this branch was in flight. Amended 2026-12-05 for #276 (decisions 10-12); amended 2026-12-06 for #292 (decisions 6, 7, 9, 10, 11); amended 2026-12-11 for #345 (decisions 1, 6, 7, 10, 12, consequences, alternatives); amended 2026-12-12 for #349 (decisions 11, 12, downstream records, testing note).
+Status: Accepted (fix for #110, lane `i110`). Renumbered from 0031 to 0032 after #117 landed a different ADR-0031 while this branch was in flight. Amended 2026-12-05 for #276 (decisions 10-12); amended 2026-12-06 for #292 (decisions 6, 7, 9, 10, 11); amended 2026-12-11 for #345 (decisions 1, 6, 7, 10, 12, consequences, alternatives); amended 2026-12-12 for #349 (decisions 11, 12, downstream records, testing note); amended 2026-12-13 for #341 (consequences: the record's visible channel).
 Downstream records: `src/preset-toolset.ts` (`HashlineToolset`, `toolsetFor`, `sectionsForToolset`,
 `probeToolset`), `src/tool-policy.ts` (`toolPolicyFrom`, the `shadow`/`provide` config and environment
 override), `src/install-diagnostics.ts` (the per-agent record), `src/index.ts` (`installAgentTools`),
@@ -143,9 +143,12 @@ into `UNKNOWN_TOOL`. A redeclared `standard` preset could therefore lose its has
   distinguishable: a fallback names its reason, an all-declined policy does not.
 - One structured record per agent names the agent, preset id, bound-key presence, policy, probe
   answers (`readComposed` and `readAdmitted` included), final tool set, fallback reason, and the
-  post-install `read` check (false when `read` was declined by policy). The same record is
-  retrievable in-process (`installDiagnosticFor`), so the desktop packaging path can surface it
-  even when `logger.warn` is not visible.
+  post-install `read` check (false when `read` was declined by policy). The record remains the
+  in-process contract (`installDiagnosticFor` / `installDiagnostics`); the
+  `dsh-better-edit: tool set {…}` line is its projection on the process warning channel
+  (`console.warn` via `emitInstallNotice`), because the host root logger prints nothing on a real
+  0.2.2 boot. The line is the user-facing record; the map stays the internal one a future desktop
+  surface can read.
 - The probe reads the agent's resolved view, so an inherited restriction that hides a composed
   mutating tool also declines the hashline shadow. For `read` the rule is the conjunction: the
   composition must resolve it **and** the view deny it. That is a deliberate narrowing from #110's

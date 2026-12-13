@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** Fault-injection flag: the mock below reads it when the install builds `edit`. */
 const faults = vi.hoisted(() => ({ buildEditToolThrows: false }));
@@ -38,6 +38,7 @@ import { bindScopeParent } from "@deepseek-ai/dsh-scope";
 
 import { apply } from "../../src/index.js";
 import { setupTestHome } from "../support/fixtures.js";
+import { captureConsoleWarnings, type ConsoleWarnings } from "../support/console-warnings.js";
 
 /** The plugin shared home the boot-time guidance materializer writes into. */
 function pluginHome(): string {
@@ -279,6 +280,8 @@ function hasWarn(host: Host, ...fragments: string[]): boolean {
   );
 }
 
+let consoleWarnings: ConsoleWarnings;
+
 describe("agent-layer tool install isolation (#123)", () => {
   let cleanup: (() => Promise<void>) | undefined;
 
@@ -373,13 +376,12 @@ describe("agent-layer tool install isolation (#123)", () => {
     expect(host.registerCalls.length).toBe(registrationsBeforeDispose);
     expect(registeredNames(host)).toEqual([]);
     expect(host.sections).toEqual([]);
+    expect(host.warnCalls.filter((message) => !message.includes("preset tool policy"))).toEqual([]);
     expect(
-      host.warnCalls.filter(
-        (message) =>
-          !message.startsWith("dsh-better-edit: tool set ") &&
-          !message.includes("preset tool policy"),
+      consoleWarnings.messages.filter((message) =>
+        message.startsWith("dsh-better-edit: tool set "),
       ),
-    ).toEqual([]);
+    ).toHaveLength(1);
   });
 
   it("S3 never reclaims on a non-collision failure and leaves the peer layer alone", async () => {
@@ -412,6 +414,11 @@ describe("agent-layer tool install isolation (#123)", () => {
 
   beforeEach(() => {
     watcherCalls.options.length = 0;
+    consoleWarnings = captureConsoleWarnings();
+  });
+
+  afterEach(() => {
+    consoleWarnings.restore();
   });
   it("S4 isolates a factory fault: the remaining tools and guidance still install", async () => {
     faults.buildEditToolThrows = true;

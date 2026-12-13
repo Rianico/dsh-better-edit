@@ -32,7 +32,7 @@ import {
   type ToolPolicy,
   type ToolsetProbe,
 } from "./preset-toolset.js";
-import { recordInstallDiagnostic } from "./install-diagnostics.js";
+import { markInstallRowActivated, recordInstallDiagnostic } from "./install-diagnostics.js";
 import { toolPolicyFrom } from "./tool-policy.js";
 import { agentScopeKey, registerWithReclaim } from "./reclaim.js";
 import { initHasher } from "./hashline/hash-assign.js";
@@ -282,6 +282,17 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       }
     }
 
+    recordInstallDiagnostic({
+      agent: agent.id,
+      preset: probe?.presetId ?? null,
+      boundKey: probe?.boundKey ?? false,
+      policy,
+      probe: probe?.answers ?? null,
+      tools: [...installed.keys()].sort(),
+      fallback: probe?.fallback ?? null,
+      read: readInstalled,
+    });
+
     return () => {
       disposed = true;
       for (const dispose of disposers) {
@@ -311,20 +322,6 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       rootCtx.logger.warn(
         `dsh-better-edit: failed to register system prompt guidance: ${error instanceof Error ? error.message : String(error)} (#123)`,
       );
-    } finally {
-      recordInstallDiagnostic(
-        {
-          agent: agent.id,
-          preset: probe?.presetId ?? null,
-          boundKey: probe?.boundKey ?? false,
-          policy,
-          probe: probe?.answers ?? null,
-          tools: [...installed.keys()].sort(),
-          fallback: probe?.fallback ?? null,
-          read: readInstalled,
-        },
-        rootCtx.logger,
-      );
     }
   })()
     .catch((error) => {
@@ -337,6 +334,7 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
 
 /** Mount the bundle: initialize the store, then install tools per agent. */
 export function apply(rootCtx: Context, config?: unknown): void {
+  markInstallRowActivated();
   const policy = toolPolicyFrom(config);
   queueMicrotask(() => {
     onAppStart().catch((e) =>

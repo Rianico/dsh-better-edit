@@ -42,6 +42,7 @@ import {
   makeTestSandbox,
   setupIntegrationTest,
 } from "../support/fixtures.js";
+import { captureConsoleWarnings } from "../support/console-warnings.js";
 
 /**
  * Liveness of the connection a store actually holds. The public `HashStore` surface exposes no
@@ -328,6 +329,7 @@ describe("agent-store — attach, scope and teardown wiring", () => {
   it("E. the agent teardown closes an idle store before its disposer returns", async () => {
     const host = createStubHost("agent-teardown");
     const token = useToken(host.agent.id);
+    const consoleWarnings = captureConsoleWarnings();
     mount(host);
 
     const registered = host.layer.get("read") as {
@@ -361,6 +363,11 @@ describe("agent-store — attach, scope and teardown wiring", () => {
     closeSpy.mockRestore();
     await flushMicrotasks();
 
+    const installLines = consoleWarnings.messages.filter((message) =>
+      message.startsWith("dsh-better-edit: tool set "),
+    );
+    expect(installLines).toHaveLength(1);
+    expect(host.warnings.some((m) => m.includes("dsh-better-edit: tool set "))).toBe(false);
     expect(host.warnings.some((m) => m.includes("store detach failed"))).toBe(true);
     expect(handleIsOpen(reopened)).toBe(true);
   });
