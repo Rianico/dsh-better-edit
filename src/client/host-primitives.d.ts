@@ -1,4 +1,4 @@
-// Ref: https://registry.npmjs.org/@deepseek-ai/dsh-client-ui-primitives/-/dsh-client-ui-primitives-0.2.1-rc.2.tgz — sha256 576dc4a46ed55db70ae45b4b956e0d886a5700da32aeaed5bafb478f043f59ff; DisclosureRow, PathLabel and IconEditOutlineRegular are runtime exports of lib/index.js.
+// Ref: https://registry.npmjs.org/@deepseek-ai/dsh-client-ui-primitives/-/dsh-client-ui-primitives-0.2.1-rc.2.tgz — sha256 576dc4a46ed55db70ae45b4b956e0d886a5700da32aeaed5bafb478f043f59ff; DisclosureRow, PathLabel, Tooltip and IconEditOutlineRegular are runtime exports of lib/index.js, and Tooltip's prop surface below is lib/types/Tooltip.d.ts.
 declare module "@deepseek-ai/dsh-client-ui-primitives" {
   export interface CodeToolbarLabels {
     codeLabel: string;
@@ -30,11 +30,29 @@ declare module "@deepseek-ai/dsh-client-ui-primitives" {
 
   export function DisclosureRow(props: DisclosureRowProps): import("react").ReactElement;
 
+  export type TooltipSide = "right" | "bottom" | "top";
+
+  export interface TooltipProps {
+    label: string | (() => string);
+    shortcutKeys?: readonly string[];
+    side?: TooltipSide;
+    align?: "center" | "end";
+    delayMs?: number;
+    focusDelayMs?: number;
+    gap?: number;
+    disabled?: boolean;
+    portal?: boolean;
+    maxWidth?: number;
+    openOnClick?: boolean;
+    children: import("react").ReactElement;
+  }
+
+  export function Tooltip(props: TooltipProps): import("react").ReactElement;
+
   export function PathLabel(props: {
     path: string;
     className?: string;
   }): import("react").ReactElement;
-
   export function IconEditOutlineRegular(props: { size?: number }): import("react").ReactElement;
 
   export interface ReadBlockLine {

@@ -9,10 +9,11 @@ One scaffold serves every variant; adding one is four steps.
 - One browser entry: `src/client/index.ts` exports `inject = ["slots"]` and one `apply`.
 - One DOM-free seam: `src/client/toolview.ts` owns the keys, shadowing ranks, row caps, render-site
   labels, and the pure `meta -> props` models (`editCardModel`/`readCardModel`).
-- One registration row per wire tool name. Reuse the host atoms: `DisclosureRow` + `PathLabel`
-  compose the `edit` row and `ReadBlock` renders `read`. The `edit` body renders the server's v2
-  `rows` verbatim (`marker` + anchor + `│` + content); never bundle a diff algorithm, a highlighter,
-  a theme, or a second build.
+- One registration row per wire tool name. Reuse the host atoms: `DisclosureRow` + `Tooltip` (wrapping
+  the plugin-drawn path chip) compose the `edit` row and `ReadBlock` renders `read`. The `edit` body
+  renders the server's v2 `rows` verbatim (`marker` + anchor + `│` + content) inside the host
+  `DiffBlock` body/line geometry; never bundle a diff algorithm, a highlighter, a theme, or a second
+  build.
 
 ## Key ownership
 

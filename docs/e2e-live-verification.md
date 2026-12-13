@@ -76,6 +76,17 @@ session. The agent must use only the named tools.
    centred rows with `HASH│` rows; the unknown anchor returns `[Window warning: Anchor '0000' not
 found; window omitted]` and the call still succeeds. A verbatim card renders in the toolview.
 
+5. **A long diff line keeps its tint and scrolls**
+
+   > On …/notes.txt, call read once, then use edit to replace the `gamma` line with one line of
+   > about 400 characters: `gamma-1` through `gamma-80`, separated by spaces. Do not use bash or
+   > write.
+
+   Pass: the `+` row's background spans its whole text instead of stopping at the chat column, and
+   the card body scrolls horizontally. In ego-browser, `.dsh-better-edit-diff-body` must report
+   `scrollWidth > clientWidth`, and the changed row's `getBoundingClientRect().width` must exceed
+   that `clientWidth`.
+
 Expand both disclosure levels (turn process, then the step group) before reading the cards. The
 pass conditions are DOM markers, not prose:
 

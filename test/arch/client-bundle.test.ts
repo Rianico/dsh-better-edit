@@ -53,7 +53,34 @@ describe("client bundle shape (#247, #248)", () => {
       expect(bundle).toContain('require("react")');
       expect(bundle).toContain('require("@deepseek-ai/dsh-client-ui-primitives")');
       expect(bundle, "the edit card composes the host's own row atom").toContain("DisclosureRow");
-      expect(bundle, "the summary renders the path through the host chip").toContain("PathLabel");
+      expect(bundle, "the path chip is anchored by the host tooltip atom").toContain("Tooltip");
+      for (const marker of [
+        "dsh-better-edit-path-chip",
+        "dsh-better-edit-path-dir",
+        "dsh-better-edit-path-name",
+      ]) {
+        expect(bundle, `the chip carries its own marker: ${marker}`).toContain(marker);
+      }
+      expect(bundle, "the host path atom hard-wires title, so the chip replaces it").not.toContain(
+        "PathLabel",
+      );
+      expect(bundle, "only the row title prop survives; no native tooltip competes").toMatch(
+        /title:\s*"Edit"/,
+      );
+      expect(bundle.match(/title:/g)?.length, "no title attribute on any card surface").toBe(1);
+      for (const geometry of [
+        "minmax(max-content, 1fr)",
+        "6px 0 20px",
+        "0 22px",
+        "1lh",
+        "calc(var(--dsh-content-font-size-secondary, 13px) - 2px)",
+        "var(--dsw-font-markdown-code-block)",
+        "var(--ds-font-family-code)",
+        "--dsw-alias-label-caption",
+        "--dsw-alias-label-primary",
+      ]) {
+        expect(bundle, `the card geometry mirrors the host: ${geometry}`).toContain(geometry);
+      }
       expect(
         bundle,
         "the edit card renders the server's rows, so it no longer hands them to DiffBlock",
@@ -69,6 +96,7 @@ describe("client bundle shape (#247, #248)", () => {
         "--dsw-alias-code-diff-added",
         "--dsw-alias-code-diff-deleted",
         "--dsw-alias-label-tertiary",
+        "--dsh-content-font-size-secondary",
       ]) {
         expect(bundle, `the card paints through the host theme: ${token}`).toContain(token);
       }
