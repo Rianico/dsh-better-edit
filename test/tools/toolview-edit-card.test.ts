@@ -3,7 +3,8 @@
  * canonical value; this module owns every decision that can be pinned without a DOM — the
  * registration key and its shadowing rank, the two row caps, the render-site labels, the
  * metadata-to-card mapping (single-file summary vs multi-file sections, never re-aggregated) and
- * the client line clamp with its fold notice. The React half is excluded from the host configs on
+ * the client line clamp with its fold notice, never orphaning a `sub` row from its own row (#358). The
+ * React half is excluded from the host configs on
  * purpose, so nothing here imports `react` or the UI primitives.
  */
 import { describe, expect, it } from "vitest";
@@ -266,5 +267,76 @@ describe("edit toolview line clamp (#280)", () => {
     expect(slice.head).toEqual(rows);
     expect(slice.tail).toEqual([]);
     expect(slice.fold).toBeUndefined();
+  });
+});
+
+const SUB_ROW_TEXT = "     \u2502 \u25B2 [col 2: U+00A0 NO-BREAK SPACE removed]";
+
+/** Content rows with a sub row appended after each indexed row: the pair the clamp keeps whole. */
+function rowsWithSubs(subAfter: readonly number[], contentRows: number): EditRow[] {
+  const rows: EditRow[] = [];
+  for (let index = 0; index < contentRows; index++) {
+    rows.push({ marker: " ", anchor: "Kd4m", text: `line ${index + 1}` });
+    if (subAfter.includes(index)) rows.push({ marker: "sub", text: SUB_ROW_TEXT });
+  }
+  return rows;
+}
+
+describe("edit toolview line clamp sub-row pairing (#358)", () => {
+  it("keeps a head-edge sub row with its row instead of orphaning it", () => {
+    const rows = rowsWithSubs([4], 20);
+    expect(rows).toHaveLength(21);
+    expect(rows[5]?.marker, "the sub of the row at index 4 sits at the head boundary").toBe("sub");
+    const slice = editCardSlice(rows, 9);
+    expect(slice.head).toEqual(rows.slice(0, 6));
+    expect(slice.head).toHaveLength(6);
+    expect(slice.tail).toEqual(rows.slice(17));
+    expect(slice.tail).toHaveLength(4);
+    expect(slice.fold).toBe("Show 11 more diff lines (lines 7–17)");
+  });
+
+  it("keeps a tail-edge sub row with its row instead of orphaning it", () => {
+    const rows = rowsWithSubs([16], 20);
+    expect(rows).toHaveLength(21);
+    expect(rows[17]?.marker, "the first tail row is the sub of the row at index 16").toBe("sub");
+    const slice = editCardSlice(rows, 9);
+    expect(slice.head).toEqual(rows.slice(0, 5));
+    expect(slice.tail).toEqual(rows.slice(16));
+    expect(slice.tail).toHaveLength(5);
+    expect(slice.fold).toBe("Show 11 more diff lines (lines 6–16)");
+  });
+
+  it("returns a small paired file whole when the pairs consume the budget", () => {
+    const rows = rowsWithSubs([0], 2);
+    expect(rows.map((row) => row.marker)).toEqual([" ", "sub", " "]);
+    const slice = editCardSlice(rows, 2);
+    expect(slice.head).toEqual(rows);
+    expect(slice.tail).toEqual([]);
+    expect(slice.fold).toBeUndefined();
+  });
+
+  it("never orphans a sub row across the clamp for any cap from 2 to 10", () => {
+    const rows = rowsWithSubs([2, 7, 15, 21], 24);
+    expect(rows).toHaveLength(28);
+    for (const cap of [2, 3, 4, 5, 6, 7, 8, 9, 10]) {
+      const slice = editCardSlice(rows, cap);
+      if (slice.fold === undefined) {
+        expect(slice.head, `cap ${cap}: the pairs consumed the budget`).toEqual(rows);
+        expect(slice.tail, `cap ${cap}`).toEqual([]);
+        continue;
+      }
+      const match = /^Show (\d+) more diff lines \(lines (\d+)–(\d+)\)$/.exec(slice.fold);
+      expect(match, `cap ${cap}: the fold names its hidden span`).not.toBeNull();
+      const hidden = Number(match?.[1]);
+      expect(rows[slice.head.length]?.marker, `cap ${cap}: no head ends on a hidden sub`).not.toBe(
+        "sub",
+      );
+      expect(slice.tail[0]?.marker, `cap ${cap}: no tail starts on a sub`).not.toBe("sub");
+      expect(slice.head.length + hidden + slice.tail.length, `cap ${cap}`).toBe(rows.length);
+      expect(
+        [Number(match?.[2]), Number(match?.[3])],
+        `cap ${cap}: the fold's span is the truth`,
+      ).toEqual([slice.head.length + 1, rows.length - slice.tail.length]);
+    }
   });
 });

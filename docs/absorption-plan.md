@@ -503,6 +503,29 @@ in-lane; `pr-land` stamps `(#PR)`). No `.lane/` change, no commit in-lane.
 
 Cursor UNCHANGED (`0b1934c`).
 
+## Targeted port 2026-12-13 — lane `codepoints` (spec #355): invisible-codepoint disclosure on the edit path
+
+**Basis:** `pi-better-edit@abc732f5` (PR #234) — upstream ADR-0009 (the edit-path decision), upstream ADR-0010 (the canon stays a pure function of one line; already true here under ADR-0040), upstream ADR-0011 (the read-side bidi rejection, adopted by reference). This is a **targeted port outside the absorbed cursor**: the cursor stays `0b1934ccd39dbabcb97ea9957e84b08d730391e7`, and no range beyond the four tickets below is claimed.
+
+| Ticket    | Subject                                                                                        | Downstream commits |
+| --------- | ---------------------------------------------------------------------------------------------- | ------------------ |
+| #356 (T1) | frozen classifier (`src/invisible.ts`), pinning suite, canon coupling assertions               | `a609b4ed`         |
+| #357 (T2) | caret sub-rows on both diff surfaces; `sub` row kind, fold-cap and client-clamp rules          | `cda6deed`         |
+| #358 (T3) | toolview card chrome, decline-matrix row, generic-row fallback assertion                       | `ab3040f2`         |
+| #359 (T4) | ADR-0067, divergence D-22 + capability + numbering rows, glossary terms, ledger pin, changelog | this record        |
+
+**What ports.** The frozen classifier — three explicit code-point sets plus a 99-entry Unicode name table, no property escapes, no new dependency — and the row-intrinsic disclosure it backs: the single diff projection scans every removed and added row and appends one caret sub-row (`[col N: U+XXXX NAME; … removed|added]`, caret ▲ at the first hit's column, gutter form past 200 bytes) naming the 1-indexed code-point column, code point and Unicode name. Context rows are never scanned, hidden middle removals under the removed-fold cap stay silent, the edit always applies, and no new warning code appears. Batch sections, foreign-cut member sections, dry-run previews and undo diffs are covered for free by the one projection.
+
+**Downstream deviations.** The sets are derived from the downstream canon, not copied blind: `CANON_CODE_POINTS` (`src/hashline/hash-assign.ts`, twenty-eight members, trim-only at edges) is the source, so the canon-stripped set is the canon's non-ASCII edge class minus the control overlaps (twenty-one points) and a class names set membership, never the disposition of a particular occurrence. NEL U+0085 is the only control/stripped overlap and the control class wins it; VT U+000B and FF U+000C are control-only here, and upstream's three-overlap module comment was corrected, not ported (`test/core/invisible-codepoints.test.ts`). The module is flat (`src/invisible.ts`) because this layout has no `src/file-content/` (ADR-0050). Both diff surfaces carry the sub-row — the text lines and the structured rows (`sub` marker, fold-row convention: whole-line `text`, no anchor) — and the narrowing validation and decline matrix treat it exactly like a fold row.
+
+**Honest decline on the card.** The toolview card renders the sub-row as a muted notice line and the client clamp counts a sub-row with its row, so no clamp boundary orphans one. An older build meeting the `sub` marker declines the composed presentation and draws the generic row, which re-prints the tool's text verbatim — the disclosure survives, only the chrome is lost. `PRESENTATION_META_VERSION` stays 2 (the gate is equality-based; a bump would blank every card an earlier build persisted). The serve-side notice never existed here, so nothing was retired; upstream ADR-0009's stale Consequences sentence (a newly inserted code point is uninspected) is corrected in ADR-0067 — the shipped code annotates added rows and the port follows the code.
+
+**Deferred load-bearing assumption (from spec #355).** A model attends to a response to its own edit more than to a trailing read footnote; the upstream benchmark could not measure tool-call count, and this host has no transcript replay gate either. If an edit-response attention measurement appears here, re-measure — that measurement decides whether the mechanism earns its keep.
+
+**Gate.** `pnpm run verify && pnpm run build` exit 0 at each ticket boundary; the release gate gains one live-E2E walk (ADR-0067: an edit over a line carrying e.g. U+00A0, caret sub-row on the diff, muted notice line on the card). T4 is docs-only plus the ledger pin; `python3 scripts/changelog-gate.py ticket` and `ledger` exit 0, the entry stays unattributed in-lane and `pr-land` stamps `(#PR)`.
+
+Cursor UNCHANGED (`0b1934c`).
+
 ## Targeted port 2026-12-10 — `ast-outline` (#336–#340): upstream `pi-better-edit@13b8496`
 
 **Basis.** The pinned reference named in ADR-0065: `13b8496`, its ADRs 0012/0014/0015/0016 and
@@ -544,6 +567,8 @@ Moved out of `AGENTS.md` on 2026-12-03 so turn-0 context stays lean; `AGENTS.md`
 - **2026-08-20** — `6a9cefca6c6e7011f5a20f058f9e17e3375419da` → `c1f080048cc28c6b9cc5bb7ede2f3f572dc8b450` (`v1.1.4`, 54 commits) — absorbed as `v0.3.0` (ADRs 0002–0004, 0007–0008).
 
 ### Targeted ports outside cursor `0b1934c` (newest first)
+
+- **2026-12-13 (`codepoints`, spec #355)**: upstream `abc732f5` (PR #234) — edit-path invisible-codepoint disclosure: frozen classifier derived from the trim-only canon, caret sub-rows on both diff surfaces, muted card chrome with honest decline (ADR-0067).
 
 - **2026-12-10 (`ast-outline`, #336–#340)**: upstream `13b8496` (ADR-0065) — selection-range note, outline mode, pinned lazy grammars, and the outline fold gate (`HASH_STORE_VERSION = 12`, ADR-0065).
 - **2026-12-01 (`undo155`, #254–#258)**: upstream `b676aa7` (PR #370) — session-scoped, content-versioned undo (`HASH_STORE_VERSION = 10`, ADR-0060).

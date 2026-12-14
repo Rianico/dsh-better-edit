@@ -11,6 +11,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+
+* **edit:** disclose invisible code points on the edit path — every removed and added diff row carrying an in-scope code point gains one caret sub-row naming its 1-indexed code-point column, code point and Unicode name, from a frozen classifier held as in-repo data (no new dependency); the disclosure covers batch sections, foreign-cut member sections, dry-run previews and undo diffs, and the toolview card renders the sub-row as muted notice chrome that an older build declines honestly to the generic row; context rows are never scanned and the edit always applies (ADR-0067). (#364)
+
 ## [1.7.1] - 2026-12-13
 
 ### Bug Fixes

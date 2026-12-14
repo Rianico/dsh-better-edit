@@ -254,8 +254,9 @@ the standing `allowEncodingMigration` config, with the legacy `normalizeToUtf8` 
 
 **Evidence.** `src/file-encoding-state.ts`, `src/encoding.ts`, `src/encoding-consent.ts`,
 ADR-0012, ADR-0052, ADR-0051.
-**Upstream has no equivalent.** Upstream detects binary/UTF-16 and discloses invisible
-characters; it carries no legacy codec model and no migration consent.
+**Upstream has no equivalent.** Upstream detects binary/UTF-16; it carries no legacy codec model
+and no migration consent. (The invisible-codepoint disclosure is no longer an upstream-only
+difference — it is an adapted port under D-22/ADR-0067.)
 
 ## 5. Line endings
 

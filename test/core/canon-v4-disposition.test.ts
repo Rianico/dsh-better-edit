@@ -2,6 +2,7 @@ import { describe, expect, it, beforeAll } from "vitest";
 
 import { canon, canonDigest, lineHashesPure } from "../../src/hashline/hash-assign.js";
 import { initHasher } from "../../src/hashline/hash-assign.js";
+import { classifyCodepoint } from "../../src/invisible.js";
 
 beforeAll(async () => {
   await initHasher();
@@ -129,5 +130,29 @@ describe("canon v4 disposition table — executable record (issues #135, ADR-000
         expect(lineHashesPure(`${probe}\n`)[0], `raw ${cp.codePointAt(0)}`).not.toBe(base[0]);
       }
     }
+  });
+  it("couples the canon edge-trim class to the invisible classifier: only NEL is control among the non-ASCII canon class, VT and FF are control-only", () => {
+    const trimmedByCanon: number[] = [];
+    for (let cp = 0; cp <= 0x10ffff; cp++) {
+      if (cp >= 0xd800 && cp <= 0xdfff) continue;
+      const ch = String.fromCodePoint(cp);
+      if (canon(`${ch}ab`) === "ab" && canon(`ab${ch}`) === "ab") trimmedByCanon.push(cp);
+    }
+    const expectedStripped = trimmedByCanon.filter(
+      (cp) => cp > 0x7f && classifyCodepoint(cp) !== "non_printable_control",
+    );
+    const classifierStripped: number[] = [];
+    for (let cp = 0; cp <= 0x10ffff; cp++) {
+      if (classifyCodepoint(cp) === "canon_stripped") classifierStripped.push(cp);
+    }
+    expect(classifierStripped).toEqual(expectedStripped);
+    expect(classifierStripped).toHaveLength(21);
+    expect(
+      trimmedByCanon.filter((cp) => cp > 0x7f && classifyCodepoint(cp) === "non_printable_control"),
+    ).toEqual([0x0085]);
+    expect(classifyCodepoint(0x000b)).toBe("non_printable_control");
+    expect(classifyCodepoint(0x000c)).toBe("non_printable_control");
+    expect(trimmedByCanon).toContain(0x000b);
+    expect(trimmedByCanon).toContain(0x000c);
   });
 });
