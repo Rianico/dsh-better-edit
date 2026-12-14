@@ -3,6 +3,7 @@
  * untrusted on cold replay — it may come from an older or newer build — so every seam (both
  * narrowers, both card models) must decline the same inputs and none of them may throw. The
  * matrix crosses the decline families (unknown version, foreign kind, non-record, throwing getter,
+ * an unknown row marker,
  * empty payload, a `sub` row that carries an anchor) with the two wire variants, and pins the
  * result-phase gate the browser rows run before they narrow anything. #358: an anchorless `sub` row
  * is accepted chrome whose bytes a decline still re-prints from the generic row.
@@ -238,5 +239,24 @@ describe("toolview decline-safety matrix (#249)", () => {
       expect(resultBlock("result", block), `non-record block ${String(block)}`).toBeUndefined();
     }
     expect(resultBlock("result", settled)).toBe(settled);
+  });
+
+  it("declines an unknown row marker the way a build without `sub` declines one (#358)", () => {
+    const unknownMarker = {
+      ...EDIT_HUNK,
+      rows: [
+        { marker: "-", anchor: "Kd4m", text: "a" },
+        { marker: "caret", text: SUB_ROW_TEXT },
+        { marker: "+", anchor: "Rq7x", text: "b" },
+      ],
+    } as unknown as DiffHunk;
+    expectAllDeclined(editMeta([unknownMarker]), "a row marker this build does not know");
+    const declined = editMeta([unknownMarker]);
+    const diffText = ["-Kd4m│a", SUB_ROW_TEXT, "+Rq7x│b"].join("\n");
+    const settled = resultBlock("result", {
+      meta: declined,
+      content: [{ type: "text", text: diffText }],
+    });
+    expect(contentText(settled), "the generic row still re-prints the tool's bytes").toBe(diffText);
   });
 });

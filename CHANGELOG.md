@@ -30,6 +30,7 @@ All notable changes to this project will be documented in this file.
 
 ### Tests
 
+* **toolview:** pin an unknown row marker as its own decline family, so the historic older-build path is asserted literally instead of only through the anchored-`sub` family; the generic row still re-prints the tool's bytes.
 * **tests:** stop the two property suites timing out on correct runs — both paid fs-bound path canonicalization per `lineHashes` call and minted a missing path per iteration, so each now reuses one existing path and its budget is a liveness net. (#366)
 
 ## [1.7.1] - 2026-12-13
