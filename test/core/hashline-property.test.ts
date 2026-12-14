@@ -3,8 +3,14 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { lineHashesPure, applyEdit, lineHashes, resEdit } from "../../src/hashline/index.js";
 import { firstNonEmpty, lastNonEmpty, splitLines } from "../../src/utils.js";
 import { useTestHome, expectedEditContent } from "../support/fixtures.js";
+import { soakCount } from "../support/soak.js";
 
 const home = useTestHome();
+
+const SINGLE_CASES = soakCount(400, 80);
+const SEQUENTIAL_CASES = soakCount(150, 30);
+const UNIQUE_FILES = soakCount(100, 20);
+const CHAINS = soakCount(60, 12);
 
 /**
  * Each case canonicalizes `home.testPath` once per `lineHashes` call, and `canonicalAsync` lstats
@@ -155,8 +161,8 @@ function assertMappingInvariants(
 }
 
 describe("property: single random edit per call", () => {
-  it("applies the edit exactly and keeps mapping invariants for 400 random cases", async () => {
-    for (let iter = 0; iter < 400; iter++) {
+  it(`applies the edit exactly and keeps mapping invariants for ${SINGLE_CASES} random cases`, async () => {
+    for (let iter = 0; iter < SINGLE_CASES; iter++) {
       const rnd = mulberry32(iter * 7919 + 13);
       const content = randContent(rnd);
       const lines = splitLines(content);
@@ -189,8 +195,8 @@ describe("property: single random edit per call", () => {
 });
 
 describe("property: sequential random edits", () => {
-  it("applies sequential single edits exactly and keeps mapping invariants for 150 random cases", async () => {
-    for (let iter = 0; iter < 150; iter++) {
+  it(`applies sequential single edits exactly and keeps mapping invariants for ${SEQUENTIAL_CASES} random cases`, async () => {
+    for (let iter = 0; iter < SEQUENTIAL_CASES; iter++) {
       const rnd = mulberry32(iter * 104729 + 7);
       const content = randContent(rnd);
       const lines = splitLines(content);
@@ -251,8 +257,8 @@ describe("property: sequential random edits", () => {
 });
 
 describe("property: pure hashing uniqueness", () => {
-  it("assigns unique anchors for 100 random files up to 200 lines", () => {
-    for (let iter = 0; iter < 100; iter++) {
+  it(`assigns unique anchors for ${UNIQUE_FILES} random files up to 200 lines`, () => {
+    for (let iter = 0; iter < UNIQUE_FILES; iter++) {
       const rnd = mulberry32(iter * 15485863 + 3);
       const content = Array.from({ length: randInt(rnd, 0, 200) }, () => randLine(rnd)).join("\n");
       const hashes = lineHashesPure(content);
@@ -264,7 +270,7 @@ describe("property: pure hashing uniqueness", () => {
 
 describe("property: chained stable mapping at every step", () => {
   it("keeps mapping invariants across sequential edits with mapStableHashes per step", async () => {
-    for (let iter = 0; iter < 60; iter++) {
+    for (let iter = 0; iter < CHAINS; iter++) {
       const rnd = mulberry32(iter * 1000003 + 17);
       const chainPath = `${home.testPath}-chain-${iter}`;
       let content = randContent(rnd);

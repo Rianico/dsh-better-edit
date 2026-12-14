@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { applyEdit, lineHashes, resEdit, canon } from "../../src/hashline/index.js";
 import { splitLines } from "../../src/utils.js";
 import { useTestHome, expectedEditContent } from "../support/fixtures.js";
+import { soakCount, soakTimeout } from "../support/soak.js";
 
 const home = useTestHome();
 
@@ -17,10 +18,14 @@ let seedPath = "";
  * lookup per segment (45 ms vs 18 ms measured), and the invariants under test never depended on the
  * path varying. The corpus is a deterministic property sweep, not a statistical sample: 400 seeds
  * still cover the boundary-duplication shapes, and the chained case multiplies them by its steps.
- * The budget is a liveness net, not a performance assertion.
+ * The budget is a liveness net, not a performance assertion. Counts ride the soak seam
+ * (`test/support/soak.ts`): full sizes run only in the `test:soak` lane, the fast lane keeps
+ * the same seeds and invariants at reduced counts.
  */
-const FUZZ_ITERATIONS = 400;
-const FUZZ_TIMEOUT_MS = 300_000;
+const FUZZ_ITERATIONS = soakCount(400, 80);
+const FUZZ_CHAINS = soakCount(100, 16);
+const FUZZ_MIN_NOOPS = Math.max(1, Math.floor((20 * FUZZ_ITERATIONS) / 400));
+const FUZZ_TIMEOUT_MS = soakTimeout(900_000, 300_000);
 
 const VOCAB = [
   "",
@@ -190,7 +195,7 @@ describe("fuzz: boundary-dup autocorrection with hash stability", () => {
         if (state.noop) noop++;
       }
       expect(autofixed).toBe(0);
-      expect(noop).toBeGreaterThan(20);
+      expect(noop).toBeGreaterThan(FUZZ_MIN_NOOPS);
     },
     FUZZ_TIMEOUT_MS,
   );
@@ -199,7 +204,7 @@ describe("fuzz: boundary-dup autocorrection with hash stability", () => {
     "keeps mapping invariants across chained random edits with boundary dups",
     async () => {
       let autofixed = 0;
-      for (let iter = 0; iter < 100; iter++) {
+      for (let iter = 0; iter < FUZZ_CHAINS; iter++) {
         const rnd = mulberry32(iter * 15485867 + 11);
         const path = seedPath;
         let content = randContent(rnd);
