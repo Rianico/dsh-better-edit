@@ -43,6 +43,7 @@ import { encodingHintAtVersion, getEncodingState, prepareForSave } from "./file-
 import { resolveEncodingMigrationConsent } from "./encoding-consent.js";
 import { loadConfig } from "./store-config.js";
 import { endingName } from "./eol-config.js";
+import { capDiffBody } from "./edit-response.js";
 
 /**
  * Anchor-space exhaustion guard mirrored from the edit path (`retryLineHashesWithPromotion` in
@@ -424,7 +425,9 @@ async function restoreCorrelatedUndoTransaction(args: {
       (member) => `--- ${member.displayPath} ---\n${landed.get(member.absolutePath)?.diff ?? ""}`,
     )
     .join("\n\n");
-  return [parts.join("\n"), "", "Diff of the revert:", "", diffs].join("\n");
+  const capped = capDiffBody(diffs);
+  const tail = capped.hint === undefined ? capped.content : `${capped.content}\n\n${capped.hint}`;
+  return [parts.join("\n"), "", "Diff of the revert:", "", tail].join("\n");
 }
 /**
  * Register the `undo_last_edit` tool on the calling agent's scope.
@@ -667,7 +670,10 @@ export function buildUndoTool(io: FileIO, sandbox: FsSandboxController) {
             : "File reverted to previous state. WARNING: the restored file\u2019s original anchors were NOT recorded as served — the diff rows below are NOT usable anchors and no edit can be based on them. Re-read the file before editing it.",
         );
 
-        return [parts.join("\n"), "", "Diff of the revert:", "", undoDiff].join("\n");
+        const capped = capDiffBody(undoDiff);
+        const undoTail =
+          capped.hint === undefined ? capped.content : `${capped.content}\n\n${capped.hint}`;
+        return [parts.join("\n"), "", "Diff of the revert:", "", undoTail].join("\n");
       });
     },
   });
