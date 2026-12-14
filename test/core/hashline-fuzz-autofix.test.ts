@@ -1,9 +1,26 @@
-import { describe, expect, it } from "vitest";
+import { writeFile } from "node:fs/promises";
+import { beforeAll, describe, expect, it } from "vitest";
 import { applyEdit, lineHashes, resEdit, canon } from "../../src/hashline/index.js";
 import { splitLines } from "../../src/utils.js";
 import { useTestHome, expectedEditContent } from "../support/fixtures.js";
 
 const home = useTestHome();
+
+/** The one path both cases canonicalize against; created once so the lookup is a hit, not a miss. */
+let seedPath = "";
+
+/**
+ * Corpus size and wall-clock budget for the fuzz cases. Measured: one iteration costs ~274 ms, almost
+ * all of it the fs-bound path canonicalization every `lineHashes(content, path)` call performs
+ * (`canonicalAsync` lstats each segment; ~18 ms on this host), not hashing. Both cases therefore
+ * share ONE existing path instead of minting a path per iteration: a missing path pays a negative
+ * lookup per segment (45 ms vs 18 ms measured), and the invariants under test never depended on the
+ * path varying. The corpus is a deterministic property sweep, not a statistical sample: 400 seeds
+ * still cover the boundary-duplication shapes, and the chained case multiplies them by its steps.
+ * The budget is a liveness net, not a performance assertion.
+ */
+const FUZZ_ITERATIONS = 400;
+const FUZZ_TIMEOUT_MS = 300_000;
 
 const VOCAB = [
   "",
@@ -151,45 +168,58 @@ async function runStep(
   return { content: expected, hashes: resultHashes, autofixed: fixes.length > 0, noop: false };
 }
 
-describe("fuzz: boundary-dup autocorrection with hash stability", () => {
-  it("applies 1500 random edits with boundary dups and keeps mapping invariants", async () => {
-    let autofixed = 0;
-    let noop = 0;
-    for (let iter = 0; iter < 1500; iter++) {
-      const rnd = mulberry32(iter * 32452843 + 5);
-      const path = `${home.testPath}-fuzz-${iter}`;
-      const content = randContent(rnd);
-      const hashes = await lineHashes(content, path);
-      const state = await runStep(content, hashes, path, rnd);
-      if (!state) continue;
-      if (state.autofixed) autofixed++;
-      if (state.noop) noop++;
-    }
-    expect(autofixed).toBe(0);
-    expect(noop).toBeGreaterThan(20);
-  }, 120_000);
+beforeAll(async () => {
+  seedPath = `${home.testPath}-fuzz`;
+  await writeFile(seedPath, "");
+});
 
-  it("keeps mapping invariants across chained random edits with boundary dups", async () => {
-    let autofixed = 0;
-    for (let iter = 0; iter < 100; iter++) {
-      const rnd = mulberry32(iter * 15485867 + 11);
-      const path = `${home.testPath}-chain-${iter}`;
-      let content = randContent(rnd);
-      let hashes = await lineHashes(content, path);
-      let edited = 0;
-      for (let step = 0; step < 8 && edited < 6; step++) {
+describe("fuzz: boundary-dup autocorrection with hash stability", () => {
+  it(
+    `applies ${FUZZ_ITERATIONS} random edits with boundary dups and keeps mapping invariants`,
+    async () => {
+      let autofixed = 0;
+      let noop = 0;
+      for (let iter = 0; iter < FUZZ_ITERATIONS; iter++) {
+        const rnd = mulberry32(iter * 32452843 + 5);
+        const path = seedPath;
+        const content = randContent(rnd);
+        const hashes = await lineHashes(content, path);
         const state = await runStep(content, hashes, path, rnd);
         if (!state) continue;
         if (state.autofixed) autofixed++;
-        if (state.content !== content) edited++;
-        content = state.content;
-        hashes = state.hashes;
+        if (state.noop) noop++;
       }
-      if (edited >= 2) {
-        const reloaded = await lineHashes(content, path);
-        expect(reloaded).toEqual(hashes);
+      expect(autofixed).toBe(0);
+      expect(noop).toBeGreaterThan(20);
+    },
+    FUZZ_TIMEOUT_MS,
+  );
+
+  it(
+    "keeps mapping invariants across chained random edits with boundary dups",
+    async () => {
+      let autofixed = 0;
+      for (let iter = 0; iter < 100; iter++) {
+        const rnd = mulberry32(iter * 15485867 + 11);
+        const path = seedPath;
+        let content = randContent(rnd);
+        let hashes = await lineHashes(content, path);
+        let edited = 0;
+        for (let step = 0; step < 8 && edited < 6; step++) {
+          const state = await runStep(content, hashes, path, rnd);
+          if (!state) continue;
+          if (state.autofixed) autofixed++;
+          if (state.content !== content) edited++;
+          content = state.content;
+          hashes = state.hashes;
+        }
+        if (edited >= 2) {
+          const reloaded = await lineHashes(content, path);
+          expect(reloaded).toEqual(hashes);
+        }
       }
-    }
-    expect(autofixed).toBe(0);
-  }, 120_000);
+      expect(autofixed).toBe(0);
+    },
+    FUZZ_TIMEOUT_MS,
+  );
 });

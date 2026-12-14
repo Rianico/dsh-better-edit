@@ -132,18 +132,26 @@ function warnBlock(warnings: string[] | undefined): string {
 const DIFF_CARD_MAX_LINES = 400;
 const DIFF_CARD_MAX_BYTES = 80 * 1024;
 
-function formatDiffCard(diff: string): string {
-  if (!diff || diff.trim().length === 0) return "";
+/**
+ * Cap one model-facing diff body: the edit card and the undo revert both render rows the model
+ * reads, so both answer to the same budget. The hint names the truncation, never a shell remedy.
+ */
+export function capDiffBody(diff: string): { content: string; hint: string | undefined } {
   const truncation = truncateHead(diff, {
     maxLines: DIFF_CARD_MAX_LINES,
     maxBytes: DIFF_CARD_MAX_BYTES,
   });
-  const fenced = `\n\n\`\`\`diff\n${truncation.content}\n\`\`\``;
-  if (!truncation.truncated) return fenced;
+  if (!truncation.truncated) return { content: truncation.content, hint: undefined };
   const hint = truncation.firstLineExceedsLimit
     ? `[Diff truncated: first line exceeds ${formatSize(truncation.maxBytes)} — use read to inspect file]`
     : `[Diff truncated: showing ${truncation.outputLines}/${truncation.totalLines} lines (${formatSize(truncation.outputBytes)}/${formatSize(truncation.totalBytes)}) — re-read file to see full content]`;
-  return `${fenced}\n\n${hint}`;
+  return { content: truncation.content, hint };
+}
+function formatDiffCard(diff: string): string {
+  if (!diff || diff.trim().length === 0) return "";
+  const { content, hint } = capDiffBody(diff);
+  const fenced = `\n\n\`\`\`diff\n${content}\n\`\`\``;
+  return hint === undefined ? fenced : `${fenced}\n\n${hint}`;
 }
 
 export function buildNoop(input: NoopInput): TResult {

@@ -15,9 +15,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export const PRESENTATION_META_VERSION = 2;
 
-export type PresentationKind = "diff" | "read";
+type PresentationKind = "diff" | "read";
 
-export interface PresentationMeta {
+interface PresentationMeta {
   version: number;
   kind: PresentationKind;
 }
@@ -28,7 +28,7 @@ export interface PresentationMeta {
  * the caret disclosure line for its diff row's invisible code points; both carry the whole rendered
  * line as `text` and never an anchor.
  */
-export type EditRowMarker = " " | "+" | "-" | "fold" | "sub";
+type EditRowMarker = " " | "+" | "-" | "fold" | "sub";
 export interface EditRow {
   marker: EditRowMarker;
   anchor?: string;
@@ -41,7 +41,7 @@ export interface PresentationWarnings {
   codes: string[];
 }
 
-export interface EditPresentationMeta extends PresentationMeta {
+interface EditPresentationMeta extends PresentationMeta {
   kind: "diff";
   dryRun: boolean;
   warnings: PresentationWarnings;
