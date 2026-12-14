@@ -54,6 +54,10 @@ describe("client bundle shape (#247, #248)", () => {
       expect(bundle).toContain('require("@deepseek-ai/dsh-client-ui-primitives")');
       expect(bundle, "the edit card composes the host's own row atom").toContain("DisclosureRow");
       expect(bundle, "the path chip is anchored by the host tooltip atom").toContain("Tooltip");
+      expect(
+        bundle,
+        "the card knows the sub row kind, so it renders it as notice chrome, not content",
+      ).toContain('"sub"');
       for (const marker of [
         "dsh-better-edit-path-chip",
         "dsh-better-edit-path-dir",

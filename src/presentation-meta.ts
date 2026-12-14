@@ -24,11 +24,11 @@ export interface PresentationMeta {
 
 /**
  * One row of the diff the model received: the marker, the anchor when the tool served one for
- * that row, and the content. A `fold` row hides lines rather than naming one, so its `text` is the
- * whole rendered notice and it never carries an anchor.
+ * that row, and the content. A `fold` row hides lines rather than naming one, and a `sub` row is
+ * the caret disclosure line for its diff row's invisible code points; both carry the whole rendered
+ * line as `text` and never an anchor.
  */
-export type EditRowMarker = " " | "+" | "-" | "fold";
-
+export type EditRowMarker = " " | "+" | "-" | "fold" | "sub";
 export interface EditRow {
   marker: EditRowMarker;
   anchor?: string;
@@ -162,7 +162,7 @@ function narrowEditMeta(input: unknown): EditPresentationMeta | undefined {
   return { version: PRESENTATION_META_VERSION, kind: "diff", dryRun: meta.dryRun, warnings };
 }
 
-const EDIT_ROW_MARKERS: readonly string[] = [" ", "+", "-", "fold"];
+const EDIT_ROW_MARKERS: readonly string[] = [" ", "+", "-", "fold", "sub"];
 
 function narrowRow(input: unknown): EditRow | undefined {
   if (!isRecord(input)) return undefined;
@@ -170,7 +170,7 @@ function narrowRow(input: unknown): EditRow | undefined {
   if (typeof marker !== "string" || !EDIT_ROW_MARKERS.includes(marker)) return undefined;
   if (anchor !== undefined && typeof anchor !== "string") return undefined;
   if (typeof text !== "string") return undefined;
-  if (marker === "fold" && anchor !== undefined) return undefined;
+  if ((marker === "fold" || marker === "sub") && anchor !== undefined) return undefined;
   return {
     marker: marker as EditRowMarker,
     ...(anchor === undefined ? {} : { anchor }),

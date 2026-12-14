@@ -1,6 +1,7 @@
 import * as Diff from "diff";
 import { DIFF_REMOVED_CAP, DIFF_REMOVED_EDGE } from "./constants.js";
 import { lineHashesPure, ANCHOR_LEN, HASH_SEP } from "./hashline/index.js";
+import { invisibleName, scanInvisibleLine } from "./invisible.js";
 import type { ServedRow } from "./hashline/anchor-pipeline.js";
 import type { EditRow } from "./presentation-meta.js";
 export type LineEnding = "\r\n" | "\n" | "\r";
@@ -38,6 +39,37 @@ export function stripBOM(content: string): { bom: string; text: string } {
     : { bom: "", text: content };
 }
 
+const SUB_ROW_BYTE_CAP = 200;
+const SUB_ROW_CARET = "\u25B2";
+
+function hexToken(codePoint: number): string {
+  return `U+${codePoint.toString(16).toUpperCase().padStart(4, "0")}`;
+}
+
+function entryToken(codePoint: number): string {
+  const name = invisibleName(codePoint);
+  return name === undefined ? hexToken(codePoint) : `${hexToken(codePoint)} ${name}`;
+}
+
+/**
+ * The sub-row is row-intrinsic: it lists only the in-scope code points of its own row, in column
+ * order, with the direction word naming the row kind. The caret points at the first entry's
+ * column; past the byte cap the caret and its padding are dropped rather than pointed at nothing,
+ * while every entry keeps its column and full name.
+ */
+function subRowForLine(line: string, direction: "removed" | "added"): string | undefined {
+  const found = scanInvisibleLine(line);
+  if (found.length === 0) return undefined;
+  const first = found[0]!;
+  const entries = found
+    .map((occurrence) => `col ${occurrence.column}: ${entryToken(occurrence.codePoint)}`)
+    .join("; ");
+  const body = `[${entries} ${direction}]`;
+  const gutter = " ".repeat(ANCHOR_LEN + 1) + HASH_SEP;
+  const caretForm = `${gutter}${" ".repeat(first.column - 1)}${SUB_ROW_CARET} ${body}`;
+  if (Buffer.byteLength(caretForm, "utf-8") > SUB_ROW_BYTE_CAP) return `${gutter} ${body}`;
+  return caretForm;
+}
 function fmtDiffLine(prefix: " " | "+" | "-", line: string, hash: string | undefined): string {
   if (hash === undefined) {
     return `${prefix}${" ".repeat(ANCHOR_LEN)}${HASH_SEP}${line}`;
@@ -69,6 +101,11 @@ function formatRemovedLines(
       ...(hash === undefined || dryRun ? {} : { anchor: hash }),
       text: line,
     });
+    const subRow = subRowForLine(line, "removed");
+    if (subRow !== undefined) {
+      lines.push(subRow);
+      rows.push({ marker: "sub", text: subRow });
+    }
     cursor++;
   };
   if (displayLines.length <= DIFF_REMOVED_CAP) {
@@ -313,6 +350,11 @@ export function genDiff(
             ...(hash === undefined ? {} : { anchor: hash }),
             text: displayLines[k]!,
           });
+          const subRow = subRowForLine(displayLines[k]!, "added");
+          if (subRow !== undefined) {
+            output.push(subRow);
+            rows.push({ marker: "sub", text: subRow });
+          }
           if (hash !== undefined) {
             servedRows.push({ position: newLineNum - 1, hash });
           }

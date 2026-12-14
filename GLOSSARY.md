@@ -38,6 +38,14 @@ _Avoid_: canonical text, normalized line, whitespace-insensitive line (it is not
 `xxh32(canon(line))`. Pairs snapshots and verifies served evidence — "did this line survive a reformat?" — and never names anchor identity (`line_lineage.canon_hash`, `served_leases.canon_hash`).
 _Avoid_: content hash (that is the whole-file `contentChecksum`), anchor hash
 
+**canon-stripped**:
+A membership class of the frozen invisible-codepoint classifier (`src/invisible.ts`): the non-ASCII members of the canon's frozen edge-whitespace class minus the control overlaps — twenty-one points, NEL (U+0085) the one overlap and the control class wins it. The class names set membership, never the disposition of a particular occurrence: an interior member moves the canon digest, an edge member is trimmed and does not (ADR-0067).
+_Avoid_: trimmed occurrence (membership is a class fact; what happened to this occurrence is the canon's position question)
+
+**canon-surviving**:
+The other membership class of the frozen classifier: the sixteen zero-width, soft-hyphen and bidi format code points the trim-only canon never strips, so they move the canon digest wherever they sit. The class names set membership, never the disposition of a particular occurrence — here that disposition is position-independent, which is the contrast with `canon-stripped` (ADR-0067).
+_Avoid_: significant whitespace (significance is the canon's question, not the classifier's; the classifier is position-unaware)
+
 **anchor staleness**:
 An anchor (one line, `remove_from` or `remove_to`) that no longer resolves against the current file because the line's content changed since it was served (`hash`/`canon`/`retired` miss), or because it was served for another file: anchors are file-scoped, so a pasted anchor usually derives nothing here. The model must re-`read` for fresh anchors. `E_FOREIGN_ANCHOR` is the narrow surviving case — the anchor does resolve in the target file, yet its lease belongs to another path.
 _Avoid_: boundary staleness (use `anchor` for one line, `served range` for span)
@@ -351,3 +359,7 @@ _Avoid_: machine diff (a projection, not the table)
 **projection**:
 The single shared rendered diff — preview, applied, and human display render the same text with different context params — derived from the source of truth under a stated collapse contract. Informational only: hidden spans come in two kinds, each with a unified counted marker whose count equals its hidden span — untouched-span (middle gap; `... [N lines untouched] ...`, every hidden row stays lease-covered, both cursors advance) and deleted-span (removed run; `- ... [N lines deleted] ...`, the count drives the old-side cursor); added spans are never hidden (the collapse invariant). The model path never consumes projection text as coordinate input.
 _Avoid_: view (unqualified — name the audience), second diff (there is only one rendering), middle-gap marker (think spans, not gaps)
+
+**caret sub-row**:
+The row-intrinsic disclosure line the diff appends immediately after any removed or added row carrying an in-scope invisible code point: `[col N: U+XXXX UNICODE NAME; … removed|added]`, with a caret ▲ aligned under the first hit's 1-indexed code-point column; past a 200-byte cap the caret and its padding drop to the gutter form while every entry keeps its column and full name. Chrome, not content: a `sub` row has no anchor, no lease, and is never a served row, the edit always applies, and no warning code appears. Context rows are never scanned (ADR-0067).
+_Avoid_: warning line (there is no code and nothing is refused), escaped row (content rows stay byte-faithful; nothing inside a row is ever escaped)

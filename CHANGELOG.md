@@ -11,6 +11,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+
+* **edit:** disclose invisible code points on the edit path — every removed and added diff row carrying an in-scope code point gains one caret sub-row naming its 1-indexed code-point column, code point and Unicode name, from a frozen classifier held as in-repo data (no new dependency); the disclosure covers batch sections, foreign-cut member sections, dry-run previews and undo diffs, and the toolview card renders the sub-row as muted notice chrome that an older build declines honestly to the generic row; context rows are never scanned and the edit always applies (ADR-0067). (#364)
+
 ### Performance Improvements
 
 * **store:** run snapshot retention only when a materialization inserts a fresh snapshot row, so a cache-hit read that adopts an already-committed version pays no store-wide pin scan; add the covering `(file_path, served_snapshot_hash, retired_at, updated_at)` lease index (store version 13) so a fresh commit's sweep stays cheap on a large lease table. Retention policy — 50 MB budget, per-path floor, 7-day lease TTL and 1-hour grace — is unchanged (ADR-0068). (#365)
