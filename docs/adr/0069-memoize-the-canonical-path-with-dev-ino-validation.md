@@ -4,9 +4,12 @@ Date: 2026-12-14
 
 ## Status
 
-**Proposed.** Rev 2, after an adversarial review of rev 1 (PR #369) found its safety claim and its
-validation coverage wrong. It becomes `Accepted` with the PR that lands it, against the acceptance
-evidence in _Consequences_.
+**Accepted.** Rev 2, after an adversarial review of rev 1 (PR #369) found its safety claim and its
+validation coverage wrong. Implemented in 6e610305 (the memo and its injected fs/clock adapter) and
+e0ad7acd (the retarget/tenancy integration suite and its test-only options hook). Rev 2's
+acceptance item 3 was corrected during T2 (e0ad7acd): the G1 hardlink retarget is coherent — and
+applies — _inside_ the TTL, and refuses _past_ it, because a past-TTL re-traversal resolves the
+retargeted name to a new canonical string and the path seed changes (Decision 4).
 
 Relates to [ADR-0013](0013-anchor-identity-derives-from-raw-bytes.md) (anchors derive from raw bytes,
 seeded per file) and [ADR-0058](0058-anchor-seeding-is-path-scoped-with-digit-reserved-spellings.md)
@@ -41,12 +44,20 @@ Each canonicalization is **one syscall per path segment** — six to ten for a t
 `S` round trips per hashing call is the claim this record rests on; it is a count, not a stopwatch,
 and it grows with the backend's latency, which is the axis `ctx.fs` remote backends live on.
 
-The shape was measured once, on the operator host, over a 6-segment path with 100 iterations:
-**0.94 ms** per `canonicalAsync` on a quiet APFS volume, **12–45 ms** while two review lanes
-saturated the same volume. Those two numbers differ by the machine's state, not by the mechanism —
-they show that per-syscall cost is the variable, which is why the decision is phrased in syscalls.
-Reproduction: `pnpm run build`, then time `canonicalAsync` over 100 iterations of a fixed absolute
-path; host, filesystem and load must be stated with any number quoted from it.
+The shape was measured as a syscall count on 2026-12-14, on host Darwin 24.1.0 arm64 (macOS
+15.1.1), volume APFS (`/System/Volumes/Data`), workspace under the repo temp root. A warm edit —
+one `edit` tool call after a warm `read` of the same path, on a hardlink fixture so the inode
+survives the write — records **9** `lstat` calls, every one on the canonical file path and zero on
+any directory prefix: 1 `io.resolve`, 4 `fileSnap`, 3 `lineHashes` and 1 `writeAtomic`
+`resolveTarget`. Before the memo, each `lineHashes`/`canonicalAsync` call paid one `lstat` per path
+segment (`S` per hashing call, 2–4 hashing calls per tool call), and a single-link write also paid
+a post-write re-traversal because `writeAtomic`'s rename replaces the inode. Reproduction:
+`pnpm exec vitest run test/core/canonical-path-retarget.test.ts` (case "a warm edit records one
+lstat per canonicalAsync call on the canonical path only", pinned `WARM_EDIT_LSTAT_CALLS = 9`).
+Wall clock is illustration only, not evidence: an earlier operator-host run measured **0.94 ms**
+per `canonicalAsync` on a quiet APFS volume and **12–45 ms** while two review lanes saturated the
+same volume — it shows per-syscall cost is the machine-state variable, not the mechanism, which is
+why the decision is phrased in syscalls.
 
 The two property suites made the cost visible by accident: they minted a fresh, non-existent path per
 iteration, so every canonicalization also paid a negative lookup per segment, and
@@ -140,20 +151,38 @@ because `canonical-path.ts` bypasses `ctx.fs`, a remote backend's topology is no
 local `lstat` — the memo does not create that divergence (ADR-0030 records it) but it does widen the
 window in which the two can disagree, which is why G1/G2 and the TTL are stated.
 
-Acceptance evidence to land with the implementation (this is what flips the status to `Accepted`):
+Acceptance evidence (landed; each item names the test file and the case that pins it):
 
-1. A **counter seam** test through the injected adapter: a cold call performs `S` `lstat`s and fills
-   the memo; a warm call performs exactly **one** `lstat` and zero traversals; a missing path performs
-   one `lstat` on a hit and never re-walks below the TTL.
-2. A **detectable retarget** test: serve under a stale entry, retarget the link to a _different_
-   inode, expire the TTL, then edit — the edit refuses with a stale-anchor code and the file is
-   untouched, asserted through the engine path, not just the error string.
-3. A **hardlink companion** (G1): retarget to a hardlink of the same inode, expire the TTL, then edit
-   — the edit **applies** and the bytes are correct, because both sides agree. This is the case rev 1
-   wrongly promised would refuse.
-4. A **bound and eviction** test: fill past `MAX_CANONICAL_PATH_MEMO_ENTRIES`, assert FIFO order, then
-   assert a hit on an evicted key re-traverses and a hit on a retained key does not.
-5. A **scope** test: `canonicalSync` is unmemoized — two calls with an fs adapter that counts
-   `lstatSync` calls must both traverse, and tenancy resolution must be unaffected.
-6. A **measurement**, dated and reproducible: `lstat` count per `lineHashes` on the edit path drops
-   from `S` to `1` on a warm cache, with wall-clock quoted only as illustration.
+1. **Counter seam** — `test/core/canonical-path-memo.test.ts`: "cold call lstats every segment and a
+   warm call validates with one lstat" and "a missing path fills the memo and warm calls serve it
+   without re-walking". A cold call performs `S` `lstat`s and fills the memo; a warm call performs
+   exactly **one** `lstat` and zero traversals; a missing path takes one `lstat` on a hit and never
+   re-walks below the TTL.
+2. **Detectable retarget** — `test/core/canonical-path-retarget.test.ts`: "a different-inode
+   retarget past the TTL is refused as a stale anchor". Through the engine path: serve under a
+   stale entry, retarget the link to a _different_ inode, expire the TTL, then edit — the edit
+   refuses with `E_STALE_ANCHOR` and the on-disk bytes of both targets are asserted unchanged.
+3. **Hardlink companion (G1)** — same file: "a same-inode hardlink retarget (G1) applies inside the
+   TTL and refuses past it". Retarget to a hardlink of the same inode: _inside_ the TTL the edit
+   **applies** and the shared-inode bytes are asserted correct, because both sides agree on the
+   stale canonical; _past_ the TTL the re-traversal resolves the retargeted name to a new
+   canonical string, the path seed changes, and the edit refuses with `E_STALE_ANCHOR` with the
+   bytes unchanged. Rev 2 promised the edit would apply after TTL expiry; T2 corrected that half,
+   because TTL expiry is a seed transition (Decision 4). Rev 1 wrongly promised the inside-TTL edit
+   would refuse.
+4. **Bound and eviction** — `test/core/canonical-path-memo.test.ts`: "FIFO eviction drops exactly the
+   oldest key at the entry ceiling". The case fills past `MAX_CANONICAL_PATH_MEMO_ENTRIES`, asserts
+   FIFO order, then asserts a hit on an evicted key re-traverses and a hit on a retained key does
+   not.
+5. **Scope** — `test/core/canonical-path-memo.test.ts`: "canonicalSync never consults or fills the
+   memo" (two sync calls with a counting `lstatSync` adapter both traverse and the async memo is
+   untouched) and `test/core/canonical-path-retarget.test.ts`: "tenancy sees the retarget immediately
+   while the memo serves the stale canonical".
+6. **Measurement** — `test/core/canonical-path-retarget.test.ts`: "a warm edit records one lstat per
+   canonicalAsync call on the canonical path only", pinned to `WARM_EDIT_LSTAT_CALLS = 9` on the
+   canonical file path and zero on directory prefixes, with the frozen clock from the Decision 2
+   note. The dated syscall measurement in _Context_ is the evidence; wall clock is illustration
+   only.
+
+The test-only module seam `setCanonicalPathMemoOptionsForTests` in `src/canonical-path.ts` (added
+by e0ad7acd; production never sets it) injects the recording fs adapter and clock those cases use.

@@ -174,3 +174,35 @@ describe("ledger links — the invisible-codepoint port is recorded", () => {
     expect(bullet).toContain("ADR-0067");
   });
 });
+
+describe("ledger links — the canonical-path memo is recorded", () => {
+  const register = read("docs/divergence-from-upstream.md");
+  const row = (id: string): string =>
+    register.split("\n").find((line) => line.startsWith(`| ${id} `)) ?? "";
+
+  it("the register records D-38 with the design class", () => {
+    expect(row("D-38")).toContain("`DESIGN`");
+    expect(row("D-38")).toContain("ADR-0069");
+    expect(row("D-38")).toContain("D-09");
+    expect(row("D-38")).toContain("D-10");
+  });
+
+  it("ADR-0069 is Accepted and names the landed implementation and suite", () => {
+    const adr = read("docs/adr/0069-memoize-the-canonical-path-with-dev-ino-validation.md");
+    expect(adr).toContain("Accepted");
+    expect(adr).toContain("6e610305");
+    expect(adr).toContain("e0ad7acd");
+    expect(adr).toContain("test/core/canonical-path-retarget.test.ts");
+  });
+
+  it("CHANGELOG records the canonical-path memo in the Unreleased ledger", () => {
+    const changelog = read("CHANGELOG.md");
+    const unreleased = changelog.slice(
+      changelog.indexOf("## [Unreleased]"),
+      changelog.indexOf("## [1.7.1]"),
+    );
+    const bullet = unreleased.split("\n").find((line) => line.startsWith("* **canonical:**"));
+    expect(bullet).toBeDefined();
+    expect(bullet).toContain("ADR-0069");
+  });
+});
