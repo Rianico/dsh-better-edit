@@ -22,7 +22,7 @@ All notable changes to this project will be documented in this file.
 ### Documentation
 
 * **divergence:** record D-37 in the divergence register — the model-facing diff cap exists here and not upstream — and file the upstream report as pi-better-edit#390, naming the shared-seam decision rather than the symptom. (#368)
-* **adr:** record ADR-0069, which proposes memoizing the canonical path with a device/inode validated hit — one `lstat` instead of one per path segment, with a stale entry costing a fail-closed `E_STALE_ANCHOR` rather than a wrong write — and refresh the register's ADR numbering pin to `0001..0069`.
+* **adr:** record ADR-0069, which proposes memoizing the canonical path with a device/inode validated hit — one `lstat` instead of one per path segment, with a stale entry costing a fail-closed `E_STALE_ANCHOR` rather than a wrong write — and refresh the register's ADR numbering pin to `0001..0069`. (#369)
 
 ### Performance Improvements
 
