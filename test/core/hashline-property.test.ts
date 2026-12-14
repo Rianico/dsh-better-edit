@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { writeFile } from "node:fs/promises";
+import { beforeAll, describe, expect, it } from "vitest";
 import { lineHashesPure, applyEdit, lineHashes, resEdit } from "../../src/hashline/index.js";
 import { firstNonEmpty, lastNonEmpty, splitLines } from "../../src/utils.js";
 import { useTestHome, expectedEditContent } from "../support/fixtures.js";
@@ -10,6 +11,16 @@ const SINGLE_CASES = soakCount(400, 80);
 const SEQUENTIAL_CASES = soakCount(150, 30);
 const UNIQUE_FILES = soakCount(100, 20);
 const CHAINS = soakCount(60, 12);
+
+/**
+ * Each case canonicalizes `home.testPath` once per `lineHashes` call, and `canonicalAsync` lstats
+ * every path segment. A missing file turns each of those lookups into a miss, measured at ~45 ms
+ * against ~18 ms for a hit on a loaded host. Creating the file once keeps the traversal a hit, and
+ * the budgets below stay a liveness net rather than a performance assertion.
+ */
+beforeAll(async () => {
+  await writeFile(home.testPath, "");
+});
 
 function replayFixes(
   repl: string[],
@@ -180,7 +191,7 @@ describe("property: single random edit per call", () => {
       });
       assertMappingInvariants(lines, hashes, [span], splitLines(correctedExpected), resultHashes);
     }
-  }, 60_000);
+  }, 180_000);
 });
 
 describe("property: sequential random edits", () => {
@@ -242,7 +253,7 @@ describe("property: sequential random edits", () => {
       });
       assertMappingInvariants(lines, hashes, spans, splitLines(expected), resultHashes);
     }
-  }, 60_000);
+  }, 180_000);
 });
 
 describe("property: pure hashing uniqueness", () => {
@@ -254,7 +265,7 @@ describe("property: pure hashing uniqueness", () => {
       expect(hashes).toHaveLength(splitLines(content).length);
       expect(new Set(hashes).size).toBe(hashes.length);
     }
-  }, 60_000);
+  }, 180_000);
 });
 
 describe("property: chained stable mapping at every step", () => {

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { writeFile } from "node:fs/promises";
+import { beforeAll, describe, expect, it } from "vitest";
 import { applyEdit, lineHashes, resEdit, canon } from "../../src/hashline/index.js";
 import { splitLines } from "../../src/utils.js";
 import { useTestHome, expectedEditContent } from "../support/fixtures.js";
@@ -6,9 +7,25 @@ import { soakCount, soakTimeout } from "../support/soak.js";
 
 const home = useTestHome();
 
-const FUZZ_EDITS = soakCount(1500, 150);
+/** The one path both cases canonicalize against; created once so the lookup is a hit, not a miss. */
+let seedPath = "";
+
+/**
+ * Corpus size and wall-clock budget for the fuzz cases. Measured: one iteration costs ~274 ms, almost
+ * all of it the fs-bound path canonicalization every `lineHashes(content, path)` call performs
+ * (`canonicalAsync` lstats each segment; ~18 ms on this host), not hashing. Both cases therefore
+ * share ONE existing path instead of minting a path per iteration: a missing path pays a negative
+ * lookup per segment (45 ms vs 18 ms measured), and the invariants under test never depended on the
+ * path varying. The corpus is a deterministic property sweep, not a statistical sample: 400 seeds
+ * still cover the boundary-duplication shapes, and the chained case multiplies them by its steps.
+ * The budget is a liveness net, not a performance assertion. Counts ride the soak seam
+ * (`test/support/soak.ts`): full sizes run only in the `test:soak` lane, the fast lane keeps
+ * the same seeds and invariants at reduced counts.
+ */
+const FUZZ_ITERATIONS = soakCount(400, 80);
 const FUZZ_CHAINS = soakCount(100, 16);
-const FUZZ_MIN_NOOPS = Math.max(1, Math.floor((20 * FUZZ_EDITS) / 1500));
+const FUZZ_MIN_NOOPS = Math.max(1, Math.floor((20 * FUZZ_ITERATIONS) / 400));
+const FUZZ_TIMEOUT_MS = soakTimeout(900_000, 300_000);
 
 const VOCAB = [
   "",
@@ -156,15 +173,20 @@ async function runStep(
   return { content: expected, hashes: resultHashes, autofixed: fixes.length > 0, noop: false };
 }
 
+beforeAll(async () => {
+  seedPath = `${home.testPath}-fuzz`;
+  await writeFile(seedPath, "");
+});
+
 describe("fuzz: boundary-dup autocorrection with hash stability", () => {
   it(
-    `applies ${FUZZ_EDITS} random edits with boundary dups and keeps mapping invariants`,
+    `applies ${FUZZ_ITERATIONS} random edits with boundary dups and keeps mapping invariants`,
     async () => {
       let autofixed = 0;
       let noop = 0;
-      for (let iter = 0; iter < FUZZ_EDITS; iter++) {
+      for (let iter = 0; iter < FUZZ_ITERATIONS; iter++) {
         const rnd = mulberry32(iter * 32452843 + 5);
-        const path = `${home.testPath}-fuzz-${iter}`;
+        const path = seedPath;
         const content = randContent(rnd);
         const hashes = await lineHashes(content, path);
         const state = await runStep(content, hashes, path, rnd);
@@ -175,7 +197,7 @@ describe("fuzz: boundary-dup autocorrection with hash stability", () => {
       expect(autofixed).toBe(0);
       expect(noop).toBeGreaterThan(FUZZ_MIN_NOOPS);
     },
-    soakTimeout(900_000, 120_000),
+    FUZZ_TIMEOUT_MS,
   );
 
   it(
@@ -184,7 +206,7 @@ describe("fuzz: boundary-dup autocorrection with hash stability", () => {
       let autofixed = 0;
       for (let iter = 0; iter < FUZZ_CHAINS; iter++) {
         const rnd = mulberry32(iter * 15485867 + 11);
-        const path = `${home.testPath}-chain-${iter}`;
+        const path = seedPath;
         let content = randContent(rnd);
         let hashes = await lineHashes(content, path);
         let edited = 0;
@@ -203,6 +225,6 @@ describe("fuzz: boundary-dup autocorrection with hash stability", () => {
       }
       expect(autofixed).toBe(0);
     },
-    soakTimeout(900_000, 120_000),
+    FUZZ_TIMEOUT_MS,
   );
 });

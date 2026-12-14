@@ -15,13 +15,22 @@ All notable changes to this project will be documented in this file.
 
 * **edit:** disclose invisible code points on the edit path — every removed and added diff row carrying an in-scope code point gains one caret sub-row naming its 1-indexed code-point column, code point and Unicode name, from a frozen classifier held as in-repo data (no new dependency); the disclosure covers batch sections, foreign-cut member sections, dry-run previews and undo diffs, and the toolview card renders the sub-row as muted notice chrome that an older build declines honestly to the generic row; context rows are never scanned and the edit always applies (ADR-0067). (#364)
 
+### Bug Fixes
+
+* **undo:** cap the revert diff with the edit card's budget (400 lines / 80 KiB) and append the same truncation hint, so a large `undo_last_edit` answer can no longer spend its whole response on diff rows it could name; the file is restored either way and a short diff is byte-identical to before. (#366)
+
+### Documentation
+
+* **divergence:** record D-37 in the divergence register — the model-facing diff cap exists here and not upstream — and file the upstream report as pi-better-edit#390, naming the shared-seam decision rather than the symptom. (#368)
+
 ### Performance Improvements
 
 * **store:** run snapshot retention only when a materialization inserts a fresh snapshot row, so a cache-hit read that adopts an already-committed version pays no store-wide pin scan; add the covering `(file_path, served_snapshot_hash, retired_at, updated_at)` lease index (store version 13) so a fresh commit's sweep stays cheap on a large lease table. Retention policy — 50 MB budget, per-path floor, 7-day lease TTL and 1-hour grace — is unchanged (ADR-0068). (#365)
 
 ### Tests
 
-* **test:** split the four size-bound soak files into a dedicated `test:soak` lane at full counts, while the default suite runs the same files, seeds and invariants at reduced counts selected by a `DSH_SOAK_FULL`/`DSH_SOAK_ITERS` seam, so the store-bound fuzz file stays inside its budget at default worker load (ADR-0069).
+* **test:** split the four size-bound soak files into a dedicated `test:soak` lane at full counts, while the default suite runs the same files, seeds and invariants at reduced counts selected by a `DSH_SOAK_FULL`/`DSH_SOAK_ITERS` seam — composed with the single-path de-flake from #366 — so the store-bound fuzz file stays inside its budget at default worker load (ADR-0069).
+* **tests:** stop the two property suites timing out on correct runs — both paid fs-bound path canonicalization per `lineHashes` call and minted a missing path per iteration, so each now reuses one existing path and its budget is a liveness net. (#366)
 
 ## [1.7.1] - 2026-12-13
 

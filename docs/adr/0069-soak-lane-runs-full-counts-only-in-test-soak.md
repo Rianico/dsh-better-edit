@@ -35,12 +35,12 @@ that is why the split is dsh-side.
    rejected when malformed; the file's fast-lane default otherwise. `soakTimeout` applies the same
    precedence to per-test budgets.
 3. **The fast lane keeps every file, seed and invariant.** Only counts shrink, proportionally and never
-   to one: fuzz 1500→150 edits and 100→16 chains; property 400/150/100/60→80/30/20/12; stress and
-   anchor-reservation sizes divide by five. Count-derived thresholds scale with their count, so the
+   to one (composed with the single-path de-flake from #366, which moved the fuzz corpus to one
+   shared existing path at 400 seeds): fuzz 400→80 edits and 100→16 chains; property 400/150/100/60→80/30/20/12; stress and
    asserted rate is unchanged. Structural thresholds — the `HASH_SPACE + 1` exhaustion case and the
    small mixed-content case — do not scale.
 4. **Budgets follow the lane.** The fuzz tests allow 900 s in the soak lane and keep the existing 120 s
-   budget in the fast lane.
+   budget in the fast lane (300 s liveness net from #366, kept for the reduced counts).
 
 ## Consequences
 
