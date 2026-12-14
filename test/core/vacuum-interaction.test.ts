@@ -3,10 +3,15 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { loadHashStore, type InternalHashStore } from "../../src/hash-store.js";
-import { hashStorePath, storeIdentityFor } from "../../src/store-tenancy.js";
+import { hashStorePath } from "../../src/store-tenancy.js";
 import { onStoreOpen } from "../../src/store-lifecycle.js";
 import { snapshotHashFor } from "../../src/snapshot-store/lineage-store.js";
-import { clearVacuumReportForTests, deferredVacuumPasses } from "../../src/snapshot-store/index.js";
+import {
+  clearVacuumReportForTests,
+  deferredVacuumPasses,
+  VACUUM_GLOBAL_BUDGET_BYTES,
+  VACUUM_LINEAGE_BYTES_PER_LINE,
+} from "../../src/snapshot-store/index.js";
 import { initHasher, lineHashes } from "../../src/hashline/index.js";
 import { codeOf } from "../../src/utils.js";
 import { SERVED_TTL_MS } from "../../src/constants.js";
@@ -447,9 +452,8 @@ describe("vacuum — interaction with lineage, leases and the tools", () => {
         await it.readTool.execute("c", { path });
         await it.readTool.execute("c", { path: second });
         expect(warn).not.toHaveBeenCalledWith(expect.stringMatching(/deferred|skipped/));
-        expect(debug).toHaveBeenCalledTimes(1);
-        const context = `materialize ${storeIdentityFor(hashStorePath(cwd))}`;
-        expect(deferredVacuumPasses()).toEqual([{ context, passes: 2 }]);
+        expect(debug).not.toHaveBeenCalled();
+        expect(deferredVacuumPasses()).toEqual([]);
 
         const db = new DatabaseSync(hashStorePath(cwd));
         try {
@@ -520,6 +524,78 @@ describe("vacuum — interaction with lineage, leases and the tools", () => {
         expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("soft overflow"));
       } finally {
         warn.mockRestore();
+        db.close();
+      }
+    });
+  });
+});
+
+const BULK_LINES = 2_000_000;
+
+function snapshotCount(db: DatabaseSync): number {
+  return count(db, "SELECT COUNT(*) AS count FROM file_snapshots");
+}
+
+/** Store lineage bytes at the vacuum's own price, so the budget assertions cannot drift. */
+function snapshotBytes(db: DatabaseSync): number {
+  const lines = count(db, "SELECT COALESCE(SUM(line_count), 0) AS count FROM file_snapshots");
+  return lines * VACUUM_LINEAGE_BYTES_PER_LINE;
+}
+
+/** Two synthetic committed rows that together put an otherwise-empty store over the budget. */
+function seedOverBudget(db: DatabaseSync, cwd: string, tag: string): void {
+  const createdAt = Date.now() + 60_000;
+  insertSnapshot(db, join(cwd, `bulk-${tag}-a.ts`), `${tag}:a`, BULK_LINES, createdAt);
+  insertSnapshot(db, join(cwd, `bulk-${tag}-b.ts`), `${tag}:b`, BULK_LINES, createdAt + 1);
+}
+
+describe("retention is owed only by a fresh commit", () => {
+  it("adopting an already-committed snapshot leaves an over-budget store untouched", async () => {
+    await withTempFile("cell29.txt", DISK_CONTENT, async ({ cwd, path }) => {
+      const store = await storeFace(cwd);
+      const hashes = await lineHashes(DISK_CONTENT, path);
+      store.commitSnapshot({ path, content: DISK_CONTENT, hashes: [...hashes] });
+      const db = new DatabaseSync(hashStorePath(cwd));
+      try {
+        seedOverBudget(db, cwd, "c29");
+        const rowsBefore = snapshotCount(db);
+        const bytesBefore = snapshotBytes(db);
+        expect(bytesBefore).toBeGreaterThan(VACUUM_GLOBAL_BUDGET_BYTES);
+
+        store.commitSnapshot({ path, content: DISK_CONTENT, hashes: [...hashes] });
+
+        expect(snapshotCount(db)).toBe(rowsBefore);
+        expect(snapshotBytes(db)).toBe(bytesBefore);
+        expect(snapshotBytes(db)).toBeGreaterThan(VACUUM_GLOBAL_BUDGET_BYTES);
+      } finally {
+        db.close();
+      }
+    });
+  });
+
+  it("a fresh commit sweeps the over-budget store back under budget and keeps its own row", async () => {
+    await withTempFile("cell30.txt", DISK_CONTENT, async ({ cwd, path }) => {
+      const store = await storeFace(cwd);
+      const hashes = await lineHashes(DISK_CONTENT, path);
+      store.commitSnapshot({ path, content: DISK_CONTENT, hashes: [...hashes] });
+      const db = new DatabaseSync(hashStorePath(cwd));
+      try {
+        seedOverBudget(db, cwd, "c30");
+        expect(snapshotBytes(db)).toBeGreaterThan(VACUUM_GLOBAL_BUDGET_BYTES);
+
+        const fresh = "delta\necho\nfoxtrot";
+        store.commitSnapshot({ path, content: fresh, hashes: await lineHashes(fresh, path) });
+
+        expect(snapshotBytes(db)).toBeLessThanOrEqual(VACUUM_GLOBAL_BUDGET_BYTES);
+        expect(
+          count(
+            db,
+            "SELECT COUNT(*) AS count FROM file_snapshots WHERE path = ? AND snapshot_hash = ?",
+            path,
+            snapshotHashFor(fresh),
+          ),
+        ).toBe(1);
+      } finally {
         db.close();
       }
     });

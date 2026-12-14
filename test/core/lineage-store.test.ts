@@ -440,6 +440,35 @@ describe("lineage-store — adopt refreshes anchors, never identity", () => {
   });
 });
 
+describe("lineage-store — the commit insert flag", () => {
+  it("reports an insert for a fresh snapshot and adoption for its re-commit", () => {
+    const { lineage } = open();
+    const content = "alpha\nbeta";
+    const hashes = ["A0", "A1"];
+    const first = lineage.commitSnapshot({ path: "/f.ts", content, hashes });
+    const second = lineage.commitSnapshot({ path: "/f.ts", content, hashes });
+    expect({ first: first.inserted, second: second.inserted }).toEqual({
+      first: true,
+      second: false,
+    });
+    expect(second.snapshotId).toBe(first.snapshotId);
+  });
+
+  it("reports an insert when the repair arm re-materializes an unusable family", () => {
+    const { db, lineage } = open();
+    const content = "alpha\nbeta";
+    lineage.commitSnapshot({ path: "/f2.ts", content, hashes: ["A0", "A1"] });
+    db.exec("DELETE FROM line_lineage");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const repaired = lineage.commitSnapshot({ path: "/f2.ts", content, hashes: ["B0", "B1"] });
+    warn.mockRestore();
+    expect(repaired.inserted).toBe(true);
+    expect(lineage.lineageFor("/f2.ts", snapshotHashFor(content)).map((row) => row.anchor)).toEqual(
+      ["B0", "B1"],
+    );
+  });
+});
+
 describe("lineage-store — retirement on snapshot resolution", () => {
   it("leases absent from the resolved snapshot retire; survivors stay live", () => {
     const { lineage } = open();

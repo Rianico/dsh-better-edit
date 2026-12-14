@@ -46,6 +46,7 @@ import {
   snapshotHashFor,
   type LineageRow,
   type LineageStore,
+  type MaterializedSnapshot,
 } from "./snapshot-store/lineage-store.js";
 import { snapshotEpochKey } from "./snapshot-store/epoch.js";
 import { withTransaction } from "./snapshot-store/txn.js";
@@ -1084,14 +1085,11 @@ function makeDomainStore(
   lineageStore: LineageStore,
   db: DatabaseSync,
 ): InternalHashStore {
-  function vacuumAfterMaterialization(path: string, content: string | undefined): void {
-    if (content === undefined) return;
+  function vacuumAfterMaterialization(path: string, materialized: MaterializedSnapshot): void {
+    // Ref: docs/adr/0068-retention-runs-only-on-fresh-snapshot-commits.md — adoption adds no row, so only an insert owes the sweep.
+    if (!materialized.inserted) return;
     try {
-      const protectId = lineageStore.snapshotIdFor(path, snapshotHashFor(content));
-      const result = runVacuumSnapshots(
-        db,
-        protectId === undefined ? {} : { protectSnapshotIds: [protectId] },
-      );
+      const result = runVacuumSnapshots(db, { protectSnapshotIds: [materialized.snapshotId] });
       reportVacuum(result, `materialize ${storeIdentityFor(storePath)}`);
     } catch (error) {
       emitPluginNotice(
@@ -1184,12 +1182,13 @@ function makeDomainStore(
           "upsertSnapshot requires content: the legacy snapshots shell is not written by v7",
         );
       }
-      lineageStore.commitSnapshot({ path, content, hashes });
-      vacuumAfterMaterialization(path, content);
+      const materialized = lineageStore.commitSnapshot({ path, content, hashes });
+      vacuumAfterMaterialization(path, materialized);
     },
     commitSnapshot(input) {
-      lineageStore.commitSnapshot(input);
-      vacuumAfterMaterialization(input.path, input.content);
+      const materialized = lineageStore.commitSnapshot(input);
+      vacuumAfterMaterialization(input.path, materialized);
+      return materialized;
     },
     lineageFor(path, snapshotHash) {
       return lineageStore.lineageFor(path, snapshotHash);

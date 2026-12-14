@@ -552,6 +552,33 @@ Cursor UNCHANGED (`0b1934c`).
 
 Cursor UNCHANGED (`0b1934c`).
 
+## Targeted port 2026-12-13 — `store-vacuum` (#361): upstream `pi-better-edit@80bc8d2`
+
+**Basis.** Upstream `80bc8d2` (`perf(store): cut read/edit retention and identity costs`, PR #166)
+and its ADR-0042 (`docs/adr/0042-retention-runs-only-on-fresh-snapshot-commits.md`, archived to
+`docs/.archive_adrs/` by `2bd8b35`). Only the retention half of that squash is in scope: the same
+commit also carries stat-identity adoption (ADR-0043), the pairing trim (ADR-0044), the hard lease
+TTL with janitor GC (ADR-0045) and compaction (ADR-0046), which stay separate ports. The market
+cursor stays `0b1934c` because this is a targeted port.
+
+**Per-artifact verdicts.**
+
+| Upstream artifact                                        | Verdict  | Host result                                                                                                                                |
+| -------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| ADR-0042 retention runs only on a fresh commit           | ADAPTED  | `commitSnapshot` returns `MaterializedSnapshot { snapshotId, inserted }`; `vacuumAfterMaterialization` sweeps only on an insert (ADR-0068) |
+| covering `idx_leases_file_snapshot` lease pin index      | ADOPTED  | same tuple in `ensureLineageTables`, idempotent on every open; `HASH_STORE_VERSION` 12 → 13                                                |
+| `materializeSnapshot` / `materializeBatch` trigger split | ADAPTED  | one trigger: downstream has no batch materializer, `session-view` calls `commitSnapshot` per file                                          |
+| ADR-0043 stat-identity adoption                          | DECLINED | not part of #361; left to its own port against the upstream cursor                                                                         |
+| ADR-0044 pairing trims the unchanged boundary            | DECLINED | same                                                                                                                                       |
+| ADR-0045 hard 7-day TTL + janitor lease GC               | DECLINED | the janitor lifecycle GC is #362; TTL semantics here are unchanged                                                                         |
+| ADR-0046 compaction after the maintenance sweep          | DECLINED | no compaction owner here                                                                                                                   |
+| `scripts/bench-*.ts` / `.mjs` for retention and lease GC | DECLINED | no benchmark harness in this repo; ADR-0068 states the mechanism without measured numbers                                                  |
+
+**Gate.** `pnpm run verify && pnpm run build` exit 0; `python3 scripts/changelog-gate.py ledger`
+run in-lane (the ledger entry stays unattributed; `pr-land` stamps `(#PR)`).
+
+Cursor UNCHANGED (`0b1934c`).
+
 ## Checkpoint history & targeted-port ledger (archived from `AGENTS.md`)
 
 Moved out of `AGENTS.md` on 2026-12-03 so turn-0 context stays lean; `AGENTS.md` keeps the live cursor SHA (`0b1934ccd39dbabcb97ea9957e84b08d730391e7`) and sync procedure, while this section preserves every prior checkpoint and targeted port verbatim.
@@ -568,8 +595,8 @@ Moved out of `AGENTS.md` on 2026-12-03 so turn-0 context stays lean; `AGENTS.md`
 
 ### Targeted ports outside cursor `0b1934c` (newest first)
 
+- **2026-12-13 (`store-vacuum`, #361)**: upstream `80bc8d2` (PR #166, ADR-0042) — retention runs only on fresh snapshot commits; covering lease pin index (`HASH_STORE_VERSION = 13`, ADR-0068).
 - **2026-12-13 (`codepoints`, spec #355)**: upstream `abc732f5` (PR #234) — edit-path invisible-codepoint disclosure: frozen classifier derived from the trim-only canon, caret sub-rows on both diff surfaces, muted card chrome with honest decline (ADR-0067).
-
 - **2026-12-10 (`ast-outline`, #336–#340)**: upstream `13b8496` (ADR-0065) — selection-range note, outline mode, pinned lazy grammars, and the outline fold gate (`HASH_STORE_VERSION = 12`, ADR-0065).
 - **2026-12-01 (`undo155`, #254–#258)**: upstream `b676aa7` (PR #370) — session-scoped, content-versioned undo (`HASH_STORE_VERSION = 10`, ADR-0060).
 - **2026-11-28 (`anchor4`, #240–#243)**: upstream `e23af4a0` + `f58a7483` (PR #49) — 4-char digit-reserved anchors seeded by `xxh32(canonicalAbsolutePath)`, `ANCHOR_GENERATION = 3` (ADR-0058).
