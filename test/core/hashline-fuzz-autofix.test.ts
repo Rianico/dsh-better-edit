@@ -2,8 +2,13 @@ import { describe, expect, it } from "vitest";
 import { applyEdit, lineHashes, resEdit, canon } from "../../src/hashline/index.js";
 import { splitLines } from "../../src/utils.js";
 import { useTestHome, expectedEditContent } from "../support/fixtures.js";
+import { soakCount, soakTimeout } from "../support/soak.js";
 
 const home = useTestHome();
+
+const FUZZ_EDITS = soakCount(1500, 150);
+const FUZZ_CHAINS = soakCount(100, 16);
+const FUZZ_MIN_NOOPS = Math.max(1, Math.floor((20 * FUZZ_EDITS) / 1500));
 
 const VOCAB = [
   "",
@@ -152,44 +157,52 @@ async function runStep(
 }
 
 describe("fuzz: boundary-dup autocorrection with hash stability", () => {
-  it("applies 1500 random edits with boundary dups and keeps mapping invariants", async () => {
-    let autofixed = 0;
-    let noop = 0;
-    for (let iter = 0; iter < 1500; iter++) {
-      const rnd = mulberry32(iter * 32452843 + 5);
-      const path = `${home.testPath}-fuzz-${iter}`;
-      const content = randContent(rnd);
-      const hashes = await lineHashes(content, path);
-      const state = await runStep(content, hashes, path, rnd);
-      if (!state) continue;
-      if (state.autofixed) autofixed++;
-      if (state.noop) noop++;
-    }
-    expect(autofixed).toBe(0);
-    expect(noop).toBeGreaterThan(20);
-  }, 120_000);
-
-  it("keeps mapping invariants across chained random edits with boundary dups", async () => {
-    let autofixed = 0;
-    for (let iter = 0; iter < 100; iter++) {
-      const rnd = mulberry32(iter * 15485867 + 11);
-      const path = `${home.testPath}-chain-${iter}`;
-      let content = randContent(rnd);
-      let hashes = await lineHashes(content, path);
-      let edited = 0;
-      for (let step = 0; step < 8 && edited < 6; step++) {
+  it(
+    `applies ${FUZZ_EDITS} random edits with boundary dups and keeps mapping invariants`,
+    async () => {
+      let autofixed = 0;
+      let noop = 0;
+      for (let iter = 0; iter < FUZZ_EDITS; iter++) {
+        const rnd = mulberry32(iter * 32452843 + 5);
+        const path = `${home.testPath}-fuzz-${iter}`;
+        const content = randContent(rnd);
+        const hashes = await lineHashes(content, path);
         const state = await runStep(content, hashes, path, rnd);
         if (!state) continue;
         if (state.autofixed) autofixed++;
-        if (state.content !== content) edited++;
-        content = state.content;
-        hashes = state.hashes;
+        if (state.noop) noop++;
       }
-      if (edited >= 2) {
-        const reloaded = await lineHashes(content, path);
-        expect(reloaded).toEqual(hashes);
+      expect(autofixed).toBe(0);
+      expect(noop).toBeGreaterThan(FUZZ_MIN_NOOPS);
+    },
+    soakTimeout(900_000, 120_000),
+  );
+
+  it(
+    "keeps mapping invariants across chained random edits with boundary dups",
+    async () => {
+      let autofixed = 0;
+      for (let iter = 0; iter < FUZZ_CHAINS; iter++) {
+        const rnd = mulberry32(iter * 15485867 + 11);
+        const path = `${home.testPath}-chain-${iter}`;
+        let content = randContent(rnd);
+        let hashes = await lineHashes(content, path);
+        let edited = 0;
+        for (let step = 0; step < 8 && edited < 6; step++) {
+          const state = await runStep(content, hashes, path, rnd);
+          if (!state) continue;
+          if (state.autofixed) autofixed++;
+          if (state.content !== content) edited++;
+          content = state.content;
+          hashes = state.hashes;
+        }
+        if (edited >= 2) {
+          const reloaded = await lineHashes(content, path);
+          expect(reloaded).toEqual(hashes);
+        }
       }
-    }
-    expect(autofixed).toBe(0);
-  }, 120_000);
+      expect(autofixed).toBe(0);
+    },
+    soakTimeout(900_000, 120_000),
+  );
 });

@@ -61,6 +61,7 @@
     "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:soak": "vitest run --config vitest.soak.config.ts",
     "prepublishOnly": "npm run typecheck && npm test && node scripts/assert-tagged.mjs",
     "benchmark": "node benchmark/run.mjs",
     "lint": "oxlint .",

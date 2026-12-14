@@ -1,48 +1,60 @@
 import { describe, expect, it } from "vitest";
 import { lineHashes, lineHashesPure, HASH_SPACE } from "../../src/hashline/index.js";
 import { useTestHome } from "../support/fixtures.js";
+import { soakCount } from "../support/soak.js";
 
 const home = useTestHome();
 
+const BIG = soakCount(10_000, 2_000);
+const UNIQUE = soakCount(50_000, 10_000);
+const PURE_100K = soakCount(100_000, 20_000);
+const BRACES = soakCount(20_000, 4_000);
+const STORE_DUP = soakCount(1_000, 200);
+const PREFIX = soakCount(1_000, 200);
+const HALF = soakCount(5_000, 1_000);
+const REINSERT = soakCount(3_000, 600);
+const COLLISION = soakCount(200_000, 40_000);
+
 describe("large file stress tests — store path", () => {
-  it("handles 10,000 identical lines via store with unique hashes", async () => {
+  it(`handles ${BIG} identical lines via store with unique hashes`, async () => {
     const line = "}";
-    const content = Array.from({ length: 10_000 }, () => line).join("\n");
+    const content = Array.from({ length: BIG }, () => line).join("\n");
     const start = performance.now();
     const hashes = await lineHashes(content, home.testPath);
     const elapsed = performance.now() - start;
 
-    expect(hashes).toHaveLength(10_000);
+    expect(hashes).toHaveLength(BIG);
     const unique = new Set(hashes);
-    expect(unique.size).toBe(10_000);
+    expect(unique.size).toBe(BIG);
     expect(elapsed).toBeLessThan(60_000);
   }, 120_000);
 
-  it("handles 50,000 unique lines via store without timeout", async () => {
-    const content = Array.from({ length: 50_000 }, (_, i) => `line${i}`).join("\n");
+  it(`handles ${UNIQUE} unique lines via store without timeout`, async () => {
+    const content = Array.from({ length: UNIQUE }, (_, i) => `line${i}`).join("\n");
     const start = performance.now();
     const hashes = await lineHashes(content, home.testPath);
     const elapsed = performance.now() - start;
 
-    expect(hashes).toHaveLength(50_000);
+    expect(hashes).toHaveLength(UNIQUE);
     const unique = new Set(hashes);
-    expect(unique.size).toBe(50_000);
+    expect(unique.size).toBe(UNIQUE);
     expect(elapsed).toBeLessThan(60_000);
   }, 120_000);
 
   it("cache hit returns identical hashes for repeated content", async () => {
-    const content = Array.from({ length: 10_000 }, (_, i) => `line${i}`).join("\n");
+    const content = Array.from({ length: BIG }, (_, i) => `line${i}`).join("\n");
     const first = await lineHashes(content, home.testPath);
     const second = await lineHashes(content, home.testPath);
     expect(second).toEqual(first);
   }, 60_000);
 
-  it("preserves hashes for unchanged lines in a 10,000-line file after small edit", async () => {
-    const oldContent = Array.from({ length: 10_000 }, (_, i) => `line${i}`).join("\n");
+  it(`preserves hashes for unchanged lines in a ${BIG}-line file after small edit`, async () => {
+    const oldContent = Array.from({ length: BIG }, (_, i) => `line${i}`).join("\n");
     const oldHashes = await lineHashes(oldContent, home.testPath);
 
     const lines = oldContent.split("\n");
-    lines[5000] = "MODIFIED";
+    const mid = Math.floor(BIG / 2);
+    lines[mid] = "MODIFIED";
     const newContent = lines.join("\n");
 
     const result = await lineHashes(newContent, home.testPath, {
@@ -50,18 +62,18 @@ describe("large file stress tests — store path", () => {
       hashes: oldHashes,
     });
 
-    expect(result).toHaveLength(10_000);
+    expect(result).toHaveLength(BIG);
     expect(result[0]).toBe(oldHashes[0]);
-    expect(result[4999]).toBe(oldHashes[4999]);
-    expect(result[5001]).toBe(oldHashes[5001]);
-    expect(result[5000]).not.toBe(oldHashes[5000]);
+    expect(result[mid - 1]).toBe(oldHashes[mid - 1]);
+    expect(result[mid + 1]).toBe(oldHashes[mid + 1]);
+    expect(result[mid]).not.toBe(oldHashes[mid]);
   }, 120_000);
 
-  it("preserves hashes when prepending 1,000 lines to a 10,000-line file", async () => {
-    const oldContent = Array.from({ length: 10_000 }, (_, i) => `line${i}`).join("\n");
+  it(`preserves hashes when prepending ${PREFIX} lines to a ${BIG}-line file`, async () => {
+    const oldContent = Array.from({ length: BIG }, (_, i) => `line${i}`).join("\n");
     const oldHashes = await lineHashes(oldContent, home.testPath);
 
-    const prefix = Array.from({ length: 1_000 }, (_, i) => `new${i}`).join("\n");
+    const prefix = Array.from({ length: PREFIX }, (_, i) => `new${i}`).join("\n");
     const newContent = prefix + "\n" + oldContent;
 
     const result = await lineHashes(newContent, home.testPath, {
@@ -69,17 +81,17 @@ describe("large file stress tests — store path", () => {
       hashes: oldHashes,
     });
 
-    expect(result).toHaveLength(11_000);
-    for (let i = 0; i < 10_000; i++) {
-      expect(result[i + 1_000]).toBe(oldHashes[i]);
+    expect(result).toHaveLength(BIG + PREFIX);
+    for (let i = 0; i < BIG; i++) {
+      expect(result[i + PREFIX]).toBe(oldHashes[i]);
     }
   }, 120_000);
 
-  it("preserves hashes when appending 1,000 lines to a 10,000-line file", async () => {
-    const oldContent = Array.from({ length: 10_000 }, (_, i) => `line${i}`).join("\n");
+  it(`preserves hashes when appending ${PREFIX} lines to a ${BIG}-line file`, async () => {
+    const oldContent = Array.from({ length: BIG }, (_, i) => `line${i}`).join("\n");
     const oldHashes = await lineHashes(oldContent, home.testPath);
 
-    const suffix = Array.from({ length: 1_000 }, (_, i) => `new${i}`).join("\n");
+    const suffix = Array.from({ length: PREFIX }, (_, i) => `new${i}`).join("\n");
     const newContent = oldContent + "\n" + suffix;
 
     const result = await lineHashes(newContent, home.testPath, {
@@ -87,59 +99,59 @@ describe("large file stress tests — store path", () => {
       hashes: oldHashes,
     });
 
-    expect(result).toHaveLength(11_000);
-    for (let i = 0; i < 10_000; i++) {
+    expect(result).toHaveLength(BIG + PREFIX);
+    for (let i = 0; i < BIG; i++) {
       expect(result[i]).toBe(oldHashes[i]);
     }
   }, 120_000);
 });
 
 describe("large file stress tests — pure path (no store)", () => {
-  it("handles 100,000 unique lines without timeout", () => {
-    const content = Array.from({ length: 100_000 }, (_, i) => `line${i}`).join("\n");
+  it(`handles ${PURE_100K} unique lines without timeout`, () => {
+    const content = Array.from({ length: PURE_100K }, (_, i) => `line${i}`).join("\n");
     const start = performance.now();
     const hashes = lineHashesPure(content);
     const elapsed = performance.now() - start;
 
-    expect(hashes).toHaveLength(100_000);
+    expect(hashes).toHaveLength(PURE_100K);
     const unique = new Set(hashes);
-    expect(unique.size).toBe(100_000);
+    expect(unique.size).toBe(PURE_100K);
     expect(elapsed).toBeLessThan(60_000);
   }, 120_000);
 
-  it("handles 20,000 identical closing braces", () => {
-    const content = Array.from({ length: 20_000 }, () => "}").join("\n");
+  it(`handles ${BRACES} identical closing braces`, () => {
+    const content = Array.from({ length: BRACES }, () => "}").join("\n");
     const start = performance.now();
     const hashes = lineHashesPure(content);
     const elapsed = performance.now() - start;
 
-    expect(hashes).toHaveLength(20_000);
+    expect(hashes).toHaveLength(BRACES);
     const unique = new Set(hashes);
-    expect(unique.size).toBe(20_000);
+    expect(unique.size).toBe(BRACES);
     expect(elapsed).toBeLessThan(60_000);
   }, 120_000);
 });
 
 describe("hash collision stress tests", () => {
-  it("assigns unique hashes to 1,000 identical lines via store", async () => {
-    const content = Array.from({ length: 1_000 }, () => "same").join("\n");
+  it(`assigns unique hashes to ${STORE_DUP} identical lines via store`, async () => {
+    const content = Array.from({ length: STORE_DUP }, () => "same").join("\n");
     const hashes = await lineHashes(content, home.testPath);
     const unique = new Set(hashes);
-    expect(unique.size).toBe(1_000);
+    expect(unique.size).toBe(STORE_DUP);
   }, 60_000);
 
-  it("assigns unique hashes to 10,000 identical lines (pure)", () => {
-    const content = Array.from({ length: 10_000 }, () => "same").join("\n");
+  it(`assigns unique hashes to ${BIG} identical lines (pure)`, () => {
+    const content = Array.from({ length: BIG }, () => "same").join("\n");
     const hashes = lineHashesPure(content);
     const unique = new Set(hashes);
-    expect(unique.size).toBe(10_000);
+    expect(unique.size).toBe(BIG);
   }, 60_000);
 
-  it("correctly maps hashes for 10,000 identical lines with selective removal", async () => {
-    const oldContent = Array.from({ length: 10_000 }, () => "same").join("\n");
+  it(`correctly maps hashes for ${BIG} identical lines with selective removal`, async () => {
+    const oldContent = Array.from({ length: BIG }, () => "same").join("\n");
     const oldHashes = lineHashesPure(oldContent);
 
-    const newContent = Array.from({ length: 5_000 }, () => "same").join("\n");
+    const newContent = Array.from({ length: HALF }, () => "same").join("\n");
     const removedHashes = new Set(oldHashes.filter((_, i) => i % 2 === 0));
 
     const result = await lineHashes(newContent, home.testPath, {
@@ -148,7 +160,7 @@ describe("hash collision stress tests", () => {
       removedHashes,
     });
 
-    expect(result).toHaveLength(5_000);
+    expect(result).toHaveLength(HALF);
     for (const hash of result) {
       expect(removedHashes.has(hash)).toBe(false);
     }
@@ -167,15 +179,15 @@ describe("hash collision stress tests", () => {
     expect(unique.size).toBe(100);
   }, 60_000);
 
-  it("near-capacity collision: 200,000 identical lines (pure)", () => {
-    const content = Array.from({ length: 200_000 }, () => "x").join("\n");
+  it(`near-capacity collision: ${COLLISION} identical lines (pure)`, () => {
+    const content = Array.from({ length: COLLISION }, () => "x").join("\n");
     const start = performance.now();
     const hashes = lineHashesPure(content);
     const elapsed = performance.now() - start;
 
-    expect(hashes).toHaveLength(200_000);
+    expect(hashes).toHaveLength(COLLISION);
     const unique = new Set(hashes);
-    expect(unique.size).toBe(200_000);
+    expect(unique.size).toBe(COLLISION);
     expect(elapsed).toBeLessThan(120_000);
   }, 300_000);
 
@@ -189,12 +201,12 @@ describe("hash collision stress tests", () => {
 });
 
 describe("mapStableHashes — large file stress", () => {
-  it("handles 10,000 identical lines with interleaved insert/delete/modify", async () => {
-    const oldContent = Array.from({ length: 10_000 }, () => "same").join("\n");
+  it(`handles ${BIG} identical lines with interleaved insert/delete/modify`, async () => {
+    const oldContent = Array.from({ length: BIG }, () => "same").join("\n");
     const oldHashes = lineHashesPure(oldContent);
 
     const newLines: string[] = [];
-    for (let i = 0; i < 10_000; i++) {
+    for (let i = 0; i < BIG; i++) {
       if (i % 5 === 0) {
         newLines.push("INSERTED");
       } else if (i % 5 === 1) {
@@ -217,12 +229,12 @@ describe("mapStableHashes — large file stress", () => {
     expect(unique.size).toBe(result.length);
   }, 120_000);
 
-  it("handles 5,000 identical lines with removedHashes covering half the space", async () => {
-    const oldContent = Array.from({ length: 5_000 }, () => "dup").join("\n");
+  it(`handles ${HALF} identical lines with removedHashes covering half the space`, async () => {
+    const oldContent = Array.from({ length: HALF }, () => "dup").join("\n");
     const oldHashes = lineHashesPure(oldContent);
 
-    const removedHashes = new Set(oldHashes.filter((_, i) => i < 2_500));
-    const newContent = Array.from({ length: 3_000 }, () => "dup").join("\n");
+    const removedHashes = new Set(oldHashes.filter((_, i) => i < Math.floor(HALF / 2)));
+    const newContent = Array.from({ length: REINSERT }, () => "dup").join("\n");
 
     const result = await lineHashes(newContent, home.testPath, {
       content: oldContent,
@@ -230,19 +242,19 @@ describe("mapStableHashes — large file stress", () => {
       removedHashes,
     });
 
-    expect(result).toHaveLength(3_000);
+    expect(result).toHaveLength(REINSERT);
     const survivors = result.filter((hash) => !removedHashes.has(hash));
     const reinserted = result.filter((hash) => removedHashes.has(hash));
-    expect(survivors).toHaveLength(3_000);
+    expect(survivors).toHaveLength(REINSERT);
     expect(reinserted).toHaveLength(0);
-    expect(new Set(result).size).toBe(3_000);
+    expect(new Set(result).size).toBe(REINSERT);
   }, 120_000);
 
   it("does not degrade when every candidate is removed (regression)", async () => {
-    const oldContent = Array.from({ length: 100_000 }, () => "dup").join("\n");
+    const oldContent = Array.from({ length: PURE_100K }, () => "dup").join("\n");
     const oldHashes = lineHashesPure(oldContent);
     const removedHashes = new Set(oldHashes);
-    const newContent = Array.from({ length: 100_000 }, () => "dup").join("\n");
+    const newContent = Array.from({ length: PURE_100K }, () => "dup").join("\n");
     const start = performance.now();
     const result = await lineHashes(newContent, home.testPath, {
       content: oldContent,

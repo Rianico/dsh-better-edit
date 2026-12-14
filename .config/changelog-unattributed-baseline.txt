@@ -1,4 +1,2 @@
 # Legacy unattributed baseline
-# One in-lane entry is recorded here until the landing PR stamps its (#N);
-# comment lines are skipped by read_baseline; every non-comment line is the
-# exact bytes of entry_identity (gate:82-90), written via --update-baseline.
+**test:** split the four size-bound soak files into a dedicated `test:soak` lane at full counts, while the default suite runs the same files, seeds and invariants at reduced counts selected by a `DSH_SOAK_FULL`/`DSH_SOAK_ITERS` seam, so the store-bound fuzz file stays inside its budget at default worker load (ADR-0069).
