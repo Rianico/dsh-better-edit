@@ -61,6 +61,13 @@ interface CanonicalResolution {
 
 const canonicalPathMemo = new Map<string, CanonicalPathMemoEntry>();
 
+let testAsyncOptions: CanonicalAsyncOptions | undefined;
+
+/** Test-only seam: production never sets it, so the default adapters and clock stay untouched. */
+export function setCanonicalPathMemoOptionsForTests(options?: CanonicalAsyncOptions): void {
+  testAsyncOptions = options;
+}
+
 function statIdentity(stats: CanonicalStatRead): CanonicalPathIdentity {
   const type = stats.isFile()
     ? "file"
@@ -207,8 +214,8 @@ export async function canonicalAsync(
   inputPath: string,
   options?: CanonicalAsyncOptions,
 ): Promise<string> {
-  const fs = options?.fs ?? defaultAsyncFs;
-  const now = options?.now ?? Date.now;
+  const fs = options?.fs ?? testAsyncOptions?.fs ?? defaultAsyncFs;
+  const now = options?.now ?? testAsyncOptions?.now ?? Date.now;
   const absolutePath = resolvePath(inputPath);
   const cached = canonicalPathMemo.get(absolutePath);
   if (cached !== undefined) {
