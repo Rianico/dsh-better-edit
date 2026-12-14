@@ -20,6 +20,8 @@ All notable changes to this project will be documented in this file.
 * **undo:** cap the revert diff with the edit card's budget (400 lines / 80 KiB) and append the same truncation hint, so a large `undo_last_edit` answer can no longer spend its whole response on diff rows it could name; the file is restored either way and a short diff is byte-identical to before. (#366)
 
 ### Documentation
+* **adr:** revise ADR-0069 after review — memoize `canonicalAsync` only (`canonicalSync` excluded because its callers own store identity), name the two retargets a one-`lstat` hit cannot see with the TTL as their bound, and replace the false fail-closed claim with what verification actually does (a stale window coerces a coherent older anchor space; only a seed transition refuses).
+
 
 * **divergence:** record D-37 in the divergence register — the model-facing diff cap exists here and not upstream — and file the upstream report as pi-better-edit#390, naming the shared-seam decision rather than the symptom. (#368)
 * **adr:** record ADR-0069, which proposes memoizing the canonical path with a device/inode validated hit — one `lstat` instead of one per path segment, with a stale entry costing a fail-closed `E_STALE_ANCHOR` rather than a wrong write — and refresh the register's ADR numbering pin to `0001..0069`. (#369)
