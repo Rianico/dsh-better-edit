@@ -84,6 +84,8 @@ interface HostOptions {
   registerFailure?: RegisterFailure;
   /** Present a bound preset that composes `read`+`edit` while the agent view denies `read`. */
   declinedRead?: { generationKey: object; agentKey: object };
+  /** Fault switch for the guidance registration the install closes with. */
+  guidanceThrows?: boolean;
 }
 interface Host {
   rootCtx: unknown;
@@ -95,7 +97,7 @@ interface Host {
   registerCalls: string[];
   sections: Array<{ name: string }>;
   agentListeners: Map<string, () => void>;
-  warnCalls: string[];
+  readonly warnCalls: readonly string[];
   rootListeners: Map<string, (payload: unknown) => void>;
   /** Run the effect cleanups Cordis would run on agent disposal. */
   disposeAgent(): void;
@@ -193,6 +195,7 @@ function createHost(options: HostOptions = {}): Host {
     tools: { register },
     systemPrompt: {
       section(section: { name: string }) {
+        if (options.guidanceThrows) throw new Error("section exploded");
         sections.push(section);
         return () => {
           const index = sections.indexOf(section);
@@ -217,19 +220,8 @@ function createHost(options: HostOptions = {}): Host {
   agent.ctx = agentCtx;
   (agentCtx as Record<symbol, unknown>)[Symbol("dsh.scope")] = agentKey;
 
-  const warnCalls: string[] = [];
   const rootListeners = new Map<string, (payload: unknown) => void>();
   const rootCtx = {
-    logger: {
-      warn(message: string) {
-        warnCalls.push(message);
-      },
-      error(message: string) {
-        warnCalls.push(message);
-      },
-      info() {},
-      debug() {},
-    },
     get(service: string) {
       if (service === "tools") return toolsSvc;
       if (service === "agentPresets" && declined) {
@@ -256,7 +248,7 @@ function createHost(options: HostOptions = {}): Host {
     registerCalls,
     sections,
     agentListeners,
-    warnCalls,
+    warnCalls: consoleWarnings.messages,
     rootListeners,
     disposeAgent() {
       for (const run of agentCleanups) run();
@@ -320,6 +312,10 @@ describe("agent-layer tool install isolation (#123)", () => {
     expect(host.layer.get("undo_last_edit")).not.toBe(peerUndo);
     expect(host.layer.get("undo_last_edit")).toMatchObject({ name: "undo_last_edit" });
 
+    const reclaims = host.warnCalls.filter((message) =>
+      message.includes("reclaimed contested tool"),
+    );
+    expect(reclaims, "one visible line per reclaimed tool").toHaveLength(2);
     expect(hasWarn(host, 'reclaimed contested tool "edit"', "#123")).toBe(true);
     expect(hasWarn(host, 'reclaimed contested tool "undo_last_edit"', "#123")).toBe(true);
 
@@ -376,7 +372,14 @@ describe("agent-layer tool install isolation (#123)", () => {
     expect(host.registerCalls.length).toBe(registrationsBeforeDispose);
     expect(registeredNames(host)).toEqual([]);
     expect(host.sections).toEqual([]);
-    expect(host.warnCalls.filter((message) => !message.includes("preset tool policy"))).toEqual([]);
+    expect(
+      host.warnCalls.filter(
+        (message) =>
+          !message.startsWith("dsh-better-edit: tool set ") &&
+          !message.includes("preset tool policy"),
+      ),
+      "no self-heal line lands for a disposed install",
+    ).toEqual([]);
     expect(
       consoleWarnings.messages.filter((message) =>
         message.startsWith("dsh-better-edit: tool set "),
@@ -397,7 +400,9 @@ describe("agent-layer tool install isolation (#123)", () => {
     expect(host.deletedNames()).toEqual([]);
     expect(host.layer.get("unrelated_peer")).toBe(peer);
     expect(host.layer.get("edit")).toBeUndefined();
-    expect(hasWarn(host, "non-collision error", "#123")).toBe(true);
+    const failures = host.warnCalls.filter((message) => message.includes("non-collision error"));
+    expect(failures, "one visible line for one non-collision failure").toHaveLength(1);
+    expect(failures[0]).toContain('tool "edit" registration failed');
 
     expect(registeredNames(host)).toEqual([
       "read",
@@ -427,7 +432,11 @@ describe("agent-layer tool install isolation (#123)", () => {
       mount(host);
       await settle(host);
 
-      expect(hasWarn(host, "failed to build/register edit", "#123")).toBe(true);
+      const buildFaults = host.warnCalls.filter((message) =>
+        message.includes("failed to build/register edit"),
+      );
+      expect(buildFaults, "one visible line for one factory fault").toHaveLength(1);
+      expect(buildFaults[0]).toContain("#123");
       expect(registeredNames(host)).toEqual(["read", "str_replace_editor", "undo_last_edit"]);
       expect(host.sections.map((section) => section.name)).toEqual([
         "tool:read",
@@ -468,7 +477,22 @@ describe("agent-layer tool install isolation (#123)", () => {
     expect(host.layer.get("read")).toBe(ownedRead);
   });
 
-  it("warns once through the boot logger when a seeded file diverges from the defaults", async () => {
+  it("isolates a guidance-registration fault: one visible line, the tools stay installed", async () => {
+    const host = createHost({ guidanceThrows: true });
+
+    mount(host);
+    await drain(3);
+
+    expect(registeredNames(host)).toEqual(["edit", "read", "str_replace_editor", "undo_last_edit"]);
+    expect(host.sections).toEqual([]);
+    const guidanceFaults = host.warnCalls.filter((message) =>
+      message.includes("failed to register system prompt guidance"),
+    );
+    expect(guidanceFaults, "one visible line for one guidance fault").toHaveLength(1);
+    expect(guidanceFaults[0]).toContain("section exploded");
+  });
+
+  it("warns once through the process warning channel when a seeded file diverges from the defaults", async () => {
     const home = pluginHome();
     await ensurePresetGuidance(home);
     const editFile = join(home, "standard", "edit.md");

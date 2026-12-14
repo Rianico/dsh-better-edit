@@ -24,6 +24,7 @@ import {
   isEncodingMigrationConsent,
   parseEnvEncodingMigrationConsent,
 } from "./encoding-consent.js";
+import { emitPluginNotice } from "./notice-channel.js";
 
 /** Environment override for the `eol` setting; must match the resolver's rung. */
 export const EOL_ENV_VAR = "DSH_BETTER_EDIT_EOL";
@@ -216,7 +217,7 @@ export async function ensureDefaultConfig(homeDir?: string): Promise<void> {
     await writeFile(yamlPath, DEFAULT_CONFIG_YAML, { encoding: "utf-8", flag: "wx" });
   } catch (error: unknown) {
     if (errCode(error) === "EEXIST") return;
-    console.warn(
+    emitPluginNotice(
       `dsh-better-edit: failed to materialize default config at ${yamlPath}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
@@ -232,7 +233,7 @@ function fsAdapter(): Partial<StoreConfig> {
     if (parsed.storeDir !== undefined) {
       const norm = normalizeStoreDir(parsed.storeDir);
       if (norm === undefined) {
-        console.warn(
+        emitPluginNotice(
           `dsh-better-edit: storeDir "${parsed.storeDir}" illegal/malformed — not absolute after expand, fallback to central`,
         );
       } else {
@@ -244,7 +245,7 @@ function fsAdapter(): Partial<StoreConfig> {
     if (parsed.autoGitignore !== undefined) {
       const b = parseAutoGitIgnoreRaw(parsed.autoGitignore);
       if (b === undefined) {
-        console.warn(
+        emitPluginNotice(
           `dsh-better-edit: autoGitignore "${parsed.autoGitignore}" invalid — expected true|false, fallback to false`,
         );
       } else {
@@ -259,7 +260,7 @@ function fsAdapter(): Partial<StoreConfig> {
       if (res.success) {
         out.undo_ttl_s = n;
       } else {
-        console.warn(
+        emitPluginNotice(
           `dsh-better-edit: undo_ttl_s "${parsed.undo_ttl_s}" invalid — expected int -1 or >=0, fallback to 604800`,
         );
       }
@@ -288,11 +289,11 @@ function fsAdapter(): Partial<StoreConfig> {
           const res = z.number().int().min(1).safeParse(n);
           if (res.success) {
             out.storeMaxAgeS = n * 86400;
-            console.warn(
+            emitPluginNotice(
               `dsh-better-edit: ${rawSource} is deprecated — use storeMaxAgeS (seconds) instead; converted ${n} days -> ${n * 86400} seconds`,
             );
           } else {
-            console.warn(
+            emitPluginNotice(
               `dsh-better-edit: ${rawSource} "${rawMaxAge}" invalid — expected int >=1 (days)`,
             );
           }
@@ -301,12 +302,12 @@ function fsAdapter(): Partial<StoreConfig> {
           if (res.success) {
             out.storeMaxAgeS = n;
             if (rawSource !== "storeMaxAgeS") {
-              console.warn(
+              emitPluginNotice(
                 `dsh-better-edit: ${rawSource} is deprecated — use storeMaxAgeS instead`,
               );
             }
           } else {
-            console.warn(
+            emitPluginNotice(
               `dsh-better-edit: ${rawSource} "${rawMaxAge}" invalid — expected int >=1 (seconds)`,
             );
           }
@@ -317,7 +318,7 @@ function fsAdapter(): Partial<StoreConfig> {
     if (parsed.autoGuessEncoding !== undefined) {
       const b = parseAutoGitIgnoreRaw(parsed.autoGuessEncoding);
       if (b === undefined)
-        console.warn(
+        emitPluginNotice(
           `dsh-better-edit: autoGuessEncoding "${parsed.autoGuessEncoding}" invalid — expected true|false`,
         );
       else out.autoGuessEncoding = b;
@@ -325,7 +326,7 @@ function fsAdapter(): Partial<StoreConfig> {
     if (parsed.normalizeToUtf8 !== undefined) {
       const b = parseAutoGitIgnoreRaw(parsed.normalizeToUtf8);
       if (b === undefined)
-        console.warn(
+        emitPluginNotice(
           `dsh-better-edit: normalizeToUtf8 "${parsed.normalizeToUtf8}" invalid — expected true|false`,
         );
       else out.normalizeToUtf8 = b;
@@ -334,7 +335,7 @@ function fsAdapter(): Partial<StoreConfig> {
       if (isEncodingMigrationConsent(parsed.allowEncodingMigration)) {
         out.allowEncodingMigration = parsed.allowEncodingMigration;
       } else {
-        console.warn(
+        emitPluginNotice(
           `dsh-better-edit: allowEncodingMigration "${parsed.allowEncodingMigration}" invalid — expected refuse|utf8|utf8bom`,
         );
       }
@@ -342,7 +343,7 @@ function fsAdapter(): Partial<StoreConfig> {
     if (parsed.spanMode !== undefined) {
       const mode = parseSpanMode(parsed.spanMode);
       if (mode === undefined) {
-        console.warn(
+        emitPluginNotice(
           `dsh-better-edit: spanMode "${parsed.spanMode}" invalid — expected hint|strict, fallback to ${SPAN_MODE_DEFAULT}`,
         );
       } else {
@@ -352,7 +353,7 @@ function fsAdapter(): Partial<StoreConfig> {
     if (parsed.selectionRange !== undefined) {
       const enabled = parseSelectionRange(parsed.selectionRange);
       if (enabled === undefined) {
-        console.warn(
+        emitPluginNotice(
           `dsh-better-edit: selectionRange "${parsed.selectionRange}" invalid — expected true|false, fallback to ${SELECTION_RANGE_DEFAULT}`,
         );
       } else {
@@ -362,14 +363,16 @@ function fsAdapter(): Partial<StoreConfig> {
     if (parsed.supportedEncodings !== undefined) {
       const arr = parseSupportedEncodingsRaw(parsed.supportedEncodings);
       if (arr === undefined)
-        console.warn(`dsh-better-edit: supportedEncodings "${parsed.supportedEncodings}" invalid`);
+        emitPluginNotice(
+          `dsh-better-edit: supportedEncodings "${parsed.supportedEncodings}" invalid`,
+        );
       else out.supportedEncodings = arr;
     }
     if (parsed.eol !== undefined) {
       if (isEolSetting(parsed.eol)) {
         out.eol = parsed.eol;
       } else {
-        console.warn(
+        emitPluginNotice(
           `dsh-better-edit: eol "${parsed.eol}" invalid — expected AUTO|LF|CRLF|CR, fallback to AUTO`,
         );
       }
@@ -380,7 +383,7 @@ function fsAdapter(): Partial<StoreConfig> {
       if (res.success) {
         out.storeMaxTotalBytes = n;
       } else {
-        console.warn(
+        emitPluginNotice(
           `dsh-better-edit: storeMaxTotalBytes "${parsed.storeMaxTotalBytes}" invalid — expected int >=0`,
         );
       }
@@ -389,7 +392,7 @@ function fsAdapter(): Partial<StoreConfig> {
     return out;
   } catch (error: unknown) {
     if (errCode(error) === "ENOENT") return {};
-    console.warn(
+    emitPluginNotice(
       `dsh-better-edit: failed to read config yaml ${yamlPath}: ${error instanceof Error ? error.message : String(error)} — fallback to central`,
     );
     return {};
@@ -402,13 +405,13 @@ function envAdapter(base: StoreConfig): Partial<StoreConfig> {
   if (envStoreDir !== undefined) {
     const trimmed = envStoreDir.trim();
     if (trimmed.length === 0) {
-      console.warn(
+      emitPluginNotice(
         `dsh-better-edit: DSH_BETTER_EDIT_STORE_DIR empty — fallback to ${base.storeDir}`,
       );
     } else {
       const norm = normalizeStoreDir(trimmed);
       if (norm === undefined) {
-        console.warn(
+        emitPluginNotice(
           `dsh-better-edit: DSH_BETTER_EDIT_STORE_DIR "${envStoreDir}" illegal/malformed — not absolute after expand, fallback to central`,
         );
       } else {
@@ -421,7 +424,7 @@ function envAdapter(base: StoreConfig): Partial<StoreConfig> {
   if (envGuess !== undefined) {
     const b = parseAutoGitIgnoreRaw(envGuess);
     if (b === undefined)
-      console.warn(
+      emitPluginNotice(
         `dsh-better-edit: DSH_BETTER_EDIT_AUTO_GUESS_ENCODING invalid — expected true|false`,
       );
     else out.autoGuessEncoding = b;
@@ -430,7 +433,7 @@ function envAdapter(base: StoreConfig): Partial<StoreConfig> {
   if (envNorm !== undefined) {
     const b = parseAutoGitIgnoreRaw(envNorm);
     if (b === undefined)
-      console.warn(
+      emitPluginNotice(
         `dsh-better-edit: DSH_BETTER_EDIT_NORMALIZE_TO_UTF8 invalid — expected true|false`,
       );
     else out.normalizeToUtf8 = b;
@@ -439,14 +442,14 @@ function envAdapter(base: StoreConfig): Partial<StoreConfig> {
   if (envSup !== undefined) {
     const arr = parseSupportedEncodingsRaw(envSup);
     if (arr === undefined)
-      console.warn(`dsh-better-edit: DSH_BETTER_EDIT_SUPPORTED_ENCODINGS invalid`);
+      emitPluginNotice(`dsh-better-edit: DSH_BETTER_EDIT_SUPPORTED_ENCODINGS invalid`);
     else out.supportedEncodings = arr;
   }
   const envAuto = process.env.DSH_BETTER_EDIT_AUTO_GITIGNORE;
   if (envAuto !== undefined) {
     const b = parseAutoGitIgnoreRaw(envAuto);
     if (b === undefined) {
-      console.warn(
+      emitPluginNotice(
         `dsh-better-edit: DSH_BETTER_EDIT_AUTO_GITIGNORE "${envAuto}" invalid — expected true|false, fallback to ${base.autoGitignore}`,
       );
     } else {
@@ -457,7 +460,7 @@ function envAdapter(base: StoreConfig): Partial<StoreConfig> {
   if (envSpanMode !== undefined) {
     const mode = parseSpanMode(envSpanMode);
     if (mode === undefined) {
-      console.warn(
+      emitPluginNotice(
         `dsh-better-edit: ${SPAN_MODE_ENV_VAR} "${envSpanMode}" invalid — expected hint|strict, fallback to ${base.spanMode}`,
       );
     } else {
@@ -468,7 +471,7 @@ function envAdapter(base: StoreConfig): Partial<StoreConfig> {
   if (envSelectionRange !== undefined) {
     const enabled = parseSelectionRange(envSelectionRange);
     if (enabled === undefined) {
-      console.warn(
+      emitPluginNotice(
         `dsh-better-edit: ${SELECTION_RANGE_ENV_VAR} "${envSelectionRange}" invalid — expected true|false, fallback to ${base.selectionRange}`,
       );
     } else {
@@ -479,7 +482,7 @@ function envAdapter(base: StoreConfig): Partial<StoreConfig> {
   if (envEol !== undefined) {
     const setting = parseEnvEolSetting(envEol);
     if (setting === undefined) {
-      console.warn(
+      emitPluginNotice(
         `dsh-better-edit: ${EOL_ENV_VAR} "${envEol}" invalid — expected AUTO|LF|CRLF|CR, fallback to ${base.eol}`,
       );
     } else {
@@ -490,7 +493,7 @@ function envAdapter(base: StoreConfig): Partial<StoreConfig> {
   if (envConsent !== undefined) {
     const consent = parseEnvEncodingMigrationConsent(envConsent);
     if (consent === undefined) {
-      console.warn(
+      emitPluginNotice(
         `dsh-better-edit: ${ENCODING_MIGRATION_ENV_VAR} "${envConsent}" invalid — expected refuse|utf8|utf8bom, fallback to normalizeToUtf8`,
       );
     } else {
@@ -586,7 +589,7 @@ export function loadConfig(): StoreConfig {
     const expanded = expand(cfg.storeDir);
     if (isAbsolute(expanded)) cfg.storeDir = expanded;
     else {
-      console.warn(
+      emitPluginNotice(
         `dsh-better-edit: storeDir "${cfg.storeDir}" illegal/malformed — fallback to central`,
       );
       cfg.storeDir = "central";

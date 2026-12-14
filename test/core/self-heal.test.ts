@@ -1,5 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSelfHealWatcher } from "../../src/self-heal.js";
+import { captureConsoleWarnings } from "../support/console-warnings.js";
 
 type Listener = () => void;
 
@@ -121,31 +122,14 @@ function createMocks(opts?: {
     };
   }
 
-  const warnCalls: string[] = [];
   const warnHooks: Array<(message: string) => void> = [];
-  const errorCalls: string[] = [];
-  const rootCtx: {
-    logger: { warn(msg: string): void; error(msg: string): void };
-    get(s: string): unknown;
-  } = {
-    logger: {
-      warn(message: string) {
-        warnCalls.push(message);
-        for (const hook of warnHooks) hook(message);
-      },
-      error(message: string) {
-        errorCalls.push(message);
-      },
-    },
-    get(service: string) {
-      if (service === "tools") return toolsSvc;
-      return undefined;
-    },
-  };
+  const consoleWarnings = captureConsoleWarnings((message) => {
+    for (const hook of warnHooks) hook(message);
+  });
+  const warnCalls = consoleWarnings.messages;
 
   const stop = createSelfHealWatcher({
     agentId: agent.id,
-    rootCtx,
     agent,
     agentCtx: agentCtx as unknown as {
       tools: { register(def: unknown): () => void };
@@ -210,7 +194,6 @@ function createMocks(opts?: {
     liveDef,
     entry: (name: string) => toolMap.get(name),
     warnCalls,
-    errorCalls,
     states,
     agent,
     scoped,
@@ -251,6 +234,9 @@ function healBackoffs(states: ReadonlyArray<Record<string, unknown>>): number[] 
 }
 
 describe("self-heal watcher", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
   it("restores edit after external takeover and reports the plugin as active", () => {
     const mocks = createMocks();
     mocks.takeOver("edit", { name: "builtin-edit" });
@@ -258,6 +244,8 @@ describe("self-heal watcher", () => {
     expect(mocks.liveDef("edit")).toBe(mocks.editDef);
     const plugin = mocks.states().find((state) => state.tool === "edit");
     expect(plugin).toMatchObject({ agent: "agent-1", active: "plugin", gap: false });
+    expect(mocks.warnCalls, "one visible line for one transition").toHaveLength(1);
+    expect(mocks.warnCalls[0]).toContain("dsh-better-edit: tool state");
   });
 
   it("heals every owned tool taken over in one turn", () => {
@@ -289,7 +277,6 @@ describe("self-heal watcher", () => {
 
     expect(mocks.registerCalls).toBe(0);
     expect(mocks.warnCalls).toEqual([]);
-    expect(mocks.errorCalls).toEqual([]);
   });
 
   it("grows the backoff on each heal and reports one state line per transition", () => {
@@ -307,7 +294,6 @@ describe("self-heal watcher", () => {
 
     expect(mocks.liveDef("edit")).toBe(mocks.editDef);
     expect(healBackoffs(mocks.states())).toEqual([10, 20, 40]);
-    expect(mocks.errorCalls).toEqual([]);
   });
 
   it("caps the backoff and never disables", () => {
@@ -396,6 +382,10 @@ describe("self-heal watcher", () => {
     expect(mocks.liveDef("edit")).toBe(intruder);
     const failed = mocks.states().find((state) => state.active === "builtin");
     expect(failed).toMatchObject({ tool: "edit", active: "builtin", gap: false });
+    const failures = mocks.warnCalls.filter((message) => message.includes("self-heal failed"));
+    expect(failures, "one visible line for one failed heal").toHaveLength(1);
+    expect(failures[0]).toContain("self-heal failed for agent agent-1");
+    expect(failures[0]).toContain("Rianico/dsh-better-edit#43");
   });
 
   it("never clobbers a peer definition that appeared during a refused registration", () => {
@@ -473,7 +463,7 @@ describe("self-heal watcher", () => {
   });
 
   it("degrades gracefully when the layers accessor throws", () => {
-    const warnCalls: string[] = [];
+    const consoleWarnings = captureConsoleWarnings();
     const listener: { current?: () => void } = {};
     const throwingSvc = {
       get layers(): never {
@@ -482,17 +472,6 @@ describe("self-heal watcher", () => {
     };
     createSelfHealWatcher({
       agentId: "agent-2",
-      rootCtx: {
-        logger: {
-          warn(message: string) {
-            warnCalls.push(message);
-          },
-          error() {},
-        },
-        get() {
-          return undefined;
-        },
-      },
       agent: { id: "agent-2" },
       agentCtx: {
         tools: {
@@ -511,9 +490,9 @@ describe("self-heal watcher", () => {
       scheduleRetry: () => () => {},
     });
     listener.current!();
-    expect(warnCalls.some((m) => m.includes("self-heal failed") && m.includes("agent-2"))).toBe(
-      true,
-    );
+    expect(
+      consoleWarnings.messages.some((m) => m.includes("self-heal failed") && m.includes("agent-2")),
+    ).toBe(true);
   });
 
   it("the disposer removes the listener — further takeovers are ignored", () => {

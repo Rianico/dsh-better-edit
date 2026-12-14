@@ -111,6 +111,10 @@ describe("install surface (manifest)", () => {
   it("keeps the health row free of tool, fs, and guidance imports", () => {
     const source = readFileSync(join(ROOT, "src", "health.ts"), "utf8");
     const local = [...source.matchAll(/from\s+"(\.\/[^"]+)"/g)].map((match) => match[1]);
-    expect(local.sort()).toEqual(["./install-diagnostics.js", "./required-services.js"]);
+    expect(local.sort()).toEqual([
+      "./install-diagnostics.js",
+      "./notice-channel.js",
+      "./required-services.js",
+    ]);
   });
 });

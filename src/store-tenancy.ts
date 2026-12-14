@@ -13,6 +13,7 @@ import { resolveDshHome } from "@deepseek-ai/dsh-home-paths";
 import { canonicalSync } from "./canonical-path.js";
 import { configFilePath, loadConfig } from "./store-config.js";
 import { HASH_STORE_VERSION } from "./constants.js";
+import { emitPluginNotice } from "./notice-channel.js";
 
 export { loadConfig, _resetConfigCache, expand } from "./store-config.js";
 export type { StoreConfig } from "./store-config.js";
@@ -41,7 +42,7 @@ function ensureWsPathSidecar(dir: string, canonicalWs: string): void {
     if (existsSync(wsPathFile)) {
       const existing = readFileSync(wsPathFile, "utf-8").trim();
       if (existing !== canonicalWs) {
-        console.warn(
+        emitPluginNotice(
           `dsh-better-edit: central store collision for ${dir}: stored wsPath "${existing}" != current "${canonicalWs}" — keeping existing, hash collision risk`,
         );
       }

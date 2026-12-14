@@ -4,15 +4,11 @@
  * @module dsh-better-edit/reclaim
  */
 import { scopeParentOf, type ScopeKey } from "@deepseek-ai/dsh-scope";
+import { emitPluginNotice } from "./notice-channel.js";
 
 export interface ScopedToolLayer {
   get?: (name: string) => unknown;
   data?: Map<string, unknown>;
-}
-
-export interface LoggerChannel {
-  warn(msg: string): void;
-  error?(msg: string): void;
 }
 
 /** The scope key `createScope` writes onto an agent context; matched by description because its symbol is module-local. */
@@ -139,9 +135,8 @@ export function registerWithReclaim(options: {
   agentCtx: { tools: { register(def: unknown): () => void } };
   name: string;
   def: unknown;
-  logger?: LoggerChannel;
 }): (() => void) | undefined {
-  const { toolsSvc, agent, agentCtx, name, def, logger } = options;
+  const { toolsSvc, agent, agentCtx, name, def } = options;
   const layer = getAgentScopedToolLayer(toolsSvc, agent, agentCtx);
   const stored = layer?.get?.(name) ?? layer?.data?.get?.(name);
   if (registeredDefinition(stored) === def) return () => {};
@@ -152,14 +147,14 @@ export function registerWithReclaim(options: {
     const errorStr = String(initialError);
     const isCollision = errorStr.includes("already registered") || stored != null;
     if (!isCollision) {
-      logger?.warn(
+      emitPluginNotice(
         `dsh-better-edit: tool "${name}" registration failed with non-collision error: ${errorStr} (#123)`,
       );
       return undefined;
     }
 
     if (!layer) {
-      logger?.warn(
+      emitPluginNotice(
         `dsh-better-edit: cannot reclaim tool "${name}" because scoped layer is unresolvable (#123)`,
       );
       return undefined;
@@ -167,7 +162,7 @@ export function registerWithReclaim(options: {
 
     const reclaimed = reclaimToolEntry(layer, name);
     if (!reclaimed) {
-      logger?.warn(
+      emitPluginNotice(
         `dsh-better-edit: cannot reclaim contested tool "${name}" from scoped layer (#123)`,
       );
       return undefined;
@@ -175,12 +170,12 @@ export function registerWithReclaim(options: {
 
     try {
       const dispose = agentCtx.tools.register(def);
-      logger?.warn(
+      emitPluginNotice(
         `dsh-better-edit: reclaimed contested tool "${name}" from peer registration (#123)`,
       );
       return dispose;
     } catch (retryError) {
-      logger?.warn(
+      emitPluginNotice(
         `dsh-better-edit: failed to register tool "${name}" after reclaim: ${String(retryError)} (#123)`,
       );
       return undefined;

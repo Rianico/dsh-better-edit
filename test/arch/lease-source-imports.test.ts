@@ -28,7 +28,12 @@ const UPWARD_MODULES = [
 describe("lease-source import arrows", () => {
   it("imports only store types, the epoch predicate and the lease-source type", () => {
     expect(new Set(importSpecifiersOf("lease-source.ts"))).toEqual(
-      new Set(["./snapshot-store/epoch.js", "./hash-store.js", "./hashline/served-evidence.js"]),
+      new Set([
+        "./snapshot-store/epoch.js",
+        "./hash-store.js",
+        "./hashline/served-evidence.js",
+        "./notice-channel.js",
+      ]),
     );
   });
 

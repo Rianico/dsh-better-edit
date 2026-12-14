@@ -24,6 +24,7 @@ import type { OutlineFoldRange } from "./outline-folds.js";
 import type { ServedRow } from "./domain-errors.js";
 import { fmtServedRows, moreRowsHint, servedPositionsOf } from "./hashline/served-evidence.js";
 import type { ResolvedRange } from "./hashline/served-evidence.js";
+import { emitPluginNotice } from "./notice-channel.js";
 import { splitLines } from "./utils.js";
 
 export { servedPositionsOf };
@@ -274,7 +275,7 @@ function warnOnNonDenseFullReadMirror(
     rows.length === full.hashes.length &&
     rows.every((row, index) => row.position === index && row.hash === full.hashes[index]);
   if (dense) return;
-  console.warn(
+  emitPluginNotice(
     `dsh-better-edit: full read of ${path} served a non-dense mirror (${rows.length} row(s) for ` +
       `${full.hashes.length} hash(es)) — proceeding on the full-read verdict; FileView.served ` +
       `disagrees with FileView.hashes.`,

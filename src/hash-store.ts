@@ -14,6 +14,7 @@
 import { rename, mkdir, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { format } from "node:util";
 import { hashStorePath, storeConfigFilePath, storeIdentityFor } from "./store-tenancy.js";
 import { adoptIfNeeded, storedVersion } from "./store-adoption.js";
 import { onStoreOpen, setStoresGetter } from "./store-lifecycle.js";
@@ -38,6 +39,7 @@ import {
   type VacuumResult,
 } from "./snapshot-store/index.js";
 import { withBusyRetry } from "./store-retry.js";
+import { emitPluginNotice } from "./notice-channel.js";
 import {
   createLineageStore,
   ensureLineageTables,
@@ -477,7 +479,7 @@ function openDb(storePath: string): { db: DatabaseSync; stmts: Prepared } {
     try {
       db.close();
     } catch (error) {
-      console.warn(error);
+      emitPluginNotice(format(error));
     }
     throw error;
   }
@@ -623,7 +625,7 @@ function rebuildFileUndoTable(db: DatabaseSync): void {
       try {
         db.exec("ROLLBACK");
       } catch (rollbackError) {
-        console.warn(rollbackError);
+        emitPluginNotice(format(rollbackError));
       }
     }
     throw error;
@@ -764,7 +766,7 @@ function migrateForward(db: DatabaseSync, storePath: string): void {
       try {
         db.exec("ROLLBACK");
       } catch (rollbackError) {
-        console.warn(rollbackError);
+        emitPluginNotice(format(rollbackError));
       }
     }
     throw error;
@@ -826,7 +828,7 @@ function sweepForeignAnchorGeneration(db: DatabaseSync): void {
       try {
         db.exec("ROLLBACK");
       } catch (rollbackError) {
-        console.warn(rollbackError);
+        emitPluginNotice(format(rollbackError));
       }
     }
     throw error;
@@ -1092,7 +1094,7 @@ function makeDomainStore(
       );
       reportVacuum(result, `materialize ${storeIdentityFor(storePath)}`);
     } catch (error) {
-      console.warn(
+      emitPluginNotice(
         `dsh-better-edit: snapshot vacuum failed after materializing ${path}: ${
           error instanceof Error ? error.message : String(error)
         }`,
@@ -1507,7 +1509,7 @@ function shutdownDb(db: DatabaseSync): void {
   try {
     db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   } catch (error) {
-    console.warn(
+    emitPluginNotice(
       `dsh-better-edit: wal_checkpoint failed on shutdown: ${error instanceof Error ? error.message : String(error)}`,
     );
   }

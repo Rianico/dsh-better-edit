@@ -1,9 +1,11 @@
 # ADR-0032 — The install consults the composed preset's own tool policy
 
-Status: Accepted (fix for #110, lane `i110`). Renumbered from 0031 to 0032 after #117 landed a different ADR-0031 while this branch was in flight. Amended 2026-12-05 for #276 (decisions 10-12); amended 2026-12-06 for #292 (decisions 6, 7, 9, 10, 11); amended 2026-12-11 for #345 (decisions 1, 6, 7, 10, 12, consequences, alternatives); amended 2026-12-12 for #349 (decisions 11, 12, downstream records, testing note); amended 2026-12-13 for #341 (consequences: the record's visible channel).
+Status: Accepted (fix for #110, lane `i110`). Renumbered from 0031 to 0032 after #117 landed a different ADR-0031 while this branch was in flight. Amended 2026-12-05 for #276 (decisions 10-12); amended 2026-12-06 for #292 (decisions 6, 7, 9, 10, 11); amended 2026-12-11 for #345 (decisions 1, 6, 7, 10, 12, consequences, alternatives); amended 2026-12-12 for #349 (decisions 11, 12, downstream records, testing note); amended 2026-12-13 for #341 (consequences: the record's visible channel); amended 2026-12-13 for #354 (consequences: every plugin diagnostic uses the one notice channel, [ADR-0067](0067-one-visible-notice-channel.md)).
 Downstream records: `src/preset-toolset.ts` (`HashlineToolset`, `toolsetFor`, `sectionsForToolset`,
 `probeToolset`), `src/tool-policy.ts` (`toolPolicyFrom`, the `shadow`/`provide` config and environment
-override), `src/install-diagnostics.ts` (the per-agent record), `src/index.ts` (`installAgentTools`),
+override), `src/install-diagnostics.ts` (the per-agent record; `emitInstallNotice` delegates its visible
+line to the notice channel), `src/notice-channel.ts` (the one visible channel, `emitPluginNotice` —
+[ADR-0067](0067-one-visible-notice-channel.md)), `src/index.ts` (`installAgentTools`),
 `src/self-heal.ts` (the heal set is the installed set, classified by the retained entry's
 definition), `src/reclaim.ts` (the host replace seam, the retained-entry normalizer
 `registeredDefinition`/`scopedDefinition`, the scope-key lookup, and `agentPresetKey`'s
@@ -146,9 +148,17 @@ into `UNKNOWN_TOOL`. A redeclared `standard` preset could therefore lose its has
   post-install `read` check (false when `read` was declined by policy). The record remains the
   in-process contract (`installDiagnosticFor` / `installDiagnostics`); the
   `dsh-better-edit: tool set {…}` line is its projection on the process warning channel
-  (`console.warn` via `emitInstallNotice`), because the host root logger prints nothing on a real
-  0.2.2 boot. The line is the user-facing record; the map stays the internal one a future desktop
-  surface can read.
+  (`console.warn` via `emitInstallNotice`, which delegates to the one leaf `emitPluginNotice` in
+  `src/notice-channel.ts` — [ADR-0067](0067-one-visible-notice-channel.md)), because the host root
+  logger prints nothing on a real 0.2.2 boot. The line is the user-facing record; the map stays the
+  internal one a future desktop surface can read.
+- **Every plugin diagnostic uses the one notice channel.** The record's line, the self-heal state and
+  failure lines, the write-hook guard fault and auto-read failure, the preset-probe fallbacks, the
+  guidance and registration lines, and the store/config/lease notices all route through
+  `emitPluginNotice`; the host root logger is never used for a diagnostic, message text is unchanged,
+  and one event stays one line. The probe-fallback lines are retained as the human explanation of the
+  record's `fallback` code, the allowlist of files allowed a direct `console.warn` is empty apart from
+  the sink itself, and `console.error` stays out of scope ([ADR-0067](0067-one-visible-notice-channel.md)).
 - The probe reads the agent's resolved view, so an inherited restriction that hides a composed
   mutating tool also declines the hashline shadow. For `read` the rule is the conjunction: the
   composition must resolve it **and** the view deny it. That is a deliberate narrowing from #110's
