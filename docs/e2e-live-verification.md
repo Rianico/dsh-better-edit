@@ -87,8 +87,21 @@ found; window omitted]` and the call still succeeds. A verbatim card renders in 
    `scrollWidth > clientWidth`, and the changed row's `getBoundingClientRect().width` must exceed
    that `clientWidth`.
 
-Expand both disclosure levels (turn process, then the step group) before reading the cards. The
-pass conditions are DOM markers, not prose:
+6. **Invisible code point: the diff carries a caret sub-row**
+
+   > Use the read tool on /tmp/dsh-e2e-live-ws/codepoints.txt. Then call edit once to replace the
+   > `beta` + non-breaking-space + `gamma` line with `beta gamma` written with ordinary spaces,
+   > using the anchor from the read. Report the exact diff text you received. Use only read and
+   > edit; do not use bash or write.
+
+   Pass: the `-` row's adjacent sub-row reads `[col 5: U+00A0 NO-BREAK SPACE removed]` with the
+   caret under column 5, and the card draws that line as muted chrome — a
+   `.dsh-better-edit-diff-notice` element whose text carries `U+00A0 NO-BREAK SPACE` — not as an
+   added or removed content row. The `+` row carries no sub-row, because the written line holds no
+   in-scope code point. `codepoints.txt` now holds ordinary spaces and no `[W_*]` chip appears.
+   Expand both disclosure levels (turn process, then the step group) before reading the cards. The
+   pass conditions are DOM markers, not prose; prompt 6 adds one more: the sub-row lives in that same
+   notice chrome.
 
 ```js
 // ego-browser nodejs

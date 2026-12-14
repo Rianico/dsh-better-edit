@@ -104,6 +104,9 @@ up() {
 
   mkdir -p "$WS"
   printf 'alpha\nbeta\ngamma\n' >"$WS/notes.txt"
+  # SAFETY: U+00A0 (UTF-8 C2 A0) is the disclosed code point prompt 6 edits; seeding it keeps the
+  # walk deterministic instead of asking the model to type an invisible character.
+  printf 'alpha\nbeta\xc2\xa0gamma\n' >"$WS/codepoints.txt"
   local ws_real
   ws_real="$(real_path "$WS")"
   seed_workspace "$ws_real" >"$STATE/workspace-id"
