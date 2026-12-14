@@ -11,9 +11,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### Bug Fixes
+### Performance Improvements
 
-* **store:** run snapshot retention only when a materialization inserts a fresh snapshot row, so a cache-hit read that adopts an already-committed version pays no store-wide pin scan; add the covering `(file_path, served_snapshot_hash, retired_at, updated_at)` lease index (store version 13) so a fresh commit's sweep stays cheap on a large lease table. Retention policy — 50 MB budget, per-path floor, 7-day lease TTL and 1-hour grace — is unchanged (ADR-0068).
+* **store:** run snapshot retention only when a materialization inserts a fresh snapshot row, so a cache-hit read that adopts an already-committed version pays no store-wide pin scan; add the covering `(file_path, served_snapshot_hash, retired_at, updated_at)` lease index (store version 13) so a fresh commit's sweep stays cheap on a large lease table. Retention policy — 50 MB budget, per-path floor, 7-day lease TTL and 1-hour grace — is unchanged (ADR-0068). (#365)
 
 ## [1.7.1] - 2026-12-13
 
