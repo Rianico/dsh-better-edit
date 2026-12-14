@@ -25,7 +25,7 @@ All notable changes to this project will be documented in this file.
 
 ### Tests
 
-* stop the two property suites (`hashline-fuzz-autofix`, `hashline-property`) timing out on correct runs. Their cost is fs-bound path canonicalization — every `lineHashes(content, path)` call lstats each segment, and a missing path pays a negative lookup per segment (measured 45 ms vs 18 ms) — so each suite now canonicalizes one existing path instead of minting one per iteration, and the budgets (300 s, 180 s) are liveness nets with measured headroom instead of performance assertions. The fuzz corpus narrows 1500 → 400 seeds, still a deterministic property sweep. No production code and no assertion changed. (#366)
+* **tests:** stop the two property suites timing out on correct runs — both paid fs-bound path canonicalization per `lineHashes` call and minted a missing path per iteration, so each now reuses one existing path and its budget is a liveness net. (#366)
 
 ## [1.7.1] - 2026-12-13
 
