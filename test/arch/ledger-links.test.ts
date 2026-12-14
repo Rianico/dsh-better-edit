@@ -138,7 +138,7 @@ describe("ledger links — the invisible-codepoint port is recorded", () => {
       .split("\n")
       .filter((line) => line.includes("Invisible-codepoint disclosure") && line.includes("Absent"));
     expect(stale).toEqual([]);
-    expect(register).toContain("`docs/adr/0001..0067`");
+    expect(register).toContain("`docs/adr/0001..0069`");
     expect(register).not.toContain("`docs/adr/0001..0061`");
   });
 

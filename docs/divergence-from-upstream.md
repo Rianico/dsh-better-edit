@@ -269,7 +269,7 @@ are downstream-only names. An upstream commit that edits `lease-resolve`, `apply
 | Build                  | `tsc -p tsconfig.json` → `lib/`                                                                                 | esbuild `dist/` + `verify-dist` + mutation check                                                             |
 | Architecture tests     | `test/arch/*` pins install surface, error registry, warning audience, rejection region, blocked-hash vocabulary | `test/arch/*` pins ADR numbering, anchor width, payload seam, read-expansion boundary, config ladder         |
 | CI extra               | Windows smoke job (ADR-0044), changelog gate at both PR and `main`                                              | Changelog gate, dist verification + mutation guards, import-ratio gate, install-surface check, install smoke |
-| ADR numbering          | `docs/adr/0001..0067` (two `0052` and two `0064` files)                                                                      | `docs/adr/0001..0019` + archived `docs/.archive_adrs/0001..0050`                                             |
+| ADR numbering          | `docs/adr/0001..0069` (two `0052`, two `0064` and two `0067` files)                                                                      | `docs/adr/0001..0019` + archived `docs/.archive_adrs/0001..0050`                                             |
 | Upstream-sync ledger   | `docs/absorption-plan.md`, `AGENTS.md` checkpoints                                                              | `docs/articles/absorption-plan.md`                                                                           |
 
 Implication: a port cannot use "upstream tests pass" as proof. Downstream arch tests encode
