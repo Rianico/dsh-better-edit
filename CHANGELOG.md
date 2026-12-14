@@ -31,6 +31,7 @@ All notable changes to this project will be documented in this file.
 ### Tests
 
 * **test:** split the four size-bound soak files into a dedicated `test:soak` lane at full counts, while the default suite runs the same files, seeds and invariants at reduced counts selected by a `DSH_SOAK_FULL`/`DSH_SOAK_ITERS` seam — composed with the single-path de-flake from #366 — so the store-bound fuzz file stays inside its budget at default worker load (ADR-0069). (#370)
+* **toolview:** pin an unknown row marker as its own decline family, so the historic older-build path is asserted literally instead of only through the anchored-`sub` family; the generic row still re-prints the tool's bytes. (#371)
 * **tests:** stop the two property suites timing out on correct runs — both paid fs-bound path canonicalization per `lineHashes` call and minted a missing path per iteration, so each now reuses one existing path and its budget is a liveness net. (#366)
 
 ## [1.7.1] - 2026-12-13
