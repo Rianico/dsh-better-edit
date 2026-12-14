@@ -17,7 +17,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
-* **undo:** cap the revert diff with the edit card's budget (400 lines / 80 KiB) and append the same truncation hint, so a large `undo_last_edit` answer can no longer spend its whole response on diff rows it could name; the file is restored either way and a short diff is byte-identical to before.
+* **undo:** cap the revert diff with the edit card's budget (400 lines / 80 KiB) and append the same truncation hint, so a large `undo_last_edit` answer can no longer spend its whole response on diff rows it could name; the file is restored either way and a short diff is byte-identical to before. (#366)
 
 ### Performance Improvements
 
@@ -25,7 +25,7 @@ All notable changes to this project will be documented in this file.
 
 ### Tests
 
-* stop the two property suites (`hashline-fuzz-autofix`, `hashline-property`) timing out on correct runs. Their cost is fs-bound path canonicalization — every `lineHashes(content, path)` call lstats each segment, and a missing path pays a negative lookup per segment (measured 45 ms vs 18 ms) — so each suite now canonicalizes one existing path instead of minting one per iteration, and the budgets (300 s, 180 s) are liveness nets with measured headroom instead of performance assertions. The fuzz corpus narrows 1500 → 400 seeds, still a deterministic property sweep. No production code and no assertion changed.
+* stop the two property suites (`hashline-fuzz-autofix`, `hashline-property`) timing out on correct runs. Their cost is fs-bound path canonicalization — every `lineHashes(content, path)` call lstats each segment, and a missing path pays a negative lookup per segment (measured 45 ms vs 18 ms) — so each suite now canonicalizes one existing path instead of minting one per iteration, and the budgets (300 s, 180 s) are liveness nets with measured headroom instead of performance assertions. The fuzz corpus narrows 1500 → 400 seeds, still a deterministic property sweep. No production code and no assertion changed. (#366)
 
 ## [1.7.1] - 2026-12-13
 
