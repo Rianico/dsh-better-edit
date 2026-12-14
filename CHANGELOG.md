@@ -21,7 +21,7 @@ All notable changes to this project will be documented in this file.
 
 ### Documentation
 
-* **docs:** record D-37 in the divergence register — the model-facing diff cap exists here and not upstream — and file the upstream report as pi-better-edit#390, naming the shared-seam decision rather than the symptom.
+* **docs:** record D-37 in the divergence register — the model-facing diff cap exists here and not upstream — and file the upstream report as pi-better-edit#390, naming the shared-seam decision rather than the symptom. (#368)
 
 ### Performance Improvements
 
