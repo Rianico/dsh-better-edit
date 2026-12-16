@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Live E2E rig: install the built package into a fresh dsh web profile and serve it
-# for the browser checklist in docs/e2e-live-verification.md.
+# for the browser verification recipes in .agents/skills/verify-dsh-better-edit/.
 #
 #   scripts/e2e-live.sh up     build, install, seed a workspace, print the URL
 #   scripts/e2e-live.sh down   stop the server, remove the profile and workspace
@@ -140,7 +140,7 @@ e2e-live: rig up
   profile    $PROFILE ($PROFILE_DIR)
   log        $STATE/server.log
 
-Walk the browser checklist in docs/e2e-live-verification.md, then run:
+Walk the browser checklist in .agents/skills/verify-dsh-better-edit/, then run:
   $0 down
 TXT
 }

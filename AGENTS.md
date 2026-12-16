@@ -1,27 +1,43 @@
 # dsh-better-edit — notes for agents
 
-A DeepSeek Harness (`dsh`) plugin: hashline-anchored `read`/`edit`/`undo_last_edit` tools (`read_skill` for plain skill loads) plus per-preset guidance overrides. TypeScript, vitest. Checks: `pnpm run verify`, `pnpm run build`.
+A DeepSeek Harness (`dsh`) plugin: hashline-anchored `read`/`edit`/`undo_last_edit` tools (`read_skill` for plain skill loads) plus per-preset guidance overrides. TypeScript, vitest. Gates and live verification: [Verification](#verification).
 
 ## Working with Git
 
 Prefer issues + pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) for Conventional Commits (`commitlint` + `husky`), changelog rules, and `Closes #NN` convention.
 
-### Runtime
+## Runtime
 
 - **TypeScript**: `pnpm` v12 + `.nvmrc` (Node 26) + TS v7 + Vite v8; verify via `oxlint` / `oxfmt` / `tsc` / `vitest` (see `package.json`).
 - **DeepSeek Harness**: dev baseline `@deepseek-ai/dsh-*@0.2.1-rc.2` + `@deepseek-ai/cordis@4.0.5` (#82). No peer range and no runtime probing — compatibility rides the plugin surface plus optional-service fallbacks (`workingDirectory`, `agentPresets`, `systemPrompt.getSectionOrder`). Keep the `dsh-plugin-guidelines` skill version-pinned with the baseline. When runtime-probing agent assembly, call `assembleContextFor(agent)` / `assemble({ agent, scope: agent })` (`assemble({ agent })` alone shows the global view and hides per-agent tool shadows).
 - **0.2.2 admission pin**: the test-only alias `@deepseek-ai/dsh-tools-next` (`npm:@deepseek-ai/dsh-tools@0.2.2-rc.5`) drives the real `ToolsService.resolve` identity re-validation. `pnpm-workspace.yaml` sets `autoInstallPeers: true` so its peer links exist; its agent/session/system-prompt/scope peers resolve to the 0.2.1 baseline, so `pnpm peers check` warns. The pin covers admission identity, not peer-level scope/session identity; `test/integration/self-heal-step-admission.test.ts` also runs the real watcher there, holding a resolved step across an unrelated `tools/change`. Keep `pnpm install --frozen-lockfile` clean.
 
-### Live E2E (release gate)
+## Verification
 
-The unit suite cannot see a cordis row that fails validation, a `dsh plugin add` that installs nothing, or a toolview card that never renders. The live check installs the built package into a throwaway `web` profile and drives read/edit/undo through the browser UI. Runbook, prompts, and the latest run: [docs/e2e-live-verification.md](docs/e2e-live-verification.md). Rig: `scripts/e2e-live.sh up` then `down` (operator-run; needs a dsh credential and `ego-browser`).
+Run the fast gate after every change; run the live gate before a release.
+
+### Checks
+
+| Gate                              | Command                                                                   | Proves                                                                                                |
+| --------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Fast gate                         | `pnpm run verify`                                                         | `oxlint` (incl. comment gate), `oxfmt --check`, `tsc --noEmit` (3 tsconfigs), `vitest run --coverage` |
+| Build                             | `pnpm run build`                                                          | `lib/` server bundle + `lib/client.js` toolview bundle                                                |
+| Soak lane                         | `pnpm run test:soak`                                                      | four size-bound files at full counts (`DSH_SOAK_FULL=1`); outside `verify`/CI                         |
+| Flake probe (operator)            | `scripts/flake-probe.sh [--runs N]`                                       | coverage gate under CPU saturation; refuses CI                                                        |
+| Changelog gate                    | `python3 scripts/changelog-gate.py ticket` / `ledger`                     | PR changelog floor; CI: `.github/workflows/changelog-check.yml`                                       |
+| Live E2E (operator, release gate) | `scripts/e2e-live.sh up` → browser checklist → `scripts/e2e-live.sh down` | built package mounts in a real `web` profile and its tools render through the UI                      |
+
+- **CI** (`.github/workflows/ci.yml`): `pnpm run audit` + `pnpm run verify` on Linux, plus a Windows filesystem/editor smoke subset (ADR-0044).
+- The unit suite covers the engine, contract, and client bundle in isolation; it cannot catch a cordis row that fails validation, a `dsh plugin add` that installs nothing, or a toolview that never renders.
+- **Live E2E** needs a dsh model credential and `ego-browser`. Runbook and latest run: [docs/e2e-live-verification.md](docs/e2e-live-verification.md); prompts and selectors: [verification skill](.agents/skills/verify-dsh-better-edit/SKILL.md) + [feature recipes](.agents/skills/verify-dsh-better-edit/features/README.md). Rig: `scripts/e2e-live.sh up` then `down`; `down` removes the throwaway profile and workspace but never evidence.
+- **Verification skill**: [.agents/skills/verify-dsh-better-edit/SKILL.md](.agents/skills/verify-dsh-better-edit/SKILL.md) drives the built plugin through the real web UI (launch, doctor, drive, evidence, cleanup). Feature recipes: [features/README.md](.agents/skills/verify-dsh-better-edit/features/README.md). Run its doctor (`.agents/skills/verify-dsh-better-edit/scripts/doctor.sh`) whenever the rig looks off.
 
 ## Release
 
 Run the gate in this order before dispatching semantic-release:
 
 1. `pnpm run verify && pnpm run build`
-2. **Live E2E first** — `scripts/e2e-live.sh up`, walk the browser checklist, `scripts/e2e-live.sh down`
+2. **Live E2E first** — `scripts/e2e-live.sh up`, walk the browser checklist via the verification skill ([.agents/skills/verify-dsh-better-edit/SKILL.md](.agents/skills/verify-dsh-better-edit/SKILL.md)), `scripts/e2e-live.sh down`
 3. `gh-router` → `gh-release`: check → verify → preview → dispatch → confirm
 
 ## Upstream sync — absorbing `pi-better-edit`
@@ -48,5 +64,5 @@ Run the gate in this order before dispatching semantic-release:
 - **Domain model & ADRs**: [GLOSSARY.md](GLOSSARY.md), `docs/adr/`, [docs/agents/domain.md](docs/agents/domain.md), [docs/README.md](docs/README.md).
 - **Comment grammar & arch guards**: [docs/agents/comment-grammar.md](docs/agents/comment-grammar.md) (`harness/no-comments`, ADR-0056), [docs/agents/arch-guard-inventory.md](docs/agents/arch-guard-inventory.md).
 - **Toolchain**: [docs/agents/toolchain.md](docs/agents/toolchain.md).
-- **Live E2E**: [docs/e2e-live-verification.md](docs/e2e-live-verification.md) + `scripts/e2e-live.sh` — run before any semantic-release dispatch.
+- **Live E2E**: [docs/e2e-live-verification.md](docs/e2e-live-verification.md) + `scripts/e2e-live.sh` + [.agents/skills/verify-dsh-better-edit/SKILL.md](.agents/skills/verify-dsh-better-edit/SKILL.md) — run before any semantic-release dispatch.
 - **Changelog & hooks**: `.husky` runs `commit-msg` + `pre-commit`. `CHANGELOG.md` `## [Unreleased]` is a curated ledger enforced by `.github/workflows/changelog-check.yml` via `scripts/changelog-gate.py` ([ADR-0024](docs/adr/0024-changelog-prepush-guard-retired-gate-owns-boundaries.md)). Local checks: `python3 scripts/changelog-gate.py ticket` and `python3 scripts/changelog-gate.py ledger`; leave new entries unattributed in-lane so `pr-land` stamps `(#PR)`.

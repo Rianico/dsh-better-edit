@@ -66,10 +66,10 @@
     "benchmark": "node benchmark/run.mjs",
     "lint": "oxlint .",
     "lint:fix": "oxlint --fix .",
-    "format": "oxfmt --check .",
-    "format:check": "oxfmt --check .",
+    "format": "oxfmt --check . && oxfmt --check .agents/skills/verify-dsh-better-edit/SKILL.md .agents/skills/verify-dsh-better-edit/features/README.md .agents/skills/verify-dsh-better-edit/features/read.md .agents/skills/verify-dsh-better-edit/features/edit.md .agents/skills/verify-dsh-better-edit/features/undo.md .agents/skills/verify-dsh-better-edit/features/toolview.md .agents/skills/verify-dsh-better-edit/features/install.md",
+    "format:check": "oxfmt --check . && oxfmt --check .agents/skills/verify-dsh-better-edit/SKILL.md .agents/skills/verify-dsh-better-edit/features/README.md .agents/skills/verify-dsh-better-edit/features/read.md .agents/skills/verify-dsh-better-edit/features/edit.md .agents/skills/verify-dsh-better-edit/features/undo.md .agents/skills/verify-dsh-better-edit/features/toolview.md .agents/skills/verify-dsh-better-edit/features/install.md",
     "test:coverage": "vitest run --coverage",
-    "format:fix": "oxfmt .",
+    "format:fix": "oxfmt . && oxfmt .agents/skills/verify-dsh-better-edit/SKILL.md .agents/skills/verify-dsh-better-edit/features/README.md .agents/skills/verify-dsh-better-edit/features/read.md .agents/skills/verify-dsh-better-edit/features/edit.md .agents/skills/verify-dsh-better-edit/features/undo.md .agents/skills/verify-dsh-better-edit/features/toolview.md .agents/skills/verify-dsh-better-edit/features/install.md",
     "audit": "pnpm audit --audit-level high --registry https://registry.npmjs.org/",
     "verify": "pnpm run lint && pnpm run format && pnpm run typecheck && pnpm run test:coverage"
   },
