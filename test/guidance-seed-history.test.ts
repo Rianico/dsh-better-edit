@@ -58,6 +58,8 @@ const FIXTURES = collectFixtures();
 
 /** Every hash in the ledger, deduplicated across keys. */
 const LEDGER_HASHES = new Set(Object.values(KNOWN_HISTORICAL_SEEDS).flat());
+const LEDGER_FIX =
+  "Update KNOWN_HISTORICAL_SEEDS in src/guidance/seed-history.ts and add the matching test/fixtures/guidance-seeds/<tag>/<file> fixture.";
 
 function ledgerFor(preset: (typeof PRESETS)[number], file: SeededFileName): readonly string[] {
   return KNOWN_HISTORICAL_SEEDS[`${preset}/${file}`];
@@ -65,13 +67,13 @@ function ledgerFor(preset: (typeof PRESETS)[number], file: SeededFileName): read
 
 describe("guidance seed history — fixtures", () => {
   it("ships exactly 27 fixtures", () => {
-    expect(FIXTURES.length).toBe(27);
+    expect(FIXTURES.length, LEDGER_FIX).toBe(27);
   });
 
   it("has no duplicate (tag, file) fixture and exactly 27 distinct hashes", () => {
     const paths = FIXTURES.map((fixture) => fixture.path);
     expect(new Set(paths).size).toBe(paths.length);
-    expect(new Set(FIXTURES.map((fixture) => fixture.hash)).size).toBe(27);
+    expect(new Set(FIXTURES.map((fixture) => fixture.hash)).size, LEDGER_FIX).toBe(27);
   });
 
   it("has the expected distinct count per file", () => {
@@ -79,7 +81,9 @@ describe("guidance seed history — fixtures", () => {
       const hashes = new Set(
         FIXTURES.filter((fixture) => fixture.file === file).map((fixture) => fixture.hash),
       );
-      expect(hashes.size, `${file} distinct fixture hashes`).toBe(EXPECTED_DISTINCT_PER_FILE[file]);
+      expect(hashes.size, `${file} distinct fixture hashes. ${LEDGER_FIX}`).toBe(
+        EXPECTED_DISTINCT_PER_FILE[file],
+      );
     }
   });
 });
@@ -92,14 +96,17 @@ describe("guidance seed history — ledger", () => {
   });
 
   it("holds exactly 27 distinct hashes", () => {
-    expect(LEDGER_HASHES.size).toBe(27);
+    expect(LEDGER_HASHES.size, LEDGER_FIX).toBe(27);
   });
 
   it("backs every ledger hash with a fixture (no orphan ledger entries)", () => {
     const fixtureHashes = new Set(FIXTURES.map((fixture) => fixture.hash));
     for (const [key, hashes] of Object.entries(KNOWN_HISTORICAL_SEEDS)) {
       for (const hash of hashes) {
-        expect(fixtureHashes.has(hash), `${key}: ledger hash ${hash} has no fixture`).toBe(true);
+        expect(
+          fixtureHashes.has(hash),
+          `${key}: ledger hash ${hash} has no fixture. ${LEDGER_FIX}`,
+        ).toBe(true);
       }
     }
   });
@@ -109,7 +116,7 @@ describe("guidance seed history — ledger", () => {
       for (const preset of PRESETS) {
         expect(
           ledgerFor(preset, fixture.file),
-          `${fixture.path} is missing from ${preset}/${fixture.file}`,
+          `${fixture.path} is missing from ${preset}/${fixture.file}. ${LEDGER_FIX}`,
         ).toContain(fixture.hash);
       }
     }

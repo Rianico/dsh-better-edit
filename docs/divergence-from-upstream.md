@@ -10,7 +10,7 @@ Snapshot date: 2026-11-25. This file records where `dsh-better-edit` differs fro
 
 Absorption cursor: `0b1934ccd39dbabcb97ea9957e84b08d730391e7` (upstream `v2.5.0`).
 As of this snapshot, `0b1934c..ca29e64` is **162 commits** of unabsorbed backlog. Per-fix
-ports outside the cursor are listed in `AGENTS.md` and `docs/absorption-plan.md`.
+ports outside the cursor are listed in `docs/absorption-plan.md`.
 
 ## How to reproduce every claim
 
@@ -270,7 +270,7 @@ are downstream-only names. An upstream commit that edits `lease-resolve`, `apply
 | Architecture tests     | `test/arch/*` pins install surface, error registry, warning audience, rejection region, blocked-hash vocabulary | `test/arch/*` pins ADR numbering, anchor width, payload seam, read-expansion boundary, config ladder         |
 | CI extra               | Windows smoke job (ADR-0044), changelog gate at both PR and `main`                                              | Changelog gate, dist verification + mutation guards, import-ratio gate, install-surface check, install smoke |
 | ADR numbering          | `docs/adr/0001..0069` (two `0052`, two `0064` and two `0067` files)                                                                      | `docs/adr/0001..0019` + archived `docs/.archive_adrs/0001..0050`                                             |
-| Upstream-sync ledger   | `docs/absorption-plan.md`, `AGENTS.md` checkpoints                                                              | `docs/articles/absorption-plan.md`                                                                           |
+| Upstream-sync ledger   | `docs/absorption-plan.md`, `docs/agents/upstream-sync.md`                                                       | `docs/articles/absorption-plan.md`                                                                           |
 
 Implication: a port cannot use "upstream tests pass" as proof. Downstream arch tests encode
 different invariants (for example, `blocked-hash-vocabulary.test.ts` keeps the local
@@ -337,7 +337,7 @@ Before absorbing an upstream commit:
    env; a new upstream key needs a local spelling and a default.
 5. **Map the store schema.** A new table or column must respect the downstream version gate
    and the legacy-table migration seam.
-6. **Land the decision.** Behavior with no ADR is incomplete (`AGENTS.md` step 7). Amend an
+6. **Land the decision.** Behavior with no ADR is incomplete (`docs/agents/upstream-sync.md` step 7). Amend an
    existing ADR when the decision extends one.
 7. **Update this ledger.** Move the row's class, update the pins and the backlog count, and
    record the per-commit verdict in `docs/absorption-plan.md`.

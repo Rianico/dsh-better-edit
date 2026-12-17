@@ -41,6 +41,23 @@ describe("README error vocabulary mirrors ERROR_REGISTRY", () => {
     });
   }
 });
+describe("E_LARGE_FILE README rows keep per-arm remedies", () => {
+  for (const file of DOCS) {
+    it(`${file} names read/edit arms without a generic split remedy`, async () => {
+      const text = await readFile(join(ROOT, file), "utf8");
+      const row = text.split("\n").find((line) => line.startsWith("| `[E_LARGE_FILE]`"));
+      expect(row, `${file} is missing the E_LARGE_FILE table row`).toBeDefined();
+      expect(row).toContain("`read`");
+      expect(row).toContain("`edit`");
+      expect(row).not.toContain("split the file");
+      expect(row).not.toContain("拆分文件");
+    });
+  }
+
+  it("registers E_LARGE_FILE without a declaration-only remedy", () => {
+    expect(ERROR_REGISTRY.E_LARGE_FILE).not.toHaveProperty("remedy");
+  });
+});
 
 describe("E_STORE_NEWER_VERSION remedy pointers", () => {
   it("names the store path, storeDir, env override, and config path without corruption words", () => {

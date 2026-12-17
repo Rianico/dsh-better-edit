@@ -151,4 +151,13 @@ describe("fresh-line probe locality", () => {
       expect(fresh[0]).toBe(idxToHash(probeFrom(baseOfLine2, [baseOfLine2])));
     });
   });
+  it("amortizes repeated-base probing instead of rescanning the chain from its start", () => {
+    const lineCount = 60_000;
+    const started = performance.now();
+    const hashes = lineHashesPure("y\n".repeat(lineCount), new Set(), 0, 0, 12345);
+    const elapsed = performance.now() - started;
+    expect(hashes).toHaveLength(lineCount);
+    expect(new Set(hashes).size).toBe(lineCount);
+    expect(elapsed).toBeLessThan(1000);
+  }, 30_000);
 });
