@@ -1,58 +1,132 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 170" width="900" height="170" role="img" aria-label="file.ts → read → hashed lines → edit by hash → diff">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 200" width="900" height="200" role="img" aria-label="file.ts → read → 4-char anchored rows → edit by anchor → diff with fresh anchors" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">
   <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8b949e"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="55%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#0d1117"/>
+    </linearGradient>
+    <radialGradient id="glowBlue" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#1f6feb" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#1f6feb" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowPurple" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#a371f7" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#a371f7" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#58a6ff"/>
+      <stop offset="100%" stop-color="#a371f7"/>
+    </linearGradient>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#1f2937"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#6e7681"/>
     </marker>
   </defs>
-  <rect width="900" height="170" rx="18" fill="#0d1117"/>
 
-  <!-- 1 · file.ts -->
-  <rect x="24" y="60" width="110" height="52" rx="10" fill="#30363d" stroke="#484f58"/>
-  <text x="79" y="82" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" font-weight="700" fill="#e6edf3" text-anchor="middle">file.ts</text>
-  <text x="79" y="101" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#8b949e" text-anchor="middle">function hello()</text>
+  <rect width="900" height="200" rx="20" fill="url(#bg)"/>
+  <rect width="900" height="200" rx="20" fill="url(#dots)" opacity="0.55"/>
+  <circle cx="90" cy="20" r="170" fill="url(#glowBlue)"/>
+  <circle cx="820" cy="190" r="180" fill="url(#glowPurple)"/>
+  <rect x="0.75" y="0.75" width="898.5" height="198.5" rx="19.25" fill="none" stroke="#212a36" stroke-width="1.5"/>
 
-  <!-- arrow 1 -->
-  <line x1="138" y1="86" x2="170" y2="86" stroke="#8b949e" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <g>
+    <rect x="24" y="19" width="20" height="20" rx="6" fill="url(#mark)"/>
+    <g stroke="#ffffff" stroke-width="1.6" stroke-linecap="round">
+      <line x1="33.5" y1="24" x2="33.5" y2="34"/>
+      <line x1="38" y1="24" x2="38" y2="34"/>
+      <line x1="30" y1="27.5" x2="41.5" y2="27.5"/>
+      <line x1="30" y1="31" x2="41.5" y2="31"/>
+    </g>
+    <text x="52" y="33.5" font-size="14" font-weight="700" fill="#e6edf3">dsh-better-edit</text>
+    <text x="876" y="33" font-size="11" fill="#8b949e" text-anchor="end">immutable 4-char line anchors</text>
+  </g>
 
-  <!-- 2 · read -->
-  <rect x="174" y="60" width="104" height="52" rx="10" fill="#1f6feb" stroke="#388bfd"/>
-  <text x="226" y="82" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" font-weight="700" fill="#ffffff" text-anchor="middle">read</text>
-  <text x="226" y="101" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#b6d4ff" text-anchor="middle">HASH │ line</text>
+  <g>
+    <rect x="24" y="64" width="112" height="118" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+    <text x="36" y="86" font-size="12" font-weight="700" fill="#e6edf3">file.ts</text>
+    <g font-size="10" fill="#8b949e">
+      <text x="36" y="108" fill="#c9d1d9">hello() {</text>
+      <text x="36" y="124">const x = 1</text>
+      <text x="36" y="140">return x</text>
+      <text x="36" y="156">}</text>
+    </g>
+  </g>
 
-  <!-- arrow 2 -->
-  <line x1="282" y1="86" x2="314" y2="86" stroke="#8b949e" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <line x1="140" y1="123" x2="163" y2="123" stroke="#6e7681" stroke-width="2.5" marker-end="url(#arrow)"/>
 
-  <!-- 3 · hashed lines -->
-  <rect x="318" y="30" width="196" height="112" rx="10" fill="#101623" stroke="#238636"/>
-  <rect x="334" y="40" width="32" height="18" rx="5" fill="#238636"/>
-  <text x="350" y="53" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">ve7</text>
-  <text x="374" y="53" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#e6edf3">function hello()</text>
-  <rect x="334" y="70" width="32" height="18" rx="5" fill="#1f6feb"/>
-  <text x="350" y="83" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">szJ</text>
-  <text x="374" y="83" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#e6edf3">const x = 1</text>
-  <rect x="334" y="100" width="32" height="18" rx="5" fill="#bf3989"/>
-  <text x="350" y="113" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">kQm</text>
-  <text x="374" y="113" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#e6edf3">return x</text>
+  <g>
+    <rect x="172" y="64" width="116" height="118" rx="12" fill="#0f1d31" stroke="#1f6feb" stroke-width="1.5"/>
+    <text x="186" y="86" font-size="13" font-weight="700" fill="#79c0ff">read</text>
+    <g font-size="10" fill="#8b949e">
+      <text x="186" y="112">each line</text>
+      <text x="186" y="128" fill="#e6edf3">gets a</text>
+      <text x="186" y="144" fill="#e6edf3">4-char hash</text>
+    </g>
+  </g>
 
-  <!-- arrow 3 -->
-  <line x1="518" y1="86" x2="550" y2="86" stroke="#8b949e" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <line x1="292" y1="123" x2="315" y2="123" stroke="#6e7681" stroke-width="2.5" marker-end="url(#arrow)"/>
 
-  <!-- 4 · edit by hash -->
-  <rect x="554" y="30" width="160" height="112" rx="10" fill="#241b33" stroke="#a371f7"/>
-  <text x="634" y="50" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="700" fill="#d2a8ff" text-anchor="middle">edit</text>
-  <text x="634" y="70" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#e6edf3" text-anchor="middle">remove_from : szJ</text>
-  <text x="634" y="87" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#e6edf3" text-anchor="middle">remove_to   : kQm</text>
-  <text x="634" y="104" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#e6edf3" text-anchor="middle">replacement_text : …</text>
-  <text x="634" y="126" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10" fill="#8b949e" text-anchor="middle">no old text echoed</text>
+  <g>
+    <rect x="324" y="64" width="160" height="118" rx="12" fill="#0e1b15" stroke="#238636" stroke-width="1.5"/>
+    <text x="338" y="86" font-size="12" font-weight="700" fill="#7ee787">anchored rows</text>
 
-  <!-- arrow 4 -->
-  <line x1="718" y1="86" x2="750" y2="86" stroke="#8b949e" stroke-width="2.5" marker-end="url(#arrow)"/>
+    <rect x="338" y="97" width="36" height="17" rx="5" fill="#238636"/>
+    <text x="356" y="109.5" font-size="10" font-weight="700" fill="#ffffff" text-anchor="middle">wUpX</text>
+    <text x="377" y="110" font-size="10" fill="#c9d1d9"><tspan fill="#484f58">│</tspan>hello() {</text>
 
-  <!-- 5 · diff -->
-  <rect x="754" y="30" width="122" height="112" rx="10" fill="#101623" stroke="#da3633"/>
-  <text x="815" y="50" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="700" fill="#ff7b72" text-anchor="middle">diff</text>
-  <text x="815" y="70" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#ffa198" text-anchor="middle">− szJ │ x = 1</text>
-  <text x="815" y="87" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#7ee787" text-anchor="middle">+ a3m │ x = 2</text>
-  <text x="815" y="104" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11" fill="#e6edf3" text-anchor="middle">kQm │ return x</text>
-  <text x="815" y="126" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="10" fill="#8b949e" text-anchor="middle">fresh anchors</text>
+    <rect x="338" y="115" width="36" height="17" rx="5" fill="#1f6feb"/>
+    <text x="356" y="127.5" font-size="10" font-weight="700" fill="#ffffff" text-anchor="middle">szJx</text>
+    <text x="377" y="128" font-size="10" fill="#c9d1d9"><tspan fill="#484f58">│</tspan>const x = 1</text>
+
+    <rect x="338" y="133" width="36" height="17" rx="5" fill="#8957e5"/>
+    <text x="356" y="145.5" font-size="10" font-weight="700" fill="#ffffff" text-anchor="middle">kQm7</text>
+    <text x="377" y="146" font-size="10" fill="#c9d1d9"><tspan fill="#484f58">│</tspan>return x</text>
+
+    <rect x="338" y="151" width="36" height="17" rx="5" fill="#bf3989"/>
+    <text x="356" y="163.5" font-size="10" font-weight="700" fill="#ffffff" text-anchor="middle">H7xP</text>
+    <text x="377" y="164" font-size="10" fill="#c9d1d9"><tspan fill="#484f58">│</tspan>}</text>
+  </g>
+
+  <line x1="488" y1="123" x2="515" y2="123" stroke="#6e7681" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <g>
+    <rect x="520" y="64" width="172" height="118" rx="12" fill="#1b1429" stroke="#a371f7" stroke-width="1.5"/>
+    <text x="534" y="86" font-size="13" font-weight="700" fill="#d2a8ff">edit</text>
+    <g font-size="10">
+      <text x="534" y="112" font-size="9" fill="#8b949e">anchor_from</text>
+      <text x="604" y="112" font-size="10" font-weight="700" fill="#79c0ff">szJx</text>
+      <text x="534" y="129" font-size="9" fill="#8b949e">anchor_to</text>
+      <text x="604" y="129" font-size="10" font-weight="700" fill="#79c0ff">szJx</text>
+      <text x="534" y="146" font-size="9" fill="#8b949e">text</text>
+      <text x="604" y="146" font-size="10" fill="#c9d1d9">"const x = 2"</text>
+      <text x="534" y="166" font-size="9" fill="#6e7681">no old text echoed</text>
+    </g>
+  </g>
+
+  <line x1="696" y1="123" x2="719" y2="123" stroke="#6e7681" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <g>
+    <rect x="728" y="64" width="148" height="118" rx="12" fill="#161b22" stroke="#f85149" stroke-width="1.5"/>
+    <text x="742" y="86" font-size="13" font-weight="700" fill="#ff7b72">diff</text>
+
+    <rect x="740" y="97" width="124" height="18" rx="4" fill="#2d1416"/>
+    <text x="746" y="110.5" font-size="10" fill="#ff7b72">-</text>
+    <text x="758" y="110.5" font-size="10" font-weight="700" fill="#ffa198">szJx</text>
+    <text x="785" y="110.5" font-size="10" fill="#6e7681">│</text>
+    <text x="793" y="110.5" font-size="10" fill="#ffa198">const x = 1</text>
+
+    <rect x="740" y="117" width="124" height="18" rx="4" fill="#12261a"/>
+    <text x="746" y="130.5" font-size="10" fill="#3fb950">+</text>
+    <text x="758" y="130.5" font-size="10" font-weight="700" fill="#7ee787">a3mV</text>
+    <text x="785" y="130.5" font-size="10" fill="#6e7681">│</text>
+    <text x="793" y="130.5" font-size="10" fill="#7ee787">const x = 2</text>
+
+    <text x="746" y="150" font-size="10" fill="#6e7681"> </text>
+    <text x="758" y="150" font-size="10" fill="#8b949e">kQm7</text>
+    <text x="785" y="150" font-size="10" fill="#6e7681">│</text>
+    <text x="793" y="150" font-size="10" fill="#8b949e">return x</text>
+    <text x="742" y="167" font-size="9" fill="#6e7681">fresh anchors</text>
+  </g>
 </svg>
