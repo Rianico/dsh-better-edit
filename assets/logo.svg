@@ -41,24 +41,24 @@
     <line x1="14" y1="70" x2="100" y2="70" stroke="#E2E8F0" stroke-width="1.2"/>
 
     <!-- Read context on notebook -->
-    <text x="18" y="21" font-family="monospace" font-size="7.5" fill="#4A5568">ve7</text>
-    <text x="44" y="21" font-family="monospace" font-size="7.5" fill="#4A5568">szJ</text>
-    <text x="70" y="21" font-family="monospace" font-size="7.5" fill="#4A5568">kQm</text>
+    <text x="18" y="21" font-family="monospace" font-size="7.5" fill="#4A5568">ve7x</text>
+    <text x="44" y="21" font-family="monospace" font-size="7.5" fill="#4A5568">szJx</text>
+    <text x="70" y="21" font-family="monospace" font-size="7.5" fill="#4A5568">kQmx</text>
 
-    <!-- Edit action area: show -szJ +a3m diff -->
+    <!-- Edit action area: show -szJx +a3mx diff -->
     <g transform="translate(18, 48)">
-      <!-- Removed hash: -szJ with strikethrough -->
-      <text x="0" y="0" font-family="monospace" font-size="9" fill="#E53E3E" text-decoration="line-through" opacity="0.75">szJ</text>
+      <!-- Removed hash: -szJx with strikethrough -->
+      <text x="0" y="0" font-family="monospace" font-size="9" fill="#E53E3E" text-decoration="line-through" opacity="0.75">szJx</text>
       <!-- Arrow indicator -->
       <text x="30" y="0" font-family="monospace" font-size="9" fill="#A0AEC0">→</text>
-      <!-- Added hash: +a3m highlighted -->
-      <rect x="42" y="-10" width="28" height="13" rx="2" fill="#C6F6D5" opacity="0.5"/>
-      <text x="45" y="0" font-family="monospace" font-size="9" fill="#22543D" font-weight="bold" filter="url(#addGlow)">a3m</text>
+      <!-- Added hash: +a3mx highlighted -->
+      <rect x="41" y="-10" width="30" height="13" rx="2" fill="#C6F6D5" opacity="0.5"/>
+      <text x="45" y="0" font-family="monospace" font-size="9" fill="#22543D" font-weight="bold" filter="url(#addGlow)">a3mx</text>
     </g>
 
     <!-- Remaining unchanged hashes below -->
-    <text x="18" y="67" font-family="monospace" font-size="7.5" fill="#718096" opacity="0.6">ve7</text>
-    <text x="44" y="67" font-family="monospace" font-size="7.5" fill="#718096" opacity="0.6">kQm</text>
+    <text x="18" y="67" font-family="monospace" font-size="7.5" fill="#718096" opacity="0.6">ve7x</text>
+    <text x="44" y="67" font-family="monospace" font-size="7.5" fill="#718096" opacity="0.6">kQmx</text>
 
     <!-- Cursor after edit -->
     <line x1="76" y1="52" x2="76" y2="62" stroke="#4299E1" stroke-width="1.5" stroke-linecap="round">
@@ -131,23 +131,23 @@
 
     <!-- Read hashes floating (original state) -->
     <g font-size="11" font-weight="600" opacity="0.85">
-      <text x="186" y="46" fill="#4A5568">ve7</text>
-      <text x="206" y="66" fill="#4A5568">szJ</text>
-      <text x="188" y="86" fill="#4A5568">kQm</text>
+      <text x="186" y="46" fill="#4A5568">ve7x</text>
+      <text x="206" y="66" fill="#4A5568">szJx</text>
+      <text x="188" y="86" fill="#4A5568">kQmx</text>
     </g>
 
-    <!-- DIFF ANIMATION AREA: show -szJ → +a3m transition -->
+    <!-- DIFF ANIMATION AREA: show -szJx → +a3mx transition -->
     <g transform="translate(176, 108)">
-      <!-- Minus: removed hash szJ fading out -->
-      <text x="0" y="0" font-family="monospace" font-size="12" font-weight="bold" fill="#E53E3E" opacity="0.6">
-        −szJ
+      <!-- Minus: removed hash szJx fading out -->
+      <text x="0" y="0" font-family="monospace" font-size="11" font-weight="bold" fill="#E53E3E" opacity="0.6">
+        −szJx
         <animate attributeName="opacity" values="0.6;0.2;0.6" dur="2s" repeatCount="indefinite"/>
         <animateTransform attributeName="transform" type="translate" values="0,0; -8,0; 0,0" dur="2s" repeatCount="indefinite"/>
       </text>
 
-      <!-- Plus: new hash a3m glowing in -->
-      <text x="38" y="0" font-family="monospace" font-size="12" font-weight="bold" fill="#38A169" filter="url(#addGlow)">
-        +a3m
+      <!-- Plus: new hash a3mx glowing in -->
+      <text x="40" y="0" font-family="monospace" font-size="11" font-weight="bold" fill="#38A169" filter="url(#addGlow)">
+        +a3mx
         <animate attributeName="opacity" values="0.9;1;0.9" dur="2s" repeatCount="indefinite"/>
       </text>
     </g>
