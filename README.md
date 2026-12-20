@@ -38,7 +38,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/banner.svg" alt="file.ts → read → hashed lines → edit by hash → diff" width="900">
+  <img src="assets/banner.svg" alt="file.ts → read → 4-char anchored rows → edit by anchor → diff with fresh anchors" width="900">
 </p>
 
 ---
