@@ -17,7 +17,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
-* **toolview:** set the path chip on the host secondary type scale (`--dsh-content-font-size-secondary`), so the collapsed edit row's path matches its `Edit` title and the `+N −M` totals instead of inheriting the 16px document default.
+* **toolview:** set the path chip on the host secondary type scale (`--dsh-content-font-size-secondary`), so the collapsed edit row's path matches its `Edit` title and the `+N −M` totals instead of inheriting the 16px document default. (#383)
 
 ## [1.8.0] - 2026-12-14
 
