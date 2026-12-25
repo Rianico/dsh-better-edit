@@ -113,6 +113,7 @@ export const PATH_CHIP_STYLE: CSSProperties = {
   minWidth: 0,
   whiteSpace: "nowrap",
   overflow: "hidden",
+  fontSize: SECONDARY_FONT_SIZE,
 };
 
 export const HEADER_PATH_CHIP_STYLE: CSSProperties = {
