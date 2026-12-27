@@ -23,7 +23,7 @@
   "bugs": {
     "url": "https://github.com/Rianico/dsh-better-edit/issues"
   },
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "author": "dsh-better-edit contributors",
   "repository": {
     "type": "git",
@@ -34,6 +34,7 @@
     "cordis.patch.yml",
     "README.md",
     "LICENSE",
+    "LICENSE-UPSTREAM-MIT",
     "README.zh.md",
     "assets/",
     "CHANGELOG.md"
