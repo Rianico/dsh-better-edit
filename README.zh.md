@@ -23,12 +23,10 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.3.1-blue.svg" alt="Version">
+  <img src="https://img.shields.io/github/v/release/Rianico/dsh-better-edit?label=version" alt="Version">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.1-red.svg" alt="License: MITNC-1.1"></a>
   <img src="https://img.shields.io/badge/DeepSeek_Harness-Plugin-blueviolet.svg" alt="DeepSeek Harness Plugin">
-  <img src="https://img.shields.io/npm/v/dsh-better-edit" alt="npm version">
   <img src="https://img.shields.io/npm/dm/dsh-better-edit" alt="npm downloads">
-  <img src="https://img.shields.io/github/stars/Rianico/dsh-better-edit?style=social" alt="GitHub Stars">
 </p>
 
 <p align="center">
