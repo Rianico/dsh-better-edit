@@ -15,6 +15,10 @@ All notable changes to this project will be documented in this file.
 
 * **canonical:** memoize `canonicalAsync` by lexical path with a one-`lstat` device/inode validation (60 s TTL, 1024-entry FIFO eviction, `canonicalSync` unmemoized, test-only fs/clock seam), so a warm edit pays one `lstat` per hashing call instead of one per path segment; records ADR-0069 and divergence D-38. (#377)
 
+### Bug Fixes
+
+* **write:** clarify in the READMEs and `dsh-unique-design.md` that built-in `write` keeps the host's default overwrite behavior (blind/stale rejection depends on the host's `fs/write-intent` / observation policy; the plugin only guards `HASH│` echoes pre-execute and auto-reads post-execute), fix the `E_BLIND_REPLACE` retry wording so it does not say "retry the edit" for `write` callers, and refresh stale project-structure entries.
+
 ## [1.8.0] - 2026-12-14
 
 ### Features

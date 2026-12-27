@@ -412,7 +412,7 @@ function blindReplaceFormat(payload: ErrorPayloadMap["E_BLIND_REPLACE"]): string
   }
   return (
     `${payload.path} has not been observed in this session (read-before-write policy). ` +
-    `Call read() first, then retry the edit.`
+    `Call read() first, then retry.`
   );
 }
 
