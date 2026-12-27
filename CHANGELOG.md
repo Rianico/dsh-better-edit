@@ -15,6 +15,10 @@ All notable changes to this project will be documented in this file.
 
 * **canonical:** memoize `canonicalAsync` by lexical path with a one-`lstat` device/inode validation (60 s TTL, 1024-entry FIFO eviction, `canonicalSync` unmemoized, test-only fs/clock seam), so a warm edit pays one `lstat` per hashing call instead of one per path segment; records ADR-0069 and divergence D-38. (#377)
 
+### Bug Fixes
+
+* **toolview:** set the path chip on the host secondary type scale (`--dsh-content-font-size-secondary`), so the collapsed edit row's path matches its `Edit` title and the `+N −M` totals instead of inheriting the 16px document default. (#383)
+
 ## [1.8.0] - 2026-12-14
 
 ### Features

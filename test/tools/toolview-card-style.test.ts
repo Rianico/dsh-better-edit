@@ -14,6 +14,7 @@ import {
   GENERIC_ROW_STYLE,
   HEADER_DOT_STYLE,
   HEADER_PATH_CHIP_STYLE,
+  PATH_CHIP_STYLE,
   PATH_CHIP_DIRECTORY_STYLE,
   PATH_CHIP_FILENAME_STYLE,
   READ_NOTE_STYLE,
@@ -89,6 +90,10 @@ describe("card header scale (#348)", () => {
       flex: "none",
       color: "var(--dsw-alias-label-primary)",
     });
+  });
+
+  it("puts the path chip on the host secondary type scale", () => {
+    expect(PATH_CHIP_STYLE.fontSize).toBe("var(--dsh-content-font-size-secondary, 13px)");
   });
 
   it("states the totals in the host stat rule, with the var() calc the browser accepts", () => {
