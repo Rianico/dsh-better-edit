@@ -40,6 +40,10 @@ overrides:
   # the Windows batch-file command injection; force the patched line.
   # Removal condition: drop once semantic-release's execa pins cross-spawn >=7.1.0.
   "cross-spawn@<7.1.0": "7.1.2"
+  # GHSA-mc5p-3gj7-h877: es-toolkit <1.53.1 (via @commitlint/cli > load/lint)
+  # compiles attacker-controlled template options; force the patched line.
+  # Removal condition: drop once commitlint resolves >=1.53.1 in the lockfile.
+  "es-toolkit@<1.53.1": "1.53.1"
 
 auditConfig:
   # GHSA-vfj7-8cjw-p6xm: braces <=3.0.3 (via semantic-release > micromatch) has
