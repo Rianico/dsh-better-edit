@@ -12,6 +12,9 @@ import {
   JANITOR_ENV_VAR,
   JANITOR_INTERVAL_MS_DEFAULT,
   JANITOR_INTERVAL_MS_ENV_VAR,
+  JANITOR_BATCH_SIZE_MAX,
+  JANITOR_INTERVAL_MS_MAX,
+  parsePositiveInteger,
 } from "../../src/store-config.js";
 
 const ENV_KEYS = [JANITOR_ENV_VAR, JANITOR_INTERVAL_MS_ENV_VAR, JANITOR_BATCH_SIZE_ENV_VAR];
@@ -131,6 +134,37 @@ describe("janitor config seam (#390)", () => {
     expect(after).toContain("janitor: on");
     expect(after).toContain("janitorIntervalMs: 86400000");
     expect(after).toContain("janitorBatchSize: 64");
+  });
+
+  it("parsePositiveInteger requires a safe integer within its bound", () => {
+    expect(parsePositiveInteger("1000")).toBe(1000);
+    expect(parsePositiveInteger("1e20")).toBeUndefined();
+    expect(parsePositiveInteger("1e308")).toBeUndefined();
+    expect(parsePositiveInteger("1.5")).toBeUndefined();
+    expect(parsePositiveInteger("0")).toBeUndefined();
+    expect(parsePositiveInteger("1000000000000000", JANITOR_BATCH_SIZE_MAX)).toBeUndefined();
+    expect(parsePositiveInteger(String(JANITOR_BATCH_SIZE_MAX), JANITOR_BATCH_SIZE_MAX)).toBe(
+      JANITOR_BATCH_SIZE_MAX,
+    );
+    expect(parsePositiveInteger("9007199254740993", JANITOR_INTERVAL_MS_MAX)).toBeUndefined();
+  });
+
+  it("unsafe/over-bound yaml and env spellings fall back with a warning, never defeating the batch bound", async () => {
+    await writeCfg(
+      "janitorIntervalMs: 100000000000000000000\njanitorBatchSize: 1000000000000000\n",
+    );
+    const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let cfg = loadConfig();
+    expect(cfg.janitorIntervalMs).toBe(JANITOR_INTERVAL_MS_DEFAULT);
+    expect(cfg.janitorBatchSize).toBe(JANITOR_BATCH_SIZE_DEFAULT);
+    expect(spy).toHaveBeenCalled();
+
+    _resetConfigCache();
+    process.env[JANITOR_BATCH_SIZE_ENV_VAR] = "1e20";
+    process.env[JANITOR_INTERVAL_MS_ENV_VAR] = "1e308";
+    cfg = loadConfig();
+    expect(cfg.janitorBatchSize).toBe(JANITOR_BATCH_SIZE_DEFAULT);
+    expect(cfg.janitorIntervalMs).toBe(JANITOR_INTERVAL_MS_DEFAULT);
   });
 
   it("README config docs include the janitor keys and env vars", async () => {

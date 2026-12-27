@@ -45,6 +45,10 @@ export const JANITOR_DEFAULT: JanitorSetting = "on";
 export const JANITOR_INTERVAL_MS_DEFAULT = 24 * 60 * 60 * 1000;
 /** The janitor delete batch an unconfigured store gets: at most 64 rows per statement loop. */
 export const JANITOR_BATCH_SIZE_DEFAULT = 64;
+/** Sane upper bound for the janitor cadence: one year in ms; larger spellings fall back. */
+export const JANITOR_INTERVAL_MS_MAX = 365 * 24 * 60 * 60 * 1000;
+/** Sane upper bound for one delete statement's row count; larger spellings fall back. */
+export const JANITOR_BATCH_SIZE_MAX = 10_000;
 
 /** Runtime guard for values arriving from the config file and the environment. */
 export function isJanitorSetting(value: unknown): value is JanitorSetting {
@@ -58,11 +62,18 @@ export function parseJanitorSetting(raw: string | undefined): JanitorSetting | u
   return isJanitorSetting(candidate) ? candidate : undefined;
 }
 
-/** A positive-integer millisecond/count spelling; empty, fractional, or non-positive -> `undefined`. */
-export function parsePositiveInteger(raw: string | undefined): number | undefined {
+/**
+ * A safe positive-integer millisecond/count spelling, optionally bounded
+ * above; empty, fractional, non-positive, unsafe (`1e20`), or over-bound
+ * -> `undefined` (the caller falls back to its default with a warning).
+ */
+export function parsePositiveInteger(
+  raw: string | undefined,
+  max: number = Number.MAX_SAFE_INTEGER,
+): number | undefined {
   if (raw === undefined) return undefined;
   const n = Number(raw.trim());
-  return Number.isInteger(n) && n >= 1 ? n : undefined;
+  return Number.isSafeInteger(n) && n >= 1 && n <= max ? n : undefined;
 }
 
 /** The `eol` setting's enum: a forced terminator, or `AUTO` = keep the file's dominant one. */
@@ -166,13 +177,23 @@ const StoreConfigSchema = z.object({
   supportedEncodings: z.array(z.string()).default([...SUPPORTED_ENCODINGS]),
   spanMode: z.enum(["hint", "strict"]).default("hint"),
   selectionRange: z.boolean().default(SELECTION_RANGE_DEFAULT),
-  undo_ttl_s: z.number().int().min(-1).default(604800),
-  storeMaxAgeS: z.number().int().min(1).default(2592000),
-  storeMaxTotalBytes: z.number().int().min(0).default(524288000),
+  undo_ttl_s: z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER).default(604800),
+  storeMaxAgeS: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).default(2592000),
+  storeMaxTotalBytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(524288000),
   eol: z.enum(EOL_SETTINGS).default(EOL_DEFAULT),
   janitor: z.enum(JANITOR_SETTINGS).default(JANITOR_DEFAULT),
-  janitorIntervalMs: z.number().int().min(1).default(JANITOR_INTERVAL_MS_DEFAULT),
-  janitorBatchSize: z.number().int().min(1).default(JANITOR_BATCH_SIZE_DEFAULT),
+  janitorIntervalMs: z
+    .number()
+    .int()
+    .min(1)
+    .max(JANITOR_INTERVAL_MS_MAX)
+    .default(JANITOR_INTERVAL_MS_DEFAULT),
+  janitorBatchSize: z
+    .number()
+    .int()
+    .min(1)
+    .max(JANITOR_BATCH_SIZE_MAX)
+    .default(JANITOR_BATCH_SIZE_DEFAULT),
 });
 
 export type StoreConfig = z.infer<typeof StoreConfigSchema>;
@@ -307,7 +328,7 @@ function fsAdapter(): Partial<StoreConfig> {
 
     if (parsed.undo_ttl_s !== undefined) {
       const n = Number(parsed.undo_ttl_s);
-      const res = z.number().int().min(-1).safeParse(n);
+      const res = z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER).safeParse(n);
       if (res.success) {
         out.undo_ttl_s = n;
       } else {
@@ -337,7 +358,12 @@ function fsAdapter(): Partial<StoreConfig> {
         const n = Number(rawMaxAge);
         const isLegacyDays = rawSource === "storeMaxAgeDays" || rawSource === "store_max_age_days";
         if (isLegacyDays) {
-          const res = z.number().int().min(1).safeParse(n);
+          const res = z
+            .number()
+            .int()
+            .min(1)
+            .max(Math.floor(Number.MAX_SAFE_INTEGER / 86400))
+            .safeParse(n);
           if (res.success) {
             out.storeMaxAgeS = n * 86400;
             emitPluginNotice(
@@ -349,7 +375,7 @@ function fsAdapter(): Partial<StoreConfig> {
             );
           }
         } else {
-          const res = z.number().int().min(1).safeParse(n);
+          const res = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).safeParse(n);
           if (res.success) {
             out.storeMaxAgeS = n;
             if (rawSource !== "storeMaxAgeS") {
@@ -439,7 +465,7 @@ function fsAdapter(): Partial<StoreConfig> {
       }
     }
     if (parsed.janitorIntervalMs !== undefined) {
-      const n = parsePositiveInteger(parsed.janitorIntervalMs);
+      const n = parsePositiveInteger(parsed.janitorIntervalMs, JANITOR_INTERVAL_MS_MAX);
       if (n === undefined) {
         emitPluginNotice(
           `dsh-better-edit: janitorIntervalMs "${parsed.janitorIntervalMs}" invalid — expected positive integer ms, fallback to ${JANITOR_INTERVAL_MS_DEFAULT}`,
@@ -449,7 +475,7 @@ function fsAdapter(): Partial<StoreConfig> {
       }
     }
     if (parsed.janitorBatchSize !== undefined) {
-      const n = parsePositiveInteger(parsed.janitorBatchSize);
+      const n = parsePositiveInteger(parsed.janitorBatchSize, JANITOR_BATCH_SIZE_MAX);
       if (n === undefined) {
         emitPluginNotice(
           `dsh-better-edit: janitorBatchSize "${parsed.janitorBatchSize}" invalid — expected positive integer, fallback to ${JANITOR_BATCH_SIZE_DEFAULT}`,
@@ -460,7 +486,7 @@ function fsAdapter(): Partial<StoreConfig> {
     }
     if (parsed.storeMaxTotalBytes !== undefined) {
       const n = Number(parsed.storeMaxTotalBytes);
-      const res = z.number().int().min(0).safeParse(n);
+      const res = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).safeParse(n);
       if (res.success) {
         out.storeMaxTotalBytes = n;
       } else {
@@ -583,7 +609,7 @@ function envAdapter(base: StoreConfig): Partial<StoreConfig> {
   }
   const envJanitorIntervalMs = process.env[JANITOR_INTERVAL_MS_ENV_VAR];
   if (envJanitorIntervalMs !== undefined) {
-    const n = parsePositiveInteger(envJanitorIntervalMs);
+    const n = parsePositiveInteger(envJanitorIntervalMs, JANITOR_INTERVAL_MS_MAX);
     if (n === undefined) {
       emitPluginNotice(
         `dsh-better-edit: ${JANITOR_INTERVAL_MS_ENV_VAR} "${envJanitorIntervalMs}" invalid — expected positive integer ms, fallback to ${base.janitorIntervalMs}`,
@@ -594,7 +620,7 @@ function envAdapter(base: StoreConfig): Partial<StoreConfig> {
   }
   const envJanitorBatchSize = process.env[JANITOR_BATCH_SIZE_ENV_VAR];
   if (envJanitorBatchSize !== undefined) {
-    const n = parsePositiveInteger(envJanitorBatchSize);
+    const n = parsePositiveInteger(envJanitorBatchSize, JANITOR_BATCH_SIZE_MAX);
     if (n === undefined) {
       emitPluginNotice(
         `dsh-better-edit: ${JANITOR_BATCH_SIZE_ENV_VAR} "${envJanitorBatchSize}" invalid — expected positive integer, fallback to ${base.janitorBatchSize}`,

@@ -1,5 +1,8 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { splitLines } from "../../src/utils.js";
 import { initHasher } from "../../src/hashline/hash-assign.js";
 import {
@@ -231,45 +234,78 @@ describe("grant resolution rejects expired active leases without GC (#389)", () 
     expect(lease!.updatedAt).toBeTypeOf("number");
   });
 
-  it("leaseSourceFrom treats an expired active lease as absent at its injected clock", () => {
-    const snapshotHash = snapshotHashFor("alpha\n");
-    const row = (updatedAt: number, retiredAt: number | null) => ({
-      lineId: 1,
-      canonHash: "canon",
-      snapshotHash,
-      lineNumber: 1,
-      retiredAt,
-      updatedAt,
-    });
-    const storeWith = (lease: ReturnType<typeof row>): HashStore =>
-      ({
-        leaseFor: () => lease,
-        leaseHomes: () => [],
-      }) as unknown as HashStore;
-    const clock = () => NOW;
-    const atCutoff = leaseSourceFrom(
-      storeWith(row(activeLeaseCutoff(NOW), null)),
-      "s",
-      "/file.ts",
-      new Map([[1, 1]]),
-      clock,
-    );
-    expect(atCutoff.leaseFor("AA11")).toBeDefined();
-    const pastCutoff = leaseSourceFrom(
-      storeWith(row(activeLeaseCutoff(NOW) - 1, null)),
-      "s",
-      "/file.ts",
-      new Map([[1, 1]]),
-      clock,
-    );
-    expect(pastCutoff.leaseFor("AA11")).toBeUndefined();
-    const retired = leaseSourceFrom(
-      storeWith(row(activeLeaseCutoff(NOW) - 1, NOW - 1000)),
-      "s",
-      "/file.ts",
-      new Map([[1, 1]]),
-      clock,
-    );
-    expect(retired.leaseFor("AA11")?.retiredAt).toBe(NOW - 1000);
+  it("through a real temp DB: leaseFor boundary resolves, 1 ms past is absent, retired passes through", () => {
+    const dir = mkdtempSync(join(tmpdir(), "lease389-"));
+    const db = new DatabaseSync(join(dir, "store.sqlite"));
+    try {
+      const lineage = createLineageStore(db);
+      const path = "/resolve-aged.ts";
+      const content = "alpha\nbravo\ncharlie\n";
+      const hashes = ["AA11", "AA12", "AA13"];
+      lineage.commitSnapshot({
+        path,
+        content,
+        hashes,
+        leases: {
+          sessionKey: "s",
+          rows: hashes.map((hash, position) => ({ position, hash })),
+        },
+      });
+      const store = lineage as unknown as HashStore;
+      const source = leaseSourceFrom(store, "s", path, new Map([[1, 1]]), () => NOW);
+      const age = (updatedAt: number, retiredAt: number | null) =>
+        db
+          .prepare("UPDATE served_leases SET updated_at = ?, retired_at = ? WHERE anchor = 'AA11'")
+          .run(updatedAt, retiredAt);
+
+      age(activeLeaseCutoff(NOW), null);
+      expect(source.leaseFor("AA11")).toBeDefined();
+
+      age(activeLeaseCutoff(NOW) - 1, null);
+      expect(lineage.leaseFor("s", path, "AA11")).toBeDefined();
+      expect(source.leaseFor("AA11")).toBeUndefined();
+
+      age(activeLeaseCutoff(NOW) - 1, NOW - 1000);
+      expect(source.leaseFor("AA11")?.retiredAt).toBe(NOW - 1000);
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("through a real temp DB: leaseHomes filters the aged active lease, keeps boundary and retired", () => {
+    const dir = mkdtempSync(join(tmpdir(), "lease389-homes-"));
+    const db = new DatabaseSync(join(dir, "store.sqlite"));
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    try {
+      const lineage = createLineageStore(db);
+      const hashes = ["AA11", "AA12", "AA13"];
+      for (const path of ["/boundary.ts", "/past.ts", "/retired.ts"]) {
+        lineage.commitSnapshot({
+          path,
+          content: "alpha\nbravo\ncharlie\n",
+          hashes,
+          leases: {
+            sessionKey: "s",
+            rows: hashes.map((hash, position) => ({ position, hash })),
+          },
+        });
+      }
+      const age = db.prepare(
+        "UPDATE served_leases SET updated_at = ?, retired_at = ? WHERE file_path = ?",
+      );
+      age.run(activeLeaseCutoff(NOW), null, "/boundary.ts");
+      age.run(activeLeaseCutoff(NOW) - 1, null, "/past.ts");
+      age.run(activeLeaseCutoff(NOW) - 1, NOW - 1000, "/retired.ts");
+
+      expect([...lineage.leaseHomes("s", "/excluded.ts", "AA11")].sort()).toEqual([
+        "/boundary.ts",
+        "/retired.ts",
+      ]);
+    } finally {
+      nowSpy.mockRestore();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

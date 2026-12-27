@@ -1,21 +1,21 @@
 /**
  * JanitorLifecycle — wires the per-store janitor pass (#390/#391) into dsh
  * agent lifecycle boundaries, off the tool hot path (#392). Steady-state
- * maintenance arms on the `agent/status` idle transition and runs through
- * `Agent.runMaintenance()` (busy throw guarded); shutdown runs from the
- * per-agent effect teardown, inside the slot scope per attached path,
- * before `detachAgent`, never opening a cold store. A throttled/off pass
- * takes no scope, keeping teardown's synchronous close. Listeners are
- * effect-owned: HMR re-arms, and the persistent stamp plus single-flight
- * prevents a duplicate sweep. Baseline-only APIs (no 0.4 Fiber/timer).
+ * maintenance arms on `agent/status` idle through `Agent.runMaintenance()`
+ * (busy throw guarded); shutdown runs from the per-agent effect teardown
+ * inside the slot scope, before `detachAgent`, never opening a cold store.
+ * A due pass makes the cleanup awaited (pass, then detach) so a
+ * promise-returning disposer settles only after both; a throttled/off pass
+ * invokes detach synchronously, keeping teardown's synchronous close.
+ * Effect-owned listeners re-arm on HMR; the stamp dedupes sweeps.
  * @module dsh-better-edit/janitor-lifecycle
  */
 import type { Agent } from "@deepseek-ai/dsh-agent";
-import { openDatabaseAtPath } from "./hash-store.js";
+import { openDatabaseAtPath, rebuildStoreAtPath } from "./store/index.js";
 import { agentStorePaths, withStoreScope } from "./store-lifecycle-slot.js";
 import {
   createDbJanitorStoreFace,
-  JANITOR_LAST_RUN_META_KEY,
+  isJanitorDue,
   runJanitorPass,
   type JanitorClock,
   type JanitorDeps,
@@ -44,6 +44,8 @@ export interface JanitorLifecycleDeps {
   clock: JanitorClock;
   /** Pass-level seams (deep-check/rebuild/notice) forwarded to the pass. */
   passDeps?: JanitorDeps;
+  /** Per-path pass seams, merged over `passDeps`; production binds the path's quarantine/rebuild seam here. */
+  passDepsForPath?: (storePath: string) => JanitorDeps;
   /** Channel for a contained lifecycle failure; defaults to the plugin notice channel. */
   reportError?: (message: string) => void;
 }
@@ -74,22 +76,39 @@ function productionDeps(overrides?: Partial<JanitorLifecycleDeps>): JanitorLifec
     settings: janitorSettings,
     clock: { now: () => Date.now() },
     reportError: emitPluginNotice,
+    passDepsForPath: (storePath) => ({
+      rebuild: () => rebuildStoreAtPath(storePath),
+    }),
     ...overrides,
   };
 }
 
 /**
- * Synchronous due probe over the persistent stamp, mirroring the pass's own
- * rule (a non-finite stamp reads as never-run). Lets a throttled, off, or
- * cold shutdown skip the slot scope entirely instead of deferring teardown.
+ * Synchronous due probe over the persistent stamp (the pass's own shared
+ * rule). Lets a throttled, off, or cold shutdown skip the slot scope
+ * entirely instead of deferring teardown — and detach synchronously.
  */
 function isDue(face: JanitorStoreFace, settings: JanitorSettings, now: number): boolean {
-  if (settings.janitor === "off") return false;
-  const stamped = face.getMeta(JANITOR_LAST_RUN_META_KEY);
-  if (stamped === undefined) return true;
-  const lastRun = Number(stamped);
-  if (!Number.isFinite(lastRun)) return true;
-  return now - lastRun >= settings.janitorIntervalMs;
+  return isJanitorDue(face, settings, now);
+}
+
+/** Whether any attached path holds a live handle with a due pass. Cold/store-unreadable paths never count. */
+function hasDuePass(deps: JanitorLifecycleDeps, agentToken: string): boolean {
+  let paths: readonly string[];
+  try {
+    paths = deps.pathsForAgent(agentToken);
+  } catch {
+    return false;
+  }
+  for (const storePath of paths) {
+    try {
+      const face = deps.openFace(storePath);
+      if (face !== undefined && isDue(face, deps.settings(), deps.clock.now())) return true;
+    } catch {
+      // HACK: an unprobeable face is skipped — teardown still detaches the path
+    }
+  }
+  return false;
 }
 
 async function runPassForPaths(
@@ -105,10 +124,12 @@ async function runPassForPaths(
       if (face === undefined) continue;
       const settings = deps.settings();
       if (!isDue(face, settings, deps.clock.now())) continue;
+      const passDeps: JanitorDeps = {
+        ...deps.passDeps,
+        ...deps.passDepsForPath?.(storePath),
+      };
       outcomes.push(
-        await deps.withScope(storePath, () =>
-          runJanitorPass(face, deps.clock, settings, deps.passDeps),
-        ),
+        await deps.withScope(storePath, () => runJanitorPass(face, deps.clock, settings, passDeps)),
       );
     } catch (error) {
       (deps.reportError ?? emitPluginNotice)(
@@ -187,4 +208,42 @@ export async function runShutdownJanitorPass(
     return [];
   }
   return runPassForPaths(paths, deps);
+}
+
+/**
+ * The awaited shutdown teardown the per-agent effect cleanup returns: a
+ * due pass completes (reported separately on failure) before `detach`
+ * runs — `try { await pass } finally { await detach }` — while a cold,
+ * off, or throttled agent invokes `detach` synchronously (its close stays
+ * the synchronous 1→0 fast path) and only the returned promise is async.
+ * Detach errors propagate to the caller, which reports them as detach
+ * failures; pass errors are reported here and never mask the detach.
+ */
+export async function runShutdownTeardown(
+  agentToken: string,
+  detach: () => Promise<void>,
+  overrides?: Partial<JanitorLifecycleDeps>,
+): Promise<void> {
+  const deps = productionDeps(overrides);
+  if (!hasDuePass(deps, agentToken)) {
+    await detach();
+    return;
+  }
+  try {
+    await runShutdownJanitorPass(agentToken, overrides);
+  } catch (error) {
+    (deps.reportError ?? emitPluginNotice)(
+      `dsh-better-edit: janitor shutdown pass failed for agent ${agentToken}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  } finally {
+    await detach();
+  }
+}
+
+/** Whether the shutdown teardown for this agent would run a due pass (synchronous probe, cold-safe). */
+export function isShutdownJanitorDue(
+  agentToken: string,
+  overrides?: Partial<JanitorLifecycleDeps>,
+): boolean {
+  return hasDuePass(productionDeps(overrides), agentToken);
 }

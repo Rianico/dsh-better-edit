@@ -97,8 +97,14 @@ interface StubHost {
   layer: { get(name: string): unknown };
   rootListeners: Map<string, (payload: unknown) => void>;
   readonly warnings: readonly string[];
-  /** Run the effect cleanups Cordis runs when the agent is disposed. */
-  disposeAgent(): void;
+  /**
+   * Run the effect cleanups the way Cordis runs them at disposal: await
+   * each promise-returning disposer in turn, and only then dispatch the
+   * post-teardown `agent/disposed` marker into `disposedEvents`.
+   */
+  disposeAgent(): Promise<void>;
+  /** Post-teardown notifications, in dispatch order. */
+  readonly disposedEvents: string[];
 }
 
 /**
@@ -118,7 +124,8 @@ function createStubHost(agentId: string): StubHost {
     get: (name: string, scope?: unknown) => (scope === undefined ? layer.get(name) : undefined),
     layers: { scoped },
   };
-  const cleanups: Array<() => void> = [];
+  const cleanups: Array<() => unknown> = [];
+  const disposedEvents: string[] = [];
   const agentCtx = {
     tools: {
       register(def: { name: string }) {
@@ -141,7 +148,7 @@ function createStubHost(agentId: string): StubHost {
     },
     effect(fn: () => unknown) {
       const cleanup = fn();
-      if (typeof cleanup === "function") cleanups.push(cleanup as () => void);
+      if (typeof cleanup === "function") cleanups.push(cleanup as () => unknown);
       return () => {};
     },
   };
@@ -169,8 +176,10 @@ function createStubHost(agentId: string): StubHost {
     layer,
     rootListeners,
     warnings: consoleWarnings.messages,
-    disposeAgent() {
-      for (const run of cleanups) run();
+    disposedEvents,
+    async disposeAgent() {
+      for (const run of cleanups) await run();
+      disposedEvents.push("agent/disposed", "session/disposed");
     },
   };
 }
@@ -353,9 +362,14 @@ describe("agent-store — attach, scope and teardown wiring", () => {
     seeder.close();
 
     const slotsBeforeDispose = _slotCountForTests();
-    host.disposeAgent();
-
-    await vi.waitFor(() => expect(handleIsOpen(store)).toBe(false));
+    const disposing = host.disposeAgent();
+    expect(host.disposedEvents).toEqual([]);
+    await disposing;
+    // HACK: Strong form: the disposer promise settled only after pass + detach,
+    // HACK: and the post-teardown notifications fired after both — the handle is
+    // HACK: already closed on the very next assertion, no polling.
+    expect(handleIsOpen(store)).toBe(false);
+    expect(host.disposedEvents).toEqual(["agent/disposed", "session/disposed"]);
     expect(ownerCount(storePath)).toBe(0);
     expect(_slotCountForTests()).toBe(slotsBeforeDispose - 1);
 
@@ -377,10 +391,8 @@ describe("agent-store — attach, scope and teardown wiring", () => {
       throw new Error("close exploded in teardown");
     });
 
-    expect(() => host.disposeAgent()).not.toThrow();
-    await vi.waitFor(() =>
-      expect(host.warnings.some((m) => m.includes("store detach failed"))).toBe(true),
-    );
+    await expect(host.disposeAgent()).resolves.toBeUndefined();
+    expect(host.warnings.some((m) => m.includes("store detach failed"))).toBe(true);
     closeSpy.mockRestore();
     await flushMicrotasks();
 

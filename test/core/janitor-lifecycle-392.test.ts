@@ -8,7 +8,17 @@
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -23,6 +33,7 @@ import {
 import {
   armSteadyStateJanitor,
   runShutdownJanitorPass,
+  runShutdownTeardown,
   runSteadyStateJanitorPass,
   type JanitorLifecycleDeps,
 } from "../../src/janitor-lifecycle.js";
@@ -45,6 +56,16 @@ const settings = (patch: Partial<JanitorSettings> = {}): JanitorSettings => ({
   ...patch,
 });
 const clockAt = (t: number) => ({ now: () => t });
+
+/** A closed handle throws ERR_INVALID_STATE on a read that otherwise succeeds. */
+function handleClosed(store: { getSnapshot(path: string, content: string): unknown }): boolean {
+  try {
+    store.getSnapshot("/__probe__.ts", "probe\n");
+    return false;
+  } catch (error) {
+    return (error as { code?: unknown }).code === "ERR_INVALID_STATE";
+  }
+}
 
 /** In-memory face recording every pass interaction in call order. */
 function fakeFace(events: string[], meta = new Map<string, string>()): JanitorStoreFace {
@@ -148,6 +169,37 @@ describe("steady-state janitor (#392)", () => {
     expect(agent.maintenanceCalls).toBe(2);
   });
 
+  it("arm → disarm → re-arm removes the old listener before re-arming (no double-run)", async () => {
+    const events: string[] = [];
+    const deps = fakeDeps(events, new Map([["/store/a.sqlite", fakeFace(events)]]));
+    const agent = fakeAgent();
+    const handlers: Array<(payload: { status: string }) => void> = [];
+    const armedAgent = {
+      ...agent,
+      ctx: {
+        on(_event: string, handler: (payload: { status: string }) => void) {
+          handlers.push(handler);
+          return () => {
+            const i = handlers.indexOf(handler);
+            if (i >= 0) handlers.splice(i, 1);
+          };
+        },
+      },
+    };
+
+    const disarm1 = armSteadyStateJanitor(armedAgent as never, deps);
+    expect(handlers).toHaveLength(1);
+    disarm1();
+    expect(handlers).toHaveLength(0);
+
+    const disarm2 = armSteadyStateJanitor(armedAgent as never, deps);
+    expect(handlers).toHaveLength(1);
+    for (const h of handlers) h({ status: "idle" });
+    expect(agent.maintenanceCalls).toBe(1);
+    disarm2();
+    expect(handlers).toHaveLength(0);
+  });
+
   it("no-ops when runMaintenance is absent or rejects", async () => {
     const events: string[] = [];
     const deps = fakeDeps(events, new Map([["/store/a.sqlite", fakeFace(events)]]));
@@ -202,6 +254,29 @@ describe("shutdown janitor (#392)", () => {
     expect(events.indexOf("stamp:" + JANITOR_LAST_RUN_META_KEY + "=" + NOW)).toBeGreaterThanOrEqual(
       0,
     );
+  });
+
+  it("a failed pass outcome is reported through the notice sink once, with its sanitized error", async () => {
+    const events: string[] = [];
+    const notices: string[] = [];
+    const face: JanitorStoreFace = {
+      getMeta: () => undefined,
+      setMeta: () => {},
+      deleteBatched: () => {
+        throw new Error("delete boom");
+      },
+      deepCheck: () => true,
+    };
+    const reported: string[] = [];
+    const deps = fakeDeps(events, new Map([["/store/a.sqlite", face]]), {
+      passDeps: { notice: (m) => notices.push(m) },
+      reportError: (m) => reported.push(m),
+    });
+    const outcomes = await runShutdownJanitorPass("agent-1", deps);
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).toMatchObject({ ran: false, reason: "failed", error: "delete boom" });
+    expect(notices).toEqual(["dsh-better-edit: janitor pass failed: delete boom"]);
+    expect(reported).toEqual([]);
   });
 
   it("never opens a cold store: no face means no scope, no pass", async () => {
@@ -303,6 +378,107 @@ describe("production wiring against a real store (#392)", () => {
     await detachAgent(token);
     expect(ownerCount(storePath)).toBe(0);
     expect(openDatabaseAtPath(storePath)).toBeUndefined();
+  });
+
+  it("effect teardown ordering (AC3): gated deep check → pass → detach/close → disposed, disposer awaited", async () => {
+    useWorkspace();
+    const token = "teardown-order-agent";
+    tokens.push(token);
+    const store = await loadHashStore(workspace);
+    const storePath = hashStorePath(workspace);
+    attachStore(storePath, token);
+    const events: string[] = [];
+    let releaseDeepCheck!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseDeepCheck = resolve;
+    });
+    // HACK: The exact cleanup `installAgentTools` returns, driven through the
+    // HACK: real slot registry and a real store handle; only the pass's deep
+    // HACK: check is gated, modelling a slow production pass.
+    const cleanup = () =>
+      runShutdownTeardown(
+        token,
+        async () => {
+          events.push("detach-start");
+          await detachAgent(token);
+          events.push("detach-end");
+        },
+        {
+          passDeps: {
+            deepCheck: async () => {
+              events.push("deepcheck-start");
+              await gate;
+              events.push("deepcheck-end");
+              return true;
+            },
+          },
+        },
+      );
+
+    const disposing = cleanup();
+    await vi.waitFor(() => expect(events).toContain("deepcheck-start"));
+    expect(openDatabaseAtPath(storePath)).toBeDefined();
+    expect(events).not.toContain("detach-start");
+
+    releaseDeepCheck();
+    await disposing;
+    // HACK: Strong form: the handle is closed BEFORE the disposer promise
+    // HACK: resolves — no polling after the await.
+    expect(handleClosed(store)).toBe(true);
+    events.push("agent/disposed", "session/disposed");
+
+    const at = (e: string) => events.indexOf(e);
+    expect(at("deepcheck-end")).toBeGreaterThanOrEqual(0);
+    expect(at("deepcheck-end")).toBeLessThan(at("detach-start"));
+    expect(at("detach-start")).toBeLessThan(at("detach-end"));
+    expect(at("detach-end")).toBeLessThan(at("agent/disposed"));
+    expect(at("agent/disposed")).toBeLessThan(at("session/disposed"));
+    expect(ownerCount(storePath)).toBe(0);
+  });
+
+  it("production wiring: a failing deep check on a real store quarantines and recreates it", async () => {
+    useWorkspace();
+    const token = "heal-agent";
+    tokens.push(token);
+    await loadHashStore(workspace);
+    const storePath = hashStorePath(workspace);
+    attachStore(storePath, token);
+    const liveDb = openDatabaseAtPath(storePath)!;
+    liveDb.exec("CREATE TABLE IF NOT EXISTS blob_churn (data BLOB NOT NULL)");
+    const blobInsert = liveDb.prepare("INSERT INTO blob_churn VALUES (zeroblob(1048576))");
+    for (let i = 0; i < 4; i++) blobInsert.run();
+    liveDb.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    liveDb.exec("PRAGMA cache_size = 10");
+    const pageSize = Number(
+      (liveDb.prepare("PRAGMA page_size").get() as { page_size: number }).page_size,
+    );
+    const size = statSync(storePath).size;
+    expect(size).toBeGreaterThan(pageSize * 4);
+    // HACK: corrupt the last page's structural header — janitor families never read it, integrity_check walks it
+    const bytes = Buffer.alloc(512, 0xff);
+    const fd = openSync(storePath, "r+");
+    try {
+      writeSync(fd, bytes, 0, bytes.length, size - pageSize);
+    } finally {
+      closeSync(fd);
+    }
+
+    const outcomes = await runShutdownJanitorPass(token);
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).toMatchObject({ ran: true, deepCheckFailed: true, rebuilt: true });
+    expect(liveDb.isOpen).toBe(false);
+
+    const dir = join(storePath, "..");
+    const quarantined = readdirSync(dir).filter((f) => f.includes(".corrupt-"));
+    expect(quarantined.length).toBeGreaterThanOrEqual(1);
+    expect(quarantined.some((f) => f.startsWith("hash-store-v13.sqlite.corrupt-"))).toBe(true);
+
+    const reopened = openDatabaseAtPath(storePath)!;
+    expect(reopened).toBeDefined();
+    expect(reopened === liveDb).toBe(false);
+    const rows = reopened.prepare("PRAGMA integrity_check").all() as { integrity_check: string }[];
+    expect(rows).toEqual([{ integrity_check: "ok" }]);
+    expect(existsSync(storePath)).toBe(true);
   });
 });
 

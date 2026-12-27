@@ -74,11 +74,17 @@ function isBusyError(error: unknown): boolean {
   return error instanceof Error && /busy|locked/i.test(error.message);
 }
 
-function restoreBusyTimeout(face: CompactionStoreFace, previous: number): void {
+/**
+ * Restore the caller's busy timeout; `false` when the restore itself threw.
+ * The outcome must surface that the store was left under the short budget:
+ * a successful `VACUUM` whose restore failed downgrades to `failed`.
+ */
+function restoreBusyTimeout(face: CompactionStoreFace, previous: number): boolean {
   try {
     face.setBusyTimeout(previous);
+    return true;
   } catch {
-    // HACK: a failed restore must not mask the vacuum outcome already decided
+    return false;
   }
 }
 
@@ -88,7 +94,10 @@ function restoreBusyTimeout(face: CompactionStoreFace, previous: number): void {
  * error into `failed`. The caller's busy timeout is restored after every
  * vacuum attempt, succeeded or not.
  */
-export function compactStore(face: CompactionStoreFace): CompactionOutcome {
+export function compactStore(
+  face: CompactionStoreFace,
+  floorBytes: number = COMPACTION_MIN_FREE_BYTES,
+): CompactionOutcome {
   let pageSize = 0;
   let pageCount = 0;
   let freePages = 0;
@@ -110,10 +119,7 @@ export function compactStore(face: CompactionStoreFace): CompactionOutcome {
     if (face.isInTransaction()) return { ...base, reason: "in-transaction" };
     if (freePages === 0) return { ...base, reason: "no-free-pages" };
     const freeBytes = freePages * pageSize;
-    if (
-      freeBytes < COMPACTION_MIN_FREE_BYTES ||
-      freeBytes < COMPACTION_MIN_FREE_RATIO * bytesBefore
-    ) {
+    if (freeBytes < floorBytes || freeBytes < COMPACTION_MIN_FREE_RATIO * bytesBefore) {
       return { ...base, reason: "below-threshold" };
     }
     const previousTimeout = face.getBusyTimeout();
@@ -128,12 +134,13 @@ export function compactStore(face: CompactionStoreFace): CompactionOutcome {
         bytesAfter: bytesBefore,
       };
     }
-    restoreBusyTimeout(face, previousTimeout);
+    const restored = restoreBusyTimeout(face, previousTimeout);
     const afterPages = face.pageCount();
     const bytesAfter = pageSize * afterPages;
     return {
       ...base,
-      reason: "completed",
+      // HACK: a failed restore leaves the 250 ms budget in force, so even a ran vacuum reports failed
+      reason: restored ? "completed" : "failed",
       bytesAfter,
       reclaimedBytes: Math.max(0, bytesBefore - bytesAfter),
       pageCount: afterPages,

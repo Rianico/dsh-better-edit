@@ -137,6 +137,9 @@ eol: AUTO # 行尾：AUTO（文件主导行尾，其次系统行尾）| LF | CRL
 undo_ttl_s: 604800 # 撤销历史 TTL（秒）；-1 = 永久保留（默认 604800 = 7 天）
 storeMaxAgeS: 2592000 # central 清理：runtime/<name>-<hash8>/ 目录最大闲置时长（秒），超时后被清理（默认 2592000 = 30 天）
 storeMaxTotalBytes: 524288000 # central 清理：runtime/ 下总字节数上限，超限后按 LRU 清理（默认 524288000 = 500 MB)
+janitor: on # on | off——per-store pass 到期时清扫过期/异世代/悬空行
+janitorIntervalMs: 86400000 # 两次已完成 janitor pass 的最小间隔（毫秒，持久化在 store meta 中）
+janitorBatchSize: 64 # 每条 delete 语句最多删除的行数
 ```
 
 > [!TIP]

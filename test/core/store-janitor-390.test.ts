@@ -311,16 +311,82 @@ describe("janitor pass (#390)", () => {
     }
   });
 
-  it("a throwing deep check is a failed check and still routes to rebuild", async () => {
+  it("a corruption-class throwing deep check is a failed check and routes to rebuild", async () => {
     const { db } = newDb();
     try {
+      const corrupt = Object.assign(new Error("database disk image is malformed"), {
+        errcode: 11,
+      });
       const outcome = await runJanitorPass(createDbJanitorStoreFace(db), clockAt(NOW), settings(), {
         deepCheck: () => {
-          throw new Error("check boom");
+          throw corrupt;
         },
         rebuild: () => true,
       });
-      expect(outcome).toMatchObject({ ran: true, deepCheckFailed: true, rebuilt: true });
+      expect(outcome).toMatchObject({
+        ran: true,
+        deepCheckFailed: true,
+        deepCheckTransientError: false,
+        rebuilt: true,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("a transient throwing deep check is a distinct non-heal outcome: no rebuild, no compaction", async () => {
+    const { db } = newDb();
+    try {
+      let rebuildCalls = 0;
+      let compactCalls = 0;
+      const face = createDbJanitorStoreFace(db);
+      const wrapped: JanitorStoreFace = {
+        ...face,
+        compact: () => {
+          compactCalls++;
+          return face.compact!();
+        },
+      };
+      const outcome = await runJanitorPass(wrapped, clockAt(NOW), settings(), {
+        deepCheck: () => {
+          throw new Error("database is locked");
+        },
+        rebuild: () => {
+          rebuildCalls++;
+          return true;
+        },
+      });
+      expect(outcome).toMatchObject({
+        ran: true,
+        deepCheckFailed: false,
+        deepCheckTransientError: true,
+        rebuilt: false,
+      });
+      expect(outcome.compaction.reason).toBe("skipped");
+      expect(rebuildCalls).toBe(0);
+      expect(compactCalls).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("a failed pass reports a contained notice with the sanitized error and keeps it on the outcome", async () => {
+    const { db } = newDb();
+    try {
+      const notices: string[] = [];
+      const real = createDbJanitorStoreFace(db);
+      const broken: JanitorStoreFace = {
+        ...real,
+        deleteBatched: () => {
+          throw new Error("boom\nwith\tcontrols");
+        },
+      };
+      const outcome = await runJanitorPass(broken, clockAt(NOW), settings(), {
+        notice: (m) => notices.push(m),
+      });
+      expect(outcome).toMatchObject({ ran: false, reason: "failed", error: "boom with controls" });
+      expect(notices).toEqual(["dsh-better-edit: janitor pass failed: boom with controls"]);
+      expect(meta(db)).toBeUndefined();
     } finally {
       db.close();
     }
@@ -352,9 +418,23 @@ describe("janitor pass (#390)", () => {
     const { db, path } = newDb();
     try {
       expect(HASH_STORE_VERSION).toBe(13);
+      // HACK: Seed the identity anchors the stamp must not disturb, then run a
+      // HACK: real pass: identity, anchor_generation, and version all survive,
+      // HACK: and the janitor stamp lands beside them.
+      db.exec("INSERT INTO meta (key, value) VALUES ('anchor_generation', '7'), ('version', '13')");
       const before = storeIdentityFor(path);
+      expect(before).toBe("ws-abc");
       await runJanitorPass(createDbJanitorStoreFace(db), clockAt(NOW), settings());
       expect(storeIdentityFor(path)).toBe(before);
+      const anchor = db.prepare("SELECT value FROM meta WHERE key = 'anchor_generation'").get() as {
+        value: string;
+      };
+      const version = db.prepare("SELECT value FROM meta WHERE key = 'version'").get() as {
+        value: string;
+      };
+      expect(anchor.value).toBe("7");
+      expect(version.value).toBe("13");
+      expect(meta(db)).toBe(String(NOW));
       expect(JANITOR_LAST_RUN_META_KEY).not.toBe("anchor_generation");
       expect(JANITOR_LAST_RUN_META_KEY).not.toBe("version");
     } finally {

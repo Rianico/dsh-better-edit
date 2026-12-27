@@ -46,7 +46,7 @@ import {
 import { configDir, releaseHashStore } from "./store/index.js";
 import { ensureDefaultConfig } from "./store-config.js";
 import { detachAgent } from "./store-lifecycle-slot.js";
-import { armSteadyStateJanitor, runShutdownJanitorPass } from "./janitor-lifecycle.js";
+import { armSteadyStateJanitor, runShutdownTeardown } from "./janitor-lifecycle.js";
 import { onAppStart, onSessionStart } from "./store/index.js";
 import { emitPluginNotice } from "./notice-channel.js";
 import { REQUIRED_SERVICES } from "./required-services.js";
@@ -294,6 +294,7 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       read: readInstalled,
     });
 
+    // HACK: the cleanup RETURNS its promise so Cordis awaits pass-then-detach before disposed fires
     return () => {
       disposed = true;
       for (const dispose of disposers) {
@@ -305,10 +306,7 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       }
       disposers.length = 0;
 
-      void (async () => {
-        await runShutdownJanitorPass(agent.id);
-        await detachAgent(agent.id);
-      })().catch((error) =>
+      return runShutdownTeardown(agent.id, () => detachAgent(agent.id)).catch((error) =>
         emitPluginNotice(
           `dsh-better-edit: store detach failed for agent ${agent.id}: ${error instanceof Error ? error.message : String(error)}`,
         ),

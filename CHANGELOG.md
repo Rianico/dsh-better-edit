@@ -18,6 +18,10 @@ All notable changes to this project will be documented in this file.
 * **janitor:** throttled batched store pass — one entrypoint sweeps expired/foreign/dangling lease, snapshot, undo, and served-meta families in batches of at most `janitorBatchSize` through the busy-retry path, reports per-family counts, stamps a persistent throttle in the store meta map (off/throttled/failed runs never mark; single-flighted in process), and deep-checks after marking with quarantine/rebuild routing; config seam `janitor`/`janitorIntervalMs`/`janitorBatchSize` with per-key env overrides. No schema version bump.
 * **janitor:** shared lease-expiry semantics — one owner (`src/lease-expiry.ts`) defines the 7-day active cutoff and 1-hour retired grace consumed by grant resolution, the snapshot pin probe, store-open pruning, and the foreign-generation sweep; expired active leases are treated as absent at resolution (boundary equality still resolves), and explicit SQL deletion predicates for expired-active, retired-past-grace, foreign-generation, and dangling lease/snapshot families are exported for the janitor pass. No schema version bump.
 
+### Bug Fixes
+
+* **janitor:** review-round remediation — production now binds the per-path quarantine/rebuild heal seam (only corruption-class deep-check failures route there; transient throws are a distinct non-heal outcome), the per-agent teardown cleanup returns its promise so Cordis awaits pass-then-detach (cold/off/throttled still closes synchronously), safe-integer bounds cap the janitor interval/batch config, a failed busy-timeout restore after `VACUUM` downgrades compaction to `failed`, and a permanently failing pass reports a contained sanitized notice instead of discarding its error.
+
 ## [1.9.0] - 2026-12-27
 
 ### Features

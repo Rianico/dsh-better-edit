@@ -32,6 +32,9 @@ import { HASH_STORE_VERSION, HASH_STORE_BUSY_TIMEOUT } from "./constants.js";
 import { isValidOutlineFoldRange, type OutlineFoldRange } from "./outline-folds.js";
 export type { OutlineFoldRange } from "./outline-folds.js";
 import { DomainError } from "./domain-errors.js";
+import { isCorruptionError } from "./store-corruption.js";
+
+export { isCorruptionError } from "./store-corruption.js";
 import {
   isValidHashList,
   reportVacuum,
@@ -427,22 +430,6 @@ export type InternalHashStore = HashStore & ServedPersistence & LineageStore;
 // SAFETY: loadHashStore returns InternalHashStore (HashStore & ServedPersistence & LineageStore) — cast narrows to served view, validated via ServedPersistence interface; safe because InternalHashStore extends all three.
 export function loadServedStore(cwd?: string): Promise<ServedPersistence> {
   return loadHashStore(cwd) as unknown as Promise<ServedPersistence>;
-}
-
-export function isCorruptionError(error: unknown): boolean {
-  if (error instanceof DomainError) return false;
-  if (error && typeof error === "object") {
-    const errcode = (error as { errcode?: unknown }).errcode;
-    if (typeof errcode === "number") {
-      return errcode === 11 || errcode === 24 || errcode === 26;
-    }
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === "string" && /NOTADB|CORRUPT/.test(code)) return true;
-  }
-  return (
-    error instanceof Error &&
-    /corrupt|not a database|malformed|database disk image/i.test(error.message)
-  );
 }
 
 function openDbWithBusyRetry(storePath: string): {
@@ -1551,6 +1538,29 @@ export function openDatabaseAtPath(storePath: string): DatabaseSync | undefined 
 function isStoreOpenAtPath(storePath: string): boolean {
   const entry = stores.get(storePath);
   return entry !== undefined && entry.db.isOpen;
+}
+
+/**
+ * The janitor's production heal seam for one store path: close the live
+ * handle (if any), quarantine the main file plus `-wal`/`-shm` beside it,
+ * and reopen through the ordinary open path (which re-adopts a predecessor
+ * generation and re-runs its corruption retries on the fresh file).
+ * Resolves `true` only when a live handle exists again afterwards; the
+ * quarantined bytes are never deleted. Never throws — a failed heal reads
+ * as `false` so the pass can report it and move on.
+ */
+export async function rebuildStoreAtPath(storePath: string): Promise<boolean> {
+  try {
+    closeStoreAtPath(storePath);
+    await quarantineStore(storePath);
+    await loadHashStoreAtPath(storePath);
+    return isStoreOpenAtPath(storePath);
+  } catch (error) {
+    emitPluginNotice(
+      `dsh-better-edit: store rebuild failed for ${storePath}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return false;
+  }
 }
 
 /** Test-only: how many in-flight opens the coalescing map still holds. */

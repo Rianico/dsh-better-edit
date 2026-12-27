@@ -21,7 +21,8 @@ import {
   retiredPastGraceLeaseDeletionPredicate,
   type SqlDeletionPredicate,
 } from "./lease-expiry.js";
-import { deepCheckDatabase } from "./health.js";
+import { deepCheckDatabase } from "./store/deep-check.js";
+import { isCorruptionError } from "./store-corruption.js";
 import { emitPluginNotice, janitorNoticeMessage } from "./notice-channel.js";
 import {
   compactStore,
@@ -79,8 +80,8 @@ export interface JanitorStoreFace {
   setMeta(key: string, value: string): void;
   deleteBatched(table: string, predicate: SqlDeletionPredicate, batchSize: number): number;
   deepCheck(): boolean;
-  /** Gated post-sweep compaction; absent on a face that cannot compact. */
-  compact?(): CompactionOutcome;
+  /** Gated post-sweep compaction; absent on a face that cannot compact. `floorBytes` overrides the minimum free-bytes gate. */
+  compact?(floorBytes?: number): CompactionOutcome;
 }
 
 /** Heal seams supplied by the lifecycle caller; both default to the store face / no rebuild. */
@@ -91,6 +92,8 @@ export interface JanitorDeps {
   rebuild?: () => boolean | Promise<boolean>;
   /** Notice sink for the one maintenance summary; defaults to the plugin notice channel. */
   notice?: (message: string) => void;
+  /** Optional compaction floor: minimum free bytes before `VACUUM` pays (default 1 MiB). */
+  compactionFloor?: number;
 }
 
 export type JanitorReason = "ran" | "off" | "throttled" | "in-flight" | "failed";
@@ -100,9 +103,14 @@ export interface JanitorOutcome {
   ran: boolean;
   reason: JanitorReason;
   counts: JanitorCounts;
+  /** The deep check proved corruption (returned unhealthy, or threw a corruption-class error). */
   deepCheckFailed: boolean;
+  /** The deep check threw a transient error: distinct from corruption — never healed, never `deepCheckFailed`. */
+  deepCheckTransientError: boolean;
   rebuilt: boolean;
   compaction: CompactionOutcome;
+  /** Sanitized failure message when `reason` is `"failed"`; already reported through the notice sink. */
+  error?: string;
 }
 
 const FAMILIES: readonly JanitorFamily[] = [
@@ -160,19 +168,20 @@ function familyDefs(now: number, settings: JanitorSettings): FamilyDef[] {
       table: "file_snapshots",
       predicate: danglingSnapshotDeletionPredicate(),
     },
-    { family: "expiredUndo", table: "file_undo", predicate: null },
+    {
+      family: "expiredUndo",
+      table: "file_undo",
+      predicate:
+        settings.undo_ttl_s === -1
+          ? null
+          : { sql: "updated_at < ?", params: [now - settings.undo_ttl_s * 1000] },
+    },
     {
       family: "expiredServedMeta",
       table: "served_session_meta",
       predicate: { sql: "updated_at < ?", params: [activeLeaseCutoff(now)] },
     },
   ];
-  if (settings.undo_ttl_s !== -1) {
-    defs[6]!.predicate = {
-      sql: "updated_at < ?",
-      params: [now - settings.undo_ttl_s * 1000],
-    };
-  }
   return defs;
 }
 
@@ -185,8 +194,45 @@ function outcome(
   deepCheckFailed = false,
   rebuilt = false,
   compaction: CompactionOutcome = skippedCompactionOutcome(),
+  deepCheckTransientError = false,
+  error?: string,
 ): JanitorOutcome {
-  return { ran, reason, counts, deepCheckFailed, rebuilt, compaction };
+  return {
+    ran,
+    reason,
+    counts,
+    deepCheckFailed,
+    deepCheckTransientError,
+    rebuilt,
+    compaction,
+    error,
+  };
+}
+
+/** One shared due rule for the pass and the lifecycle's synchronous probe: off is never due; an absent/non-finite stamp is never-run. */
+export function isJanitorDue(
+  face: JanitorStoreFace,
+  settings: JanitorSettings,
+  now: number,
+): boolean {
+  if (settings.janitor === "off") return false;
+  const stamped = face.getMeta(JANITOR_LAST_RUN_META_KEY);
+  if (stamped === undefined) return true;
+  const lastRun = Number(stamped);
+  if (!Number.isFinite(lastRun)) return true;
+  return now - lastRun >= settings.janitorIntervalMs;
+}
+
+/** Collapse an unknown failure to one sanitized, bounded line for a notice. */
+function failureMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  const sanitized = [...raw]
+    .map((ch) => {
+      const code = ch.charCodeAt(0);
+      return code < 32 || code === 127 ? " " : ch;
+    })
+    .join("");
+  return sanitized.trim().slice(0, 200);
 }
 
 function emitPassNotice(
@@ -231,13 +277,7 @@ export async function runJanitorPass(
     if (settings.janitor === "off") return outcome(false, "off", counts);
 
     const now = clock.now();
-    let lastRun: number | undefined;
-    const stamped = store.getMeta(JANITOR_LAST_RUN_META_KEY);
-    if (stamped !== undefined) {
-      const parsed = Number(stamped);
-      if (Number.isFinite(parsed)) lastRun = parsed;
-    }
-    if (lastRun !== undefined && now - lastRun < settings.janitorIntervalMs) {
+    if (!isJanitorDue(store, settings, now)) {
       return outcome(false, "throttled", counts);
     }
 
@@ -254,11 +294,18 @@ export async function runJanitorPass(
     store.setMeta(JANITOR_LAST_RUN_META_KEY, String(now));
 
     let deepCheckFailed = false;
+    let deepCheckTransientError = false;
+    let healthy = false;
     try {
-      const healthy = deps.deepCheck ? await deps.deepCheck() : store.deepCheck();
+      healthy = deps.deepCheck ? await deps.deepCheck() : store.deepCheck();
       deepCheckFailed = !healthy;
-    } catch {
-      deepCheckFailed = true;
+    } catch (error) {
+      if (isCorruptionError(error)) {
+        deepCheckFailed = true;
+      } else {
+        // HACK: transient throw — distinct non-heal outcome, no compaction on an unpassed check
+        deepCheckTransientError = true;
+      }
     }
     let rebuilt = false;
     if (deepCheckFailed && deps.rebuild) {
@@ -270,17 +317,40 @@ export async function runJanitorPass(
     }
 
     let compaction = skippedCompactionOutcome();
-    if (!deepCheckFailed && store.compact) {
+    if (healthy && store.compact) {
       try {
-        compaction = store.compact();
+        compaction = store.compact(deps.compactionFloor);
       } catch {
         compaction = { ...skippedCompactionOutcome(), reason: "failed" };
       }
     }
     emitPassNotice(deps, counts, compaction, deepCheckFailed, rebuilt);
-    return outcome(true, "ran", counts, deepCheckFailed, rebuilt, compaction);
-  } catch {
-    return outcome(false, "failed", counts);
+    return outcome(
+      true,
+      "ran",
+      counts,
+      deepCheckFailed,
+      rebuilt,
+      compaction,
+      deepCheckTransientError,
+    );
+  } catch (error) {
+    const message = failureMessage(error);
+    try {
+      (deps.notice ?? emitPluginNotice)(`dsh-better-edit: janitor pass failed: ${message}`);
+    } catch {
+      // HACK: observability only — a broken notice sink must never fail the pass
+    }
+    return outcome(
+      false,
+      "failed",
+      counts,
+      false,
+      false,
+      skippedCompactionOutcome(),
+      false,
+      message,
+    );
   } finally {
     inFlight.delete(flightKey);
   }
@@ -309,7 +379,7 @@ export function createDbJanitorStoreFace(db: DatabaseSync): JanitorStoreFace {
   const compactionFace = createDbCompactionFace(db);
   return {
     flightKey: db,
-    compact: () => compactStore(compactionFace),
+    compact: (floorBytes) => compactStore(compactionFace, floorBytes),
     getMeta: (key) =>
       withBusyRetry(() => {
         const row = getMetaStmt.get(key) as { value?: string } | undefined;

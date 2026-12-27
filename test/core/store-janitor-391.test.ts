@@ -221,6 +221,56 @@ describe("compaction gate matrix through the compaction face (#391)", () => {
     expect(state.timeout).toBe(5000);
   });
 
+  it("busy-timeout restore failure after a successful vacuum downgrades the outcome to failed", () => {
+    const { face, state } = fakeCompactionFace({
+      pageCount: 1024,
+      freelistCount: 256,
+      shrinkOnVacuum: true,
+    });
+    const realSet = face.setBusyTimeout;
+    face.setBusyTimeout = (ms) => {
+      if (ms === 5000) throw new Error("restore exploded");
+      realSet(ms);
+    };
+    const outcome = compactStore(face);
+    expect(outcome.reason).toBe("failed");
+    expect(state.vacuumCalls).toBe(1);
+    // HACK: the vacuum physically ran; the store was observably left under the 250 ms budget
+    expect(outcome.reclaimedBytes).toBe(256 * 4096);
+    expect(state.timeout).toBe(COMPACTION_BUSY_TIMEOUT_MS);
+  });
+
+  it("an explicit compaction floor raises the free-bytes gate", () => {
+    const { face, state } = fakeCompactionFace({ pageCount: 1024, freelistCount: 256 });
+    const outcome = compactStore(face, 2 * 1024 * 1024);
+    expect(outcome.reason).toBe("below-threshold");
+    expect(state.vacuumCalls).toBe(0);
+  });
+
+  it("runJanitorPass forwards deps.compactionFloor to the compaction face", async () => {
+    const { db } = newDb();
+    try {
+      churnFreePages(db, 6);
+      const real = createDbJanitorStoreFace(db);
+      const floors: Array<number | undefined> = [];
+      const wrapped: JanitorStoreFace = {
+        ...real,
+        compact: (floor) => {
+          floors.push(floor);
+          return real.compact!(floor);
+        },
+      };
+      const outcome = await runJanitorPass(wrapped, clockAt(NOW), settings(), {
+        compactionFloor: 1024 * 1024 * 1024,
+      });
+      expect(outcome.reason).toBe("ran");
+      expect(floors).toEqual([1024 * 1024 * 1024]);
+      expect(outcome.compaction.reason).toBe("below-threshold");
+    } finally {
+      db.close();
+    }
+  });
+
   it("failed vacuum: reports failed, restores the timeout, and never throws", () => {
     const { face, state } = fakeCompactionFace({
       pageCount: 1024,

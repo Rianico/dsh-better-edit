@@ -7,10 +7,10 @@
  * @module dsh-better-edit/lease-expiry
  */
 
+import { LEASE_ACTIVE_TTL_MS, LEASE_RETIRED_GRACE_MS } from "./constants.js";
 import { isCurrentSnapshotEpoch, snapshotEpochPrefix } from "./snapshot-store/epoch.js";
 
-export const LEASE_ACTIVE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-export const LEASE_RETIRED_GRACE_MS = 60 * 60 * 1000;
+export { LEASE_ACTIVE_TTL_MS, LEASE_RETIRED_GRACE_MS };
 
 /** The oldest `updated_at` an active lease may carry and still resolve at `now`. */
 export function activeLeaseCutoff(now: number): number {
