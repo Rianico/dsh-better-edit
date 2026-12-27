@@ -20,6 +20,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
+* **janitor:** review round 2 — the production heal seam now runs through the store-lifecycle slot's rebuild-exclusive barrier, so a heal refuses (reporting `rebuilt: false`) while another owner's scope is in flight instead of closing its handle mid-transaction, and quarantines every store sibling (`-wal`/`-shm`/`-journal`) with a collision-safe rename; one shared notice sanitizer (C0/C1/bidi controls, bounded) covers every lifecycle/rebuild failure notice, unprobeable due-probes report instead of silently skipping, and a failed busy-timeout restore on the compaction error path downgrades to `failed`.
 * **janitor:** review-round remediation — production now binds the per-path quarantine/rebuild heal seam (only corruption-class deep-check failures route there; transient throws are a distinct non-heal outcome), the per-agent teardown cleanup returns its promise so Cordis awaits pass-then-detach (cold/off/throttled still closes synchronously), safe-integer bounds cap the janitor interval/batch config, a failed busy-timeout restore after `VACUUM` downgrades compaction to `failed`, and a permanently failing pass reports a contained sanitized notice instead of discarding its error.
 
 ## [1.9.0] - 2026-12-27

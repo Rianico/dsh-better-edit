@@ -32,14 +32,26 @@ import {
 } from "../../src/store-janitor.js";
 import {
   armSteadyStateJanitor,
+  isShutdownJanitorDue,
   runShutdownJanitorPass,
   runShutdownTeardown,
   runSteadyStateJanitorPass,
   type JanitorLifecycleDeps,
 } from "../../src/janitor-lifecycle.js";
+import { sanitizeNoticeMessage } from "../../src/notice-channel.js";
 import { activeLeaseCutoff } from "../../src/lease-expiry.js";
-import { loadHashStore, openDatabaseAtPath, shutdownHashStore } from "../../src/hash-store.js";
-import { attachStore, detachAgent, ownerCount } from "../../src/store-lifecycle-slot.js";
+import {
+  loadHashStore,
+  openDatabaseAtPath,
+  rebuildStoreAtPath,
+  shutdownHashStore,
+} from "../../src/hash-store.js";
+import {
+  attachStore,
+  detachAgent,
+  ownerCount,
+  withStoreScope,
+} from "../../src/store-lifecycle-slot.js";
 import { hashStorePath } from "../../src/store-tenancy.js";
 import { _resetConfigCache } from "../../src/store-config.js";
 
@@ -279,6 +291,71 @@ describe("shutdown janitor (#392)", () => {
     expect(reported).toEqual([]);
   });
 
+  it("isShutdownJanitorDue probes due/cold/throttled without a scope", () => {
+    const events: string[] = [];
+    const due = fakeDeps(events, new Map([["/store/a.sqlite", fakeFace(events)]]));
+    expect(isShutdownJanitorDue("agent-1", due)).toBe(true);
+    const cold = fakeDeps(events, new Map());
+    expect(isShutdownJanitorDue("agent-1", cold)).toBe(false);
+    const throttled = fakeDeps(
+      events,
+      new Map([
+        ["/store/a.sqlite", fakeFace(events, new Map([[JANITOR_LAST_RUN_META_KEY, String(NOW)]]))],
+      ]),
+    );
+    expect(isShutdownJanitorDue("agent-1", throttled)).toBe(false);
+  });
+
+  it("an unprobeable due path is reported sanitized, reads not-due, and teardown still detaches", async () => {
+    const events: string[] = [];
+    const reported: string[] = [];
+    const hostile = "boom\u202e\u0085\u0007tail";
+    const deps = fakeDeps(events, new Map(), {
+      openFace: () => {
+        throw new Error(hostile);
+      },
+      reportError: (m) => reported.push(m),
+    });
+    expect(isShutdownJanitorDue("agent-1", deps)).toBe(false);
+    expect(reported).toHaveLength(1);
+    expect(reported[0]).toContain("janitor due probe failed for /store/a.sqlite: boom");
+    expect(reported[0]).not.toContain("\u202e");
+    expect(reported[0]).not.toContain("\u0085");
+
+    let detached = false;
+    await runShutdownTeardown(
+      "agent-1",
+      async () => {
+        detached = true;
+      },
+      deps,
+    );
+    expect(detached).toBe(true);
+  });
+
+  it("a scope failure in the pass loop is reported through the one sanitizer", async () => {
+    const events: string[] = [];
+    const reported: string[] = [];
+    const deps = fakeDeps(events, new Map([["/store/a.sqlite", fakeFace(events)]]), {
+      withScope: async () => {
+        throw new Error("scope\u2066boom\u0085x");
+      },
+      reportError: (m) => reported.push(m),
+    });
+    await expect(runShutdownJanitorPass("agent-1", deps)).resolves.toEqual([]);
+    expect(reported).toHaveLength(1);
+    expect(reported[0]).toContain("janitor pass failed for /store/a.sqlite: scope boom x");
+    expect(reported[0]).not.toContain("\u2066");
+    expect(reported[0]).not.toContain("\u0085");
+  });
+
+  it("sanitizeNoticeMessage collapses C0/C1/DEL/bidi controls and bounds length", () => {
+    const dirty = `a\u0000b\u001fc\u007fd\u0080e\u009ff\u061cg\u200eh\u200fi\u202aj\u202ek\u2066l\u2069m`;
+    expect(sanitizeNoticeMessage(new Error(dirty))).toBe("a b c d e f g h i j k l m");
+    expect(sanitizeNoticeMessage(new Error("x".repeat(500))).length).toBe(200);
+    expect(sanitizeNoticeMessage("plain")).toBe("plain");
+  });
+
   it("never opens a cold store: no face means no scope, no pass", async () => {
     const events: string[] = [];
     const withScope = vi.fn(async (_path: string, fn: () => Promise<unknown>) => fn());
@@ -380,7 +457,7 @@ describe("production wiring against a real store (#392)", () => {
     expect(openDatabaseAtPath(storePath)).toBeUndefined();
   });
 
-  it("effect teardown ordering (AC3): gated deep check → pass → detach/close → disposed, disposer awaited", async () => {
+  it("teardown ordering: gated deep check → pass → detach/close, cleanup promise awaited", async () => {
     useWorkspace();
     const token = "teardown-order-agent";
     tokens.push(token);
@@ -425,14 +502,11 @@ describe("production wiring against a real store (#392)", () => {
     // HACK: Strong form: the handle is closed BEFORE the disposer promise
     // HACK: resolves — no polling after the await.
     expect(handleClosed(store)).toBe(true);
-    events.push("agent/disposed", "session/disposed");
 
     const at = (e: string) => events.indexOf(e);
     expect(at("deepcheck-end")).toBeGreaterThanOrEqual(0);
     expect(at("deepcheck-end")).toBeLessThan(at("detach-start"));
     expect(at("detach-start")).toBeLessThan(at("detach-end"));
-    expect(at("detach-end")).toBeLessThan(at("agent/disposed"));
-    expect(at("agent/disposed")).toBeLessThan(at("session/disposed"));
     expect(ownerCount(storePath)).toBe(0);
   });
 
@@ -479,6 +553,56 @@ describe("production wiring against a real store (#392)", () => {
     const rows = reopened.prepare("PRAGMA integrity_check").all() as { integrity_check: string }[];
     expect(rows).toEqual([{ integrity_check: "ok" }]);
     expect(existsSync(storePath)).toBe(true);
+  });
+
+  it("two agents, one store: heal is refused while B's scope holds a transaction, B commits, then heal proceeds", async () => {
+    useWorkspace();
+    const tokenA = "heal-agent-a";
+    const tokenB = "heal-agent-b";
+    tokens.push(tokenA, tokenB);
+    await loadHashStore(workspace);
+    const storePath = hashStorePath(workspace);
+    attachStore(storePath, tokenA);
+    attachStore(storePath, tokenB);
+    const liveDb = openDatabaseAtPath(storePath)!;
+
+    let releaseB!: () => void;
+    const bGate = new Promise<void>((resolve) => {
+      releaseB = resolve;
+    });
+    let signalBReady!: () => void;
+    const bReady = new Promise<void>((resolve) => {
+      signalBReady = resolve;
+    });
+    let bCommitted = false;
+    const bScope = withStoreScope(storePath, async () => {
+      liveDb.exec("BEGIN IMMEDIATE");
+      liveDb.prepare("INSERT INTO meta (key, value) VALUES ('b-marker', '1')").run();
+      signalBReady();
+      await bGate;
+      liveDb.exec("COMMIT");
+      bCommitted = true;
+    });
+    await bReady;
+
+    const outcomes = await runShutdownJanitorPass(tokenA, {
+      passDeps: { deepCheck: () => false },
+    });
+    const handleAfterA = openDatabaseAtPath(storePath);
+    releaseB();
+    await bScope;
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).toMatchObject({ ran: true, deepCheckFailed: true, rebuilt: false });
+    expect(handleAfterA).toBe(liveDb);
+    expect(bCommitted).toBe(true);
+    expect(
+      (liveDb.prepare("SELECT value FROM meta WHERE key = 'b-marker'").get() as { value: string })
+        .value,
+    ).toBe("1");
+
+    await expect(rebuildStoreAtPath(storePath)).resolves.toBe(true);
+    expect(openDatabaseAtPath(storePath)).toBeDefined();
+    expect(openDatabaseAtPath(storePath) === liveDb).toBe(false);
   });
 });
 

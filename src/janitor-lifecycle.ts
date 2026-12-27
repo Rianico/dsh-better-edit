@@ -24,7 +24,7 @@ import {
   type JanitorStoreFace,
 } from "./store-janitor.js";
 import { loadConfig, type StoreConfig } from "./store-config.js";
-import { emitPluginNotice } from "./notice-channel.js";
+import { emitPluginNotice, sanitizeNoticeMessage } from "./notice-channel.js";
 
 /**
  * The seams lifecycle wiring needs, injectable so ordering, cold-store, and
@@ -92,20 +92,49 @@ function isDue(face: JanitorStoreFace, settings: JanitorSettings, now: number): 
   return isJanitorDue(face, settings, now);
 }
 
-/** Whether any attached path holds a live handle with a due pass. Cold/store-unreadable paths never count. */
+/**
+ * Report one contained lifecycle failure through the notice channel, sanitized and bounded.
+ * A throwing sink never escapes: reporting must not mask the detach it guards.
+ */
+function reportLifecycleFailure(
+  report: ((message: string) => void) | undefined,
+  message: string,
+  error: unknown,
+): void {
+  try {
+    (report ?? emitPluginNotice)(`${message}: ${sanitizeNoticeMessage(error)}`);
+  } catch {
+    // HACK: observability only — a broken notice sink must never fail teardown
+  }
+}
+
+/**
+ * Whether any attached path holds a live handle with a due pass. Cold paths never count; a
+ * path that cannot be probed is reported and skipped, and a probe failure is not dressed as
+ * due — the caller still detaches either way.
+ */
 function hasDuePass(deps: JanitorLifecycleDeps, agentToken: string): boolean {
   let paths: readonly string[];
   try {
     paths = deps.pathsForAgent(agentToken);
-  } catch {
+  } catch (error) {
+    reportLifecycleFailure(
+      deps.reportError,
+      `dsh-better-edit: janitor due probe failed for agent ${agentToken}`,
+      error,
+    );
     return false;
   }
   for (const storePath of paths) {
     try {
       const face = deps.openFace(storePath);
       if (face !== undefined && isDue(face, deps.settings(), deps.clock.now())) return true;
-    } catch {
-      // HACK: an unprobeable face is skipped — teardown still detaches the path
+    } catch (error) {
+      reportLifecycleFailure(
+        deps.reportError,
+        `dsh-better-edit: janitor due probe failed for ${storePath}`,
+        error,
+      );
     }
   }
   return false;
@@ -132,8 +161,10 @@ async function runPassForPaths(
         await deps.withScope(storePath, () => runJanitorPass(face, deps.clock, settings, passDeps)),
       );
     } catch (error) {
-      (deps.reportError ?? emitPluginNotice)(
-        `dsh-better-edit: janitor pass failed for ${storePath}: ${error instanceof Error ? error.message : String(error)}`,
+      reportLifecycleFailure(
+        deps.reportError,
+        `dsh-better-edit: janitor pass failed for ${storePath}`,
+        error,
       );
     }
   }
@@ -178,8 +209,10 @@ export function armSteadyStateJanitor(
       void runSteadyStateJanitorPass(agent, overrides).catch(() => undefined);
     });
   } catch (error) {
-    (overrides?.reportError ?? emitPluginNotice)(
-      `dsh-better-edit: failed to arm janitor for agent ${agent.id}: ${error instanceof Error ? error.message : String(error)}`,
+    reportLifecycleFailure(
+      overrides?.reportError,
+      `dsh-better-edit: failed to arm janitor for agent ${agent.id}`,
+      error,
     );
     return () => {};
   }
@@ -202,8 +235,10 @@ export async function runShutdownJanitorPass(
   try {
     paths = deps.pathsForAgent(agentToken);
   } catch (error) {
-    (deps.reportError ?? emitPluginNotice)(
-      `dsh-better-edit: janitor shutdown pass failed for agent ${agentToken}: ${error instanceof Error ? error.message : String(error)}`,
+    reportLifecycleFailure(
+      deps.reportError,
+      `dsh-better-edit: janitor shutdown pass failed for agent ${agentToken}`,
+      error,
     );
     return [];
   }
@@ -225,15 +260,17 @@ export async function runShutdownTeardown(
   overrides?: Partial<JanitorLifecycleDeps>,
 ): Promise<void> {
   const deps = productionDeps(overrides);
-  if (!hasDuePass(deps, agentToken)) {
+  if (!isShutdownJanitorDue(agentToken, overrides)) {
     await detach();
     return;
   }
   try {
     await runShutdownJanitorPass(agentToken, overrides);
   } catch (error) {
-    (deps.reportError ?? emitPluginNotice)(
-      `dsh-better-edit: janitor shutdown pass failed for agent ${agentToken}: ${error instanceof Error ? error.message : String(error)}`,
+    reportLifecycleFailure(
+      deps.reportError,
+      `dsh-better-edit: janitor shutdown pass failed for agent ${agentToken}`,
+      error,
     );
   } finally {
     await detach();

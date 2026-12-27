@@ -51,6 +51,35 @@ export function janitorNoticeMessage(summary: MaintenanceNoticeSummary): string 
   return `dsh-better-edit: janitor pass ${segments.join("; ")}`;
 }
 
+/**
+ * The one notice sanitizer: collapse an unknown failure to a bounded single line with C0/C1
+ * controls and bidirectional formatting characters replaced by spaces, so a hostile or
+ * merely noisy error message can never spoof terminal lines through a plugin notice.
+ * Every lifecycle/rebuild failure notice routes its error text through here.
+ */
+export function sanitizeNoticeMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  const sanitized = [...raw]
+    .map((ch) => {
+      const code = ch.codePointAt(0) ?? 0;
+      if (
+        code < 32 ||
+        code === 127 ||
+        (code >= 128 && code <= 159) ||
+        code === 0x061c ||
+        code === 0x200e ||
+        code === 0x200f ||
+        (code >= 0x202a && code <= 0x202e) ||
+        (code >= 0x2066 && code <= 0x2069)
+      ) {
+        return " ";
+      }
+      return ch;
+    })
+    .join("");
+  return sanitized.trim().slice(0, 200);
+}
+
 /** Write one pre-rendered notice on the process warning channel; never fails the caller. */
 export function emitPluginNotice(message: string): void {
   try {

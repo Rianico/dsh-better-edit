@@ -23,7 +23,7 @@ import {
 } from "./lease-expiry.js";
 import { deepCheckDatabase } from "./store/deep-check.js";
 import { isCorruptionError } from "./store-corruption.js";
-import { emitPluginNotice, janitorNoticeMessage } from "./notice-channel.js";
+import { emitPluginNotice, janitorNoticeMessage, sanitizeNoticeMessage } from "./notice-channel.js";
 import {
   compactStore,
   createDbCompactionFace,
@@ -223,16 +223,9 @@ export function isJanitorDue(
   return now - lastRun >= settings.janitorIntervalMs;
 }
 
-/** Collapse an unknown failure to one sanitized, bounded line for a notice. */
+/** Collapse an unknown failure through the one shared notice sanitizer. */
 function failureMessage(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error);
-  const sanitized = [...raw]
-    .map((ch) => {
-      const code = ch.charCodeAt(0);
-      return code < 32 || code === 127 ? " " : ch;
-    })
-    .join("");
-  return sanitized.trim().slice(0, 200);
+  return sanitizeNoticeMessage(error);
 }
 
 function emitPassNotice(

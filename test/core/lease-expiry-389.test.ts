@@ -3,7 +3,6 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { splitLines } from "../../src/utils.js";
 import { initHasher } from "../../src/hashline/hash-assign.js";
 import {
   createLineageStore,
@@ -213,27 +212,6 @@ describe("pin probe consumes the shared cutoffs (#389)", () => {
 });
 
 describe("grant resolution rejects expired active leases without GC (#389)", () => {
-  it("through the real lineage store: boundary resolves, 1 ms past is absent, retired passes through", async () => {
-    const { lineage } = open();
-    const path = "/resolve.ts";
-    const content = splitLines("alpha\nbravo\ncharlie")
-      .map((_, i) => `line ${i}`)
-      .join("\n");
-    const hashes = ["AA11", "AA12", "AA13"];
-    lineage.commitSnapshot({
-      path,
-      content: `${content}\n`,
-      hashes,
-      leases: {
-        sessionKey: "s",
-        rows: hashes.map((hash, position) => ({ position, hash })),
-      },
-    });
-    const lease = lineage.leaseFor("s", path, "AA11");
-    expect(lease).toBeDefined();
-    expect(lease!.updatedAt).toBeTypeOf("number");
-  });
-
   it("through a real temp DB: leaseFor boundary resolves, 1 ms past is absent, retired passes through", () => {
     const dir = mkdtempSync(join(tmpdir(), "lease389-"));
     const db = new DatabaseSync(join(dir, "store.sqlite"));

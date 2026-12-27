@@ -127,10 +127,11 @@ export function compactStore(
     try {
       face.vacuum();
     } catch (error) {
-      restoreBusyTimeout(face, previousTimeout);
+      const restored = restoreBusyTimeout(face, previousTimeout);
       return {
         ...base,
-        reason: isBusyError(error) ? "busy" : "failed",
+        // HACK: a failed restore surfaces even on the error path, never masked as busy
+        reason: restored && isBusyError(error) ? "busy" : "failed",
         bytesAfter: bytesBefore,
       };
     }

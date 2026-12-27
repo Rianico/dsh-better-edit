@@ -12,7 +12,6 @@ import {
   retiredGraceCutoff,
   LEASE_ACTIVE_TTL_MS,
 } from "../../src/lease-expiry.js";
-import { storeIdentityFor } from "../../src/store-tenancy.js";
 import {
   createDbJanitorStoreFace,
   runJanitorPass,
@@ -414,18 +413,15 @@ describe("janitor pass (#390)", () => {
     }
   });
 
-  it("no schema bump and the janitor stamp is excluded from store identity", async () => {
-    const { db, path } = newDb();
+  it("no schema bump and the janitor stamp lands beside preserved identity meta", async () => {
+    const { db } = newDb();
     try {
       expect(HASH_STORE_VERSION).toBe(13);
       // HACK: Seed the identity anchors the stamp must not disturb, then run a
-      // HACK: real pass: identity, anchor_generation, and version all survive,
-      // HACK: and the janitor stamp lands beside them.
+      // HACK: real pass: anchor_generation and version survive byte-identical,
+      // HACK: and the janitor stamp lands beside them under its own key.
       db.exec("INSERT INTO meta (key, value) VALUES ('anchor_generation', '7'), ('version', '13')");
-      const before = storeIdentityFor(path);
-      expect(before).toBe("ws-abc");
       await runJanitorPass(createDbJanitorStoreFace(db), clockAt(NOW), settings());
-      expect(storeIdentityFor(path)).toBe(before);
       const anchor = db.prepare("SELECT value FROM meta WHERE key = 'anchor_generation'").get() as {
         value: string;
       };

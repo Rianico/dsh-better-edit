@@ -15,7 +15,12 @@ import { rename, mkdir, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { format } from "node:util";
-import { hashStorePath, storeConfigFilePath, storeIdentityFor } from "./store-tenancy.js";
+import {
+  hashStorePath,
+  storeConfigFilePath,
+  storeFileSiblings,
+  storeIdentityFor,
+} from "./store-tenancy.js";
 import { adoptIfNeeded, storedVersion } from "./store-adoption.js";
 import { onStoreOpen, setStoresGetter } from "./store-lifecycle.js";
 import {
@@ -23,6 +28,7 @@ import {
   configureStoreLifecycle,
   ownerCount,
   releaseStore,
+  tryRunStoreRebuild,
   withStoreScope,
 } from "./store-lifecycle-slot.js";
 import { workspaceCwd } from "./workspace-context.js";
@@ -42,7 +48,7 @@ import {
   type VacuumResult,
 } from "./snapshot-store/index.js";
 import { withBusyRetry } from "./store-retry.js";
-import { emitPluginNotice } from "./notice-channel.js";
+import { emitPluginNotice, sanitizeNoticeMessage } from "./notice-channel.js";
 import {
   createLineageStore,
   ensureLineageTables,
@@ -1486,8 +1492,23 @@ function isHealthy(db: DatabaseSync): boolean {
 }
 
 async function quarantineStore(storePath: string): Promise<void> {
-  const suffix = `.corrupt-${Date.now()}`;
-  for (const candidate of [storePath, `${storePath}-wal`, `${storePath}-shm`]) {
+  const baseSuffix = `.corrupt-${Date.now()}`;
+  let suffix = baseSuffix;
+  for (let attempt = 0; ; attempt += 1) {
+    let collision = false;
+    for (const candidate of storeFileSiblings(storePath)) {
+      try {
+        await stat(`${candidate}${suffix}`);
+        collision = true;
+        break;
+      } catch {
+        // HACK: an absent quarantine target is the expected, collision-free case
+      }
+    }
+    if (!collision) break;
+    suffix = `${baseSuffix}-${attempt + 1}`;
+  }
+  for (const candidate of storeFileSiblings(storePath)) {
     try {
       await rename(candidate, `${candidate}${suffix}`);
     } catch (error) {
@@ -1503,7 +1524,7 @@ function shutdownDb(db: DatabaseSync): void {
     db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   } catch (error) {
     emitPluginNotice(
-      `dsh-better-edit: wal_checkpoint failed on shutdown: ${error instanceof Error ? error.message : String(error)}`,
+      `dsh-better-edit: wal_checkpoint failed on shutdown: ${sanitizeNoticeMessage(error)}`,
     );
   }
   db.close();
@@ -1541,23 +1562,35 @@ function isStoreOpenAtPath(storePath: string): boolean {
 }
 
 /**
- * The janitor's production heal seam for one store path: close the live
- * handle (if any), quarantine the main file plus `-wal`/`-shm` beside it,
- * and reopen through the ordinary open path (which re-adopts a predecessor
- * generation and re-runs its corruption retries on the fresh file).
- * Resolves `true` only when a live handle exists again afterwards; the
- * quarantined bytes are never deleted. Never throws — a failed heal reads
- * as `false` so the pass can report it and move on.
+ * The janitor's production heal seam for one store path, run through the slot's
+ * rebuild-exclusive barrier: close the live handle (if any), quarantine the main
+ * file plus every sidecar beside it, and reopen through the ordinary open path
+ * (which re-adopts a predecessor generation and re-runs its corruption retries
+ * on the fresh file). While another owner's scope is in flight the attempt
+ * refuses without touching the handle — a heal never closes a handle under a
+ * live scope — and resolves `false`, so the pass reports not rebuilt. Resolves
+ * `true` only when a live handle exists again afterwards; the quarantined
+ * bytes are never deleted. Never throws — a failed heal reads as `false` so
+ * the pass can report it and move on.
  */
 export async function rebuildStoreAtPath(storePath: string): Promise<boolean> {
   try {
-    closeStoreAtPath(storePath);
-    await quarantineStore(storePath);
-    await loadHashStoreAtPath(storePath);
-    return isStoreOpenAtPath(storePath);
+    const attempt = await tryRunStoreRebuild(storePath, async () => {
+      closeStoreAtPath(storePath);
+      await quarantineStore(storePath);
+      await loadHashStoreAtPath(storePath);
+      return isStoreOpenAtPath(storePath);
+    });
+    if (!attempt.ran) {
+      emitPluginNotice(
+        `dsh-better-edit: store rebuild deferred for ${storePath}: ${attempt.reason}`,
+      );
+      return false;
+    }
+    return attempt.value;
   } catch (error) {
     emitPluginNotice(
-      `dsh-better-edit: store rebuild failed for ${storePath}: ${error instanceof Error ? error.message : String(error)}`,
+      `dsh-better-edit: store rebuild failed for ${storePath}: ${sanitizeNoticeMessage(error)}`,
     );
     return false;
   }

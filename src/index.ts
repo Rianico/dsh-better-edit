@@ -48,7 +48,7 @@ import { ensureDefaultConfig } from "./store-config.js";
 import { detachAgent } from "./store-lifecycle-slot.js";
 import { armSteadyStateJanitor, runShutdownTeardown } from "./janitor-lifecycle.js";
 import { onAppStart, onSessionStart } from "./store/index.js";
-import { emitPluginNotice } from "./notice-channel.js";
+import { emitPluginNotice, sanitizeNoticeMessage } from "./notice-channel.js";
 import { REQUIRED_SERVICES } from "./required-services.js";
 
 /** Cordis plugin name used by loader diagnostics. */
@@ -279,7 +279,7 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       registerDisposer(armSteadyStateJanitor(agent));
     } catch (error) {
       emitPluginNotice(
-        `dsh-better-edit: failed to arm janitor for agent ${agent.id}: ${error instanceof Error ? error.message : String(error)} (#123)`,
+        `dsh-better-edit: failed to arm janitor for agent ${agent.id}: ${sanitizeNoticeMessage(error)} (#123)`,
       );
     }
 
@@ -308,7 +308,7 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
 
       return runShutdownTeardown(agent.id, () => detachAgent(agent.id)).catch((error) =>
         emitPluginNotice(
-          `dsh-better-edit: store detach failed for agent ${agent.id}: ${error instanceof Error ? error.message : String(error)}`,
+          `dsh-better-edit: store detach failed for agent ${agent.id}: ${sanitizeNoticeMessage(error)}`,
         ),
       );
     };

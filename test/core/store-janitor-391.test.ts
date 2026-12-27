@@ -240,6 +240,25 @@ describe("compaction gate matrix through the compaction face (#391)", () => {
     expect(state.timeout).toBe(COMPACTION_BUSY_TIMEOUT_MS);
   });
 
+  it("busy-timeout restore failure on the vacuum-error path downgrades busy to failed", () => {
+    const busy = new Error("database is locked") as Error & { errcode?: number };
+    busy.errcode = 5;
+    const { face, state } = fakeCompactionFace({
+      pageCount: 1024,
+      freelistCount: 256,
+      vacuumError: busy,
+    });
+    const realSet = face.setBusyTimeout;
+    face.setBusyTimeout = (ms) => {
+      if (ms === 5000) throw new Error("restore exploded");
+      realSet(ms);
+    };
+    const outcome = compactStore(face);
+    expect(outcome.reason).toBe("failed");
+    expect(state.vacuumCalls).toBe(1);
+    expect(state.timeout).toBe(COMPACTION_BUSY_TIMEOUT_MS);
+  });
+
   it("an explicit compaction floor raises the free-bytes gate", () => {
     const { face, state } = fakeCompactionFace({ pageCount: 1024, freelistCount: 256 });
     const outcome = compactStore(face, 2 * 1024 * 1024);
