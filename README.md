@@ -30,7 +30,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/version-1.0.0-blue.svg" alt="Version">
-  <img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT License">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.1-red.svg" alt="License: MITNC-1.1"></a>
   <img src="https://img.shields.io/badge/DeepSeek_Harness-Plugin-blueviolet.svg" alt="DeepSeek Harness Plugin">
   <img src="https://img.shields.io/npm/v/dsh-better-edit" alt="npm version">
   <img src="https://img.shields.io/npm/dm/dsh-better-edit" alt="npm downloads">
@@ -384,7 +384,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Most valuable: more served-state edge-ca
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MIT + No Capture License (MITNC-1.1)](LICENSE) — source-available, not OSI open source. Commercial use, forks, and resale are free for everyone who is not an Excluded Party; all text-and-data-mining rights are reserved against Excluded Parties, with a 30-day cure exit ramp. Portions ported from pi-hashline-edit-lsz remain under the MIT license — see [LICENSE-UPSTREAM-MIT](LICENSE-UPSTREAM-MIT).
 
 ## Acknowledgments
 

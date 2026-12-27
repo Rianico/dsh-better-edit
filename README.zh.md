@@ -24,7 +24,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/version-0.3.1-blue.svg" alt="Version">
-  <img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT License">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.1-red.svg" alt="License: MITNC-1.1"></a>
   <img src="https://img.shields.io/badge/DeepSeek_Harness-Plugin-blueviolet.svg" alt="DeepSeek Harness Plugin">
   <img src="https://img.shields.io/npm/v/dsh-better-edit" alt="npm version">
   <img src="https://img.shields.io/npm/dm/dsh-better-edit" alt="npm downloads">
@@ -425,7 +425,7 @@ npm publish --registry https://registry.npmjs.org   # 版本未打 tag 前会被
 
 ## 许可证
 
-MIT License——详见 [LICENSE](LICENSE)。移植自 pi-hashline-edit-lsz（MIT），其本身带有 RimuruW 与 YuGiMob 的上游版权声明。
+[MIT + No Capture License (MITNC-1.1)](LICENSE)——源码可用（source-available），非 OSI 开源许可证。除“被排除方”外，商业使用、fork 与转售全部免费；许可证保留针对“被排除方”的文本与数据挖掘权利，并提供 30 天整改恢复通道。移植自 pi-hashline-edit-lsz 的部分仍遵循 MIT——详见 [LICENSE-UPSTREAM-MIT](LICENSE-UPSTREAM-MIT)。
 
 ## 致谢
 

@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
+* **toolview:** set the path chip on the host secondary type scale (`--dsh-content-font-size-secondary`), so the collapsed edit row's path matches its `Edit` title and the `+N −M` totals instead of inheriting the 16px document default. (#383)
 * **write:** clarify in the READMEs and `dsh-unique-design.md` that built-in `write` keeps the host's default overwrite behavior (blind/stale rejection depends on the host's `fs/write-intent` / observation policy; the plugin only guards `HASH│` echoes pre-execute and auto-reads post-execute), fix the `E_BLIND_REPLACE` retry wording so it does not say "retry the edit" for `write` callers, and refresh stale project-structure entries.
 
 ## [1.8.0] - 2026-12-14
