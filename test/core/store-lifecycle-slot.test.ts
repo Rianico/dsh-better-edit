@@ -12,6 +12,7 @@ import {
   isDraining,
   ownerCount,
   releaseStore,
+  tryRunStoreRebuild,
   withStoreScope,
 } from "../../src/store-lifecycle-slot.js";
 
@@ -634,6 +635,80 @@ describe("store-lifecycle-slot", () => {
     expect(ownerCount(A)).toBe(0);
     expect(isDraining(A)).toBe(false);
     expect(_slotCountForTests()).toBe(0);
+  });
+
+  it("exclusive release does not settle a drain before a notified waiter re-enters its scope", async () => {
+    attachStore(A, "owner");
+    const gate = deferred();
+    const events: string[] = [];
+    const exclusive = tryRunStoreRebuild(A, async () => {
+      await gate.promise;
+      events.push("reopened");
+    });
+    const waiter = withStoreScope(A, async () => {
+      events.push(`waiter-entered(open=${open.has(A)})`);
+    });
+    await tick();
+    const draining = detachAgent("owner");
+    gate.resolve();
+    await exclusive;
+    await waiter;
+    await draining;
+    expect(events).toEqual(["reopened", "waiter-entered(open=true)"]);
+    expect(closes).toEqual([A]);
+  });
+
+  it("scopes nested in an exclusive hold are counted, so a drain waits past the hold", async () => {
+    attachStore(A, "owner");
+    const gate = deferred();
+    let descendant!: Promise<void>;
+    let inFlightDuring = -1;
+    const exclusive = tryRunStoreRebuild(A, async () => {
+      descendant = withStoreScope(A, async () => {
+        await gate.promise;
+      });
+      inFlightDuring = inFlightCount(A);
+    });
+    await exclusive;
+    expect(inFlightDuring).toBe(1);
+    const draining = detachAgent("owner");
+    await tick();
+    expect(closes).toEqual([]);
+    gate.resolve();
+    await descendant;
+    await draining;
+    expect(closes).toEqual([A]);
+  });
+
+  it("a descendant entering a scope after the hold ends is counted normally, not passed through", async () => {
+    attachStore(A, "owner");
+    const gate = deferred();
+    const inner = deferred();
+    let descendantScope!: Promise<void>;
+    let signalEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      signalEntered = resolve;
+    });
+    const flow = tryRunStoreRebuild(A, async () => {
+      void (async () => {
+        await gate.promise;
+        descendantScope = withStoreScope(A, async () => {
+          signalEntered();
+          await inner.promise;
+        });
+      })();
+    });
+    await flow;
+    gate.resolve();
+    await entered;
+    expect(inFlightCount(A)).toBe(1);
+    const draining = detachAgent("owner");
+    await tick();
+    expect(closes).toEqual([]);
+    inner.resolve();
+    await descendantScope;
+    await draining;
+    expect(closes).toEqual([A]);
   });
 
   it("a close that throws while a scope settles rejects the scope, not the drain waiter", async () => {

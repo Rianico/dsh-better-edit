@@ -59,7 +59,17 @@ export function janitorNoticeMessage(summary: MaintenanceNoticeSummary): string 
  */
 export function sanitizeNoticeMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
-  const sanitized = [...raw]
+  return sanitizeNoticeText(raw).trim().slice(0, 200);
+}
+
+/**
+ * Strip terminal-spoofing controls from already-assembled notice text (the same
+ * character set `sanitizeNoticeMessage` applies), without trimming or bounding:
+ * store paths, agent ids, and config values interpolated into a notice pass
+ * through here, and whole notices pass through `emitPluginNotice`.
+ */
+export function sanitizeNoticeText(text: string): string {
+  return [...text]
     .map((ch) => {
       const code = ch.codePointAt(0) ?? 0;
       if (
@@ -77,13 +87,16 @@ export function sanitizeNoticeMessage(error: unknown): string {
       return ch;
     })
     .join("");
-  return sanitized.trim().slice(0, 200);
 }
 
-/** Write one pre-rendered notice on the process warning channel; never fails the caller. */
+/**
+ * Write one pre-rendered notice on the process warning channel; never fails the
+ * caller. The assembled text is sanitized centrally, so no call site can leak a
+ * raw interpolated path, id, or config value with terminal controls intact.
+ */
 export function emitPluginNotice(message: string): void {
   try {
-    console.warn(message);
+    console.warn(sanitizeNoticeText(message));
   } catch {
     // HACK: observability only — a broken console must never fail the caller
   }

@@ -61,6 +61,37 @@ describe("janitor config seam (#390)", () => {
     expect(cfg.janitorBatchSize).toBe(64);
   });
 
+  it("yaml janitor values with ESC/bidi controls never reach the notice channel raw", async () => {
+    const seen: string[] = [];
+    vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
+      seen.push(String(args[0]));
+    });
+    await writeCfg("janitor: on\u001b[31m\u202eevil\njanitorIntervalMs: 12\u2066x\n");
+    loadConfig();
+    expect(seen.length).toBeGreaterThanOrEqual(2);
+    for (const line of seen) {
+      expect(line).not.toContain("\u001b");
+      expect(line).not.toContain("\u202e");
+      expect(line).not.toContain("\u2066");
+    }
+  });
+
+  it("env janitor values with ESC/bidi controls never reach the notice channel raw", () => {
+    const seen: string[] = [];
+    vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
+      seen.push(String(args[0]));
+    });
+    process.env[JANITOR_ENV_VAR] = "off\u001b[31m\u202eevil";
+    process.env[JANITOR_BATCH_SIZE_ENV_VAR] = "7\u0085x";
+    loadConfig();
+    expect(seen.length).toBeGreaterThanOrEqual(2);
+    for (const line of seen) {
+      expect(line).not.toContain("\u001b");
+      expect(line).not.toContain("\u202e");
+      expect(line).not.toContain("\u0085");
+    }
+  });
+
   it("reads all three keys from yaml", async () => {
     await writeCfg("janitor: off\njanitorIntervalMs: 1000\njanitorBatchSize: 7\n");
     const cfg = loadConfig();

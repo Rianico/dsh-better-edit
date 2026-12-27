@@ -24,7 +24,7 @@ import {
   type JanitorStoreFace,
 } from "./store-janitor.js";
 import { loadConfig, type StoreConfig } from "./store-config.js";
-import { emitPluginNotice, sanitizeNoticeMessage } from "./notice-channel.js";
+import { emitPluginNotice, sanitizeNoticeMessage, sanitizeNoticeText } from "./notice-channel.js";
 
 /**
  * The seams lifecycle wiring needs, injectable so ordering, cold-store, and
@@ -102,7 +102,7 @@ function reportLifecycleFailure(
   error: unknown,
 ): void {
   try {
-    (report ?? emitPluginNotice)(`${message}: ${sanitizeNoticeMessage(error)}`);
+    (report ?? emitPluginNotice)(sanitizeNoticeText(`${message}: ${sanitizeNoticeMessage(error)}`));
   } catch {
     // HACK: observability only — a broken notice sink must never fail teardown
   }

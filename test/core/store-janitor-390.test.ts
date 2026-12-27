@@ -310,6 +310,39 @@ describe("janitor pass (#390)", () => {
     }
   });
 
+  it("a throwing rebuild seam reads as not rebuilt and the pass still completes", async () => {
+    const { db } = newDb();
+    try {
+      const outcome = await runJanitorPass(createDbJanitorStoreFace(db), clockAt(NOW), settings(), {
+        deepCheck: () => false,
+        rebuild: () => {
+          throw new Error("rebuild exploded");
+        },
+      });
+      expect(outcome).toMatchObject({ ran: true, deepCheckFailed: true, rebuilt: false });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("a non-finite throttle stamp is treated as never-run (due)", async () => {
+    const { db } = newDb();
+    try {
+      db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)").run(
+        JANITOR_LAST_RUN_META_KEY,
+        "not-a-number",
+      );
+      const outcome = await runJanitorPass(
+        createDbJanitorStoreFace(db),
+        clockAt(NOW),
+        settings({ janitorIntervalMs: 86_400_000 }),
+      );
+      expect(outcome).toMatchObject({ ran: true, reason: "ran" });
+    } finally {
+      db.close();
+    }
+  });
+
   it("a corruption-class throwing deep check is a failed check and routes to rebuild", async () => {
     const { db } = newDb();
     try {

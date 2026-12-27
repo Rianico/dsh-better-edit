@@ -11,7 +11,8 @@
  * alphabet → delete the corrupt row) lives here, once, for every row family.
  */
 
-import { rename, mkdir, stat } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { link, open, rename, mkdir, stat, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { format } from "node:util";
@@ -26,6 +27,7 @@ import { onStoreOpen, setStoresGetter } from "./store-lifecycle.js";
 import {
   awaitDrainingClose,
   configureStoreLifecycle,
+  isStoreRebuildExclusive,
   ownerCount,
   releaseStore,
   tryRunStoreRebuild,
@@ -48,7 +50,7 @@ import {
   type VacuumResult,
 } from "./snapshot-store/index.js";
 import { withBusyRetry } from "./store-retry.js";
-import { emitPluginNotice, sanitizeNoticeMessage } from "./notice-channel.js";
+import { emitPluginNotice, sanitizeNoticeMessage, sanitizeNoticeText } from "./notice-channel.js";
 import {
   createLineageStore,
   ensureLineageTables,
@@ -451,6 +453,15 @@ const stores = new Map<
   { path: string; db: DatabaseSync; stmts: Prepared; store: InternalHashStore }
 >();
 const openings = new Map<string, Promise<HashStore>>();
+/**
+ * Per-opening progress for the entry currently in `openings`: `begun` flips when the
+ * opening scope actually enters its body. An entry still waiting at the rebuild
+ * barrier has not begun, and joining it from inside that hold would deadlock.
+ */
+interface OpeningMeta {
+  begun: boolean;
+}
+const openingMeta = new Map<string, OpeningMeta>();
 /** Per-path release epochs: a load that began before a bump must not reopen the closed handle. */
 const releaseEpochs = new Map<string, number>();
 
@@ -1491,32 +1502,70 @@ function isHealthy(db: DatabaseSync): boolean {
   }
 }
 
-async function quarantineStore(storePath: string): Promise<void> {
-  const baseSuffix = `.corrupt-${Date.now()}`;
-  let suffix = baseSuffix;
-  for (let attempt = 0; ; attempt += 1) {
-    let collision = false;
-    for (const candidate of storeFileSiblings(storePath)) {
-      try {
-        await stat(`${candidate}${suffix}`);
-        collision = true;
-        break;
-      } catch {
-        // HACK: an absent quarantine target is the expected, collision-free case
-      }
-    }
-    if (!collision) break;
-    suffix = `${baseSuffix}-${attempt + 1}`;
-  }
+async function quarantineStore(storePath: string, baseSuffix?: string): Promise<void> {
+  // HACK: pid + entropy in the default suffix make cross-process collisions
+  // HACK: vanishingly unlikely; the claim below makes them harmless when they happen.
+  const claimed =
+    baseSuffix ?? `.corrupt-${Date.now()}-${process.pid}-${randomBytes(4).toString("hex")}`;
   for (const candidate of storeFileSiblings(storePath)) {
+    await quarantineOne(candidate, claimed);
+  }
+}
+
+/**
+ * Moves one store file aside without ever overwriting an existing target: the
+ * hard link claims its name atomically (`EEXIST` on a collision retries the
+ * next suffix), so the stat-then-rename window cannot clobber a quarantine
+ * another process claimed in between. Filesystems without hard links fall back
+ * to claiming the target with an exclusive create, then renaming over that
+ * placeholder this process owns.
+ */
+async function quarantineOne(candidate: string, baseSuffix: string): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const target = `${candidate}${attempt === 0 ? baseSuffix : `${baseSuffix}-${attempt}`}`;
     try {
-      await rename(candidate, `${candidate}${suffix}`);
+      await link(candidate, target);
+    } catch (error) {
+      const code = errCode(error);
+      if (code === "ENOENT") return;
+      if (code === "EEXIST") continue;
+      if (code === "EPERM" || code === "EXDEV" || code === "ENOTSUP" || code === "EOPNOTSUPP") {
+        try {
+          if (await quarantineByPlaceholder(candidate, target)) return;
+        } catch (fallbackError) {
+          if (errCode(fallbackError) === "ENOENT") return;
+          console.error("Failed to quarantine corrupt hash store file:", fallbackError);
+          return;
+        }
+        continue;
+      }
+      console.error("Failed to quarantine corrupt hash store file:", error);
+      return;
+    }
+    try {
+      await unlink(candidate);
     } catch (error) {
       if (errCode(error) !== "ENOENT") {
-        console.error("Failed to quarantine corrupt hash store file:", error);
+        console.error("Failed to remove quarantined hash store file:", error);
       }
     }
+    return;
   }
+  console.error("Failed to quarantine corrupt hash store file: no free quarantine suffix");
+}
+
+/** Renames over a placeholder this caller just claimed exclusively; false on `EEXIST`. */
+async function quarantineByPlaceholder(candidate: string, target: string): Promise<boolean> {
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(target, "wx");
+  } catch (error) {
+    if (errCode(error) === "EEXIST") return false;
+    throw error;
+  }
+  await handle.close();
+  await rename(candidate, target);
+  return true;
 }
 
 function shutdownDb(db: DatabaseSync): void {
@@ -1583,14 +1632,14 @@ export async function rebuildStoreAtPath(storePath: string): Promise<boolean> {
     });
     if (!attempt.ran) {
       emitPluginNotice(
-        `dsh-better-edit: store rebuild deferred for ${storePath}: ${attempt.reason}`,
+        `dsh-better-edit: store rebuild deferred for ${sanitizeNoticeText(storePath)}: ${attempt.reason}`,
       );
       return false;
     }
     return attempt.value;
   } catch (error) {
     emitPluginNotice(
-      `dsh-better-edit: store rebuild failed for ${storePath}: ${sanitizeNoticeMessage(error)}`,
+      `dsh-better-edit: store rebuild failed for ${sanitizeNoticeText(storePath)}: ${sanitizeNoticeMessage(error)}`,
     );
     return false;
   }
@@ -1599,6 +1648,14 @@ export async function rebuildStoreAtPath(storePath: string): Promise<boolean> {
 /** Test-only: how many in-flight opens the coalescing map still holds. */
 export function __openingsCountForTests(): number {
   return openings.size;
+}
+
+/** Test-only: quarantine with a caller-chosen suffix base, so collisions are deterministic. */
+export async function __quarantineStoreForTests(
+  storePath: string,
+  baseSuffix: string,
+): Promise<void> {
+  return quarantineStore(storePath, baseSuffix);
 }
 
 const STAT_BATCH = 64;
@@ -1675,11 +1732,28 @@ async function loadHashStoreAtPath(storePath: string): Promise<HashStore> {
   const cached = stores.get(storePath);
   if (cached && cached.db.isOpen) return cached.store;
   const existing = openings.get(storePath);
-  if (existing) return reopenIfDrained(existing, storePath, epoch);
-  const promise = withStoreScope(storePath, () => openStore(storePath)).finally(() => {
-    openings.delete(storePath);
+  // HACK: an opening that has not begun still waits at the rebuild barrier for
+  // HACK: this very hold to end; joining it under the hold cycles on the reopen.
+  // HACK: Open directly instead — the waiting opening re-checks the cache when
+  // HACK: its scope enters and adopts this handle. A begun opening progresses.
+  const waitingOnHold =
+    existing !== undefined &&
+    isStoreRebuildExclusive(storePath) &&
+    openingMeta.get(storePath)?.begun !== true;
+  if (existing && !waitingOnHold) return reopenIfDrained(existing, storePath, epoch);
+  const meta: OpeningMeta = { begun: false };
+  let promise!: Promise<HashStore>;
+  promise = withStoreScope(storePath, async () => {
+    meta.begun = true;
+    const nowCached = stores.get(storePath);
+    if (nowCached?.db.isOpen) return nowCached.store;
+    return openStore(storePath);
+  }).finally(() => {
+    if (openings.get(storePath) === promise) openings.delete(storePath);
+    if (openingMeta.get(storePath) === meta) openingMeta.delete(storePath);
   });
   openings.set(storePath, promise);
+  openingMeta.set(storePath, meta);
   return reopenIfDrained(promise, storePath, epoch);
 }
 
@@ -1734,6 +1808,7 @@ export function shutdownHashStore(): void {
     }
   }
   openings.clear();
+  openingMeta.clear();
   if (failed) throw firstError;
 }
 

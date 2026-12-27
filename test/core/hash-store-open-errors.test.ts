@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   persistentBusy: false,
   runCalls: 0,
   rename: vi.fn(async () => undefined),
+  link: vi.fn(async () => undefined),
   mkdir: vi.fn(async () => undefined),
   readFile: vi.fn(async () => {
     const err = new Error("no such file") as NodeJS.ErrnoException;
@@ -63,6 +64,7 @@ vi.mock("fs/promises", async (importOriginal) => {
   return {
     ...actual,
     rename: state.rename,
+    link: state.link,
     mkdir: state.mkdir,
     readFile: state.readFile,
   };
@@ -100,6 +102,7 @@ describe("hash store open error handling", () => {
     shutdownHashStore();
     await expect(loadHashStore()).rejects.toThrow(/locked/);
     expect(state.rename).not.toHaveBeenCalled();
+    expect(state.link).not.toHaveBeenCalled();
   });
 
   it("does not quarantine the store on a permission open error", async () => {
@@ -110,6 +113,7 @@ describe("hash store open error handling", () => {
     shutdownHashStore();
     await expect(loadHashStore()).rejects.toThrow(/permission denied/);
     expect(state.rename).not.toHaveBeenCalled();
+    expect(state.link).not.toHaveBeenCalled();
   });
 
   it("quarantines and rebuilds on a NOTADB open error", async () => {
@@ -120,7 +124,9 @@ describe("hash store open error handling", () => {
     const { loadHashStore, shutdownHashStore } = await import("../../src/hash-store");
     shutdownHashStore();
     await expect(loadHashStore()).rejects.toThrow(/not a database/);
-    expect(state.rename).toHaveBeenCalledWith(
+    // HACK: quarantine claims its target with an exclusive hard link, so a
+    // HACK: collision can never overwrite an earlier quarantine.
+    expect(state.link).toHaveBeenCalledWith(
       expect.stringMatching(/hash-store(?:-v\d+)?\.sqlite$/),
       expect.stringMatching(/\.corrupt-/),
     );

@@ -14,9 +14,11 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readFileSync,
   readdirSync,
   rmSync,
   statSync,
+  writeFileSync,
   writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,9 +40,14 @@ import {
   runSteadyStateJanitorPass,
   type JanitorLifecycleDeps,
 } from "../../src/janitor-lifecycle.js";
-import { sanitizeNoticeMessage } from "../../src/notice-channel.js";
+import {
+  emitPluginNotice,
+  sanitizeNoticeMessage,
+  sanitizeNoticeText,
+} from "../../src/notice-channel.js";
 import { activeLeaseCutoff } from "../../src/lease-expiry.js";
 import {
+  __quarantineStoreForTests,
   loadHashStore,
   openDatabaseAtPath,
   rebuildStoreAtPath,
@@ -356,6 +363,74 @@ describe("shutdown janitor (#392)", () => {
     expect(sanitizeNoticeMessage("plain")).toBe("plain");
   });
 
+  it("emitPluginNotice sanitizes the whole assembled message centrally", () => {
+    const seen: string[] = [];
+    const spy = vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
+      seen.push(String(args[0]));
+    });
+    try {
+      emitPluginNotice("dsh-better-edit: failed for /tmp/a\u001b[31m\u202eevil.sqlite");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).not.toContain("\u001b");
+    expect(seen[0]).not.toContain("\u202e");
+    expect(sanitizeNoticeText("a\u001bb\u2066c")).toBe("a b c");
+  });
+
+  it("lifecycle reports sanitize a raw storePath/agent token before the sink sees them", async () => {
+    const reported: string[] = [];
+    const dirtyPath = "/store/a\u001b[31m\u202eevil.sqlite";
+    const deps = fakeDeps([], new Map(), {
+      pathsForAgent: () => [dirtyPath],
+      openFace: () => {
+        throw new Error("probe\u0085boom");
+      },
+      reportError: (m) => reported.push(m),
+    });
+    expect(isShutdownJanitorDue("agent-1", deps)).toBe(false);
+    expect(reported).toHaveLength(1);
+    expect(reported[0]).not.toContain("\u001b");
+    expect(reported[0]).not.toContain("\u202e");
+    expect(reported[0]).not.toContain("\u0085");
+  });
+
+  it("due-probe and shutdown-pass path-enumeration failures are reported, not swallowed", async () => {
+    const reported: string[] = [];
+    const deps = fakeDeps([], new Map(), {
+      pathsForAgent: () => {
+        throw new Error("enum\u001bboom");
+      },
+      reportError: (m) => reported.push(m),
+    });
+    expect(isShutdownJanitorDue("agent\u202e1", deps)).toBe(false);
+    await expect(runShutdownJanitorPass("agent-1", deps)).resolves.toEqual([]);
+    expect(reported).toHaveLength(2);
+    for (const line of reported) {
+      expect(line).not.toContain("\u001b");
+      expect(line).not.toContain("\u202e");
+    }
+  });
+
+  it("arm failure reports a sanitized agent id and returns a no-op disposer", () => {
+    const reported: string[] = [];
+    const agent = {
+      id: "agent\u001b\u202e1",
+      ctx: {
+        on: () => {
+          throw new Error("arm\u0085boom");
+        },
+      },
+    } as never;
+    const dispose = armSteadyStateJanitor(agent, { reportError: (m) => reported.push(m) });
+    dispose();
+    expect(reported).toHaveLength(1);
+    expect(reported[0]).not.toContain("\u001b");
+    expect(reported[0]).not.toContain("\u202e");
+    expect(reported[0]).not.toContain("\u0085");
+  });
+
   it("never opens a cold store: no face means no scope, no pass", async () => {
     const events: string[] = [];
     const withScope = vi.fn(async (_path: string, fn: () => Promise<unknown>) => fn());
@@ -603,6 +678,60 @@ describe("production wiring against a real store (#392)", () => {
     await expect(rebuildStoreAtPath(storePath)).resolves.toBe(true);
     expect(openDatabaseAtPath(storePath)).toBeDefined();
     expect(openDatabaseAtPath(storePath) === liveDb).toBe(false);
+  });
+
+  it("concurrent load during a rebuild quarantine does not deadlock against the exclusive hold", async () => {
+    useWorkspace();
+    const token = "race-agent";
+    tokens.push(token);
+    await loadHashStore(workspace);
+    const storePath = hashStorePath(workspace);
+    attachStore(storePath, token);
+    // HACK: rebuildStoreAtPath acquires the exclusive hold synchronously, then
+    // HACK: awaits the quarantine renames; starting the load in the same tick makes
+    // HACK: it register a foreign opening waiting on that hold, which the reopen
+    // HACK: must not join, or the two wait on each other.
+    const rebuilding = rebuildStoreAtPath(storePath);
+    const loading = loadHashStore(workspace);
+    const settled = await Promise.race([
+      Promise.all([rebuilding, loading]).then(() => "settled" as const),
+      new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 10_000)),
+    ]);
+    expect(settled).toBe("settled");
+    await expect(rebuilding).resolves.toBe(true);
+    const store = await loading;
+    expect(store).toBeDefined();
+    expect(openDatabaseAtPath(storePath)).toBeDefined();
+  });
+
+  it("quarantine moves every sibling and never overwrites a colliding target", async () => {
+    useWorkspace();
+    const dir = join(home, "quarantine");
+    mkdirSync(dir, { recursive: true });
+    const storePath = join(dir, "hash-store-v13.sqlite");
+    const main = storePath;
+    const wal = `${storePath}-wal`;
+    const shm = `${storePath}-shm`;
+    const journal = `${storePath}-journal`;
+    for (const [path, body] of [
+      [main, "main-bytes"],
+      [wal, "wal-bytes"],
+      [shm, "shm-bytes"],
+      [journal, "journal-bytes"],
+    ] as const) {
+      writeFileSync(path, body);
+    }
+    const suffix = ".corrupt-1700000000000-4242-deadbeef";
+    writeFileSync(`${main}${suffix}`, "pre-existing-sentinel");
+    await __quarantineStoreForTests(storePath, suffix);
+    expect(existsSync(main)).toBe(false);
+    // HACK: the colliding sentinel keeps its bytes; the quarantined main file
+    // HACK: lands at the next suffix instead of overwriting it.
+    expect(readFileSync(`${main}${suffix}`, "utf-8")).toBe("pre-existing-sentinel");
+    expect(readFileSync(`${main}${suffix}-1`, "utf-8")).toBe("main-bytes");
+    expect(readFileSync(`${wal}${suffix}`, "utf-8")).toBe("wal-bytes");
+    expect(readFileSync(`${shm}${suffix}`, "utf-8")).toBe("shm-bytes");
+    expect(readFileSync(`${journal}${suffix}`, "utf-8")).toBe("journal-bytes");
   });
 });
 
