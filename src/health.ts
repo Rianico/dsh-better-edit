@@ -8,6 +8,7 @@
  */
 import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
+import type { DatabaseSync } from "node:sqlite";
 
 import { installDiagnosticFor, isInstallRowActivated } from "./install-diagnostics.js";
 import { emitPluginNotice } from "./notice-channel.js";
@@ -15,6 +16,16 @@ import { REQUIRED_SERVICES } from "./required-services.js";
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = "dsh-better-edit/health";
+
+/**
+ * The deep store health check: `PRAGMA integrity_check` must report exactly `ok`.
+ * Deeper than the open-time `quick_check` — it walks the b-tree the janitor's
+ * post-run deep check is meant to cover. Throws are the caller's to route.
+ */
+export function deepCheckDatabase(db: DatabaseSync): boolean {
+  const rows = db.prepare("PRAGMA integrity_check").all() as { integrity_check?: string }[];
+  return rows.length === 1 && rows[0]?.integrity_check === "ok";
+}
 
 /**
  * Activate with no injected service so this row runs while the main row is

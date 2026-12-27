@@ -176,9 +176,12 @@ eol: AUTO # AUTO (file's dominant, then OS) | LF | CRLF | CR — LF for .gitattr
 undo_ttl_s: 604800 # 7d, -1 forever
 storeMaxAgeS: 2592000 # 30d janitor
 storeMaxTotalBytes: 524288000 # 500 MB LRU
+janitor: on # on | off — per-store pass sweeping expired/foreign/dangling rows when due
+janitorIntervalMs: 86400000 # 24h between completed janitor passes (persisted in the store meta map)
+janitorBatchSize: 64 # max rows deleted per janitor statement loop
 ```
 
-Env overrides yaml (`DSH_BETTER_EDIT_STORE_DIR`, `DSH_BETTER_EDIT_AUTO_GITIGNORE`, `DSH_BETTER_EDIT_SPAN_MODE=hint|strict`, `DSH_BETTER_EDIT_EOL`).
+Env overrides yaml (`DSH_BETTER_EDIT_STORE_DIR`, `DSH_BETTER_EDIT_AUTO_GITIGNORE`, `DSH_BETTER_EDIT_SPAN_MODE=hint|strict`, `DSH_BETTER_EDIT_EOL`, `DSH_BETTER_EDIT_STORE_JANITOR=on|off`, `DSH_BETTER_EDIT_STORE_JANITOR_INTERVAL_MS`, `DSH_BETTER_EDIT_STORE_JANITOR_BATCH_SIZE`).
 
 **Store lifetime** — the store closes itself. The last agent to detach releases its workspace's handle: synchronously when nothing is in flight, after the in-flight work drains otherwise. A workspace shared with another agent stays open while any agent still holds it. Closing deletes no data — undo history survives, so a resumed session can still `undo_last_edit`. A host that must free a directory calls `releaseHashStore(cwd?: string, options?: { force?: boolean }): Promise<boolean>`: a graceful release refuses (`false`) while an agent holds the path and otherwise drains and closes; `force` clears the claims, drains and closes; omit `cwd` to target every open store. It returns `true` only when every targeted path settled its drain and closed. Another agent or an in-flight operation keeps the store open, so deleting the workspace or runtime-cache directory stays blocked until the last claim's close; call force-release only when no new store calls will start, and expect a load that overlaps a release to reject with `hash store: released while the store was opening`. See [ADR-0057](docs/adr/0057-session-scoped-per-workspace-store-lifecycle.md).
 

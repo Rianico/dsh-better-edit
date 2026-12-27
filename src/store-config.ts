@@ -29,6 +29,42 @@ import { emitPluginNotice } from "./notice-channel.js";
 /** Environment override for the `eol` setting; must match the resolver's rung. */
 export const EOL_ENV_VAR = "DSH_BETTER_EDIT_EOL";
 
+/** Environment override for the per-store janitor `janitor` setting. */
+export const JANITOR_ENV_VAR = "DSH_BETTER_EDIT_STORE_JANITOR";
+/** Environment override for the per-store janitor `janitorIntervalMs` setting. */
+export const JANITOR_INTERVAL_MS_ENV_VAR = "DSH_BETTER_EDIT_STORE_JANITOR_INTERVAL_MS";
+/** Environment override for the per-store janitor `janitorBatchSize` setting. */
+export const JANITOR_BATCH_SIZE_ENV_VAR = "DSH_BETTER_EDIT_STORE_JANITOR_BATCH_SIZE";
+
+/** The `janitor` setting's enum: run the throttled store pass, or never run it. */
+export const JANITOR_SETTINGS = ["on", "off"] as const;
+export type JanitorSetting = (typeof JANITOR_SETTINGS)[number];
+/** The janitor mode an unconfigured store gets: the pass runs when due. */
+export const JANITOR_DEFAULT: JanitorSetting = "on";
+/** The janitor cadence an unconfigured store gets: one pass per day. */
+export const JANITOR_INTERVAL_MS_DEFAULT = 24 * 60 * 60 * 1000;
+/** The janitor delete batch an unconfigured store gets: at most 64 rows per statement loop. */
+export const JANITOR_BATCH_SIZE_DEFAULT = 64;
+
+/** Runtime guard for values arriving from the config file and the environment. */
+export function isJanitorSetting(value: unknown): value is JanitorSetting {
+  return typeof value === "string" && JANITOR_SETTINGS.some((setting) => setting === value);
+}
+
+/** Env/yaml spellings are trimmed and case-insensitive (`OFF` -> `off`); anything else -> `undefined`. */
+export function parseJanitorSetting(raw: string | undefined): JanitorSetting | undefined {
+  if (raw === undefined) return undefined;
+  const candidate = raw.trim().toLowerCase();
+  return isJanitorSetting(candidate) ? candidate : undefined;
+}
+
+/** A positive-integer millisecond/count spelling; empty, fractional, or non-positive -> `undefined`. */
+export function parsePositiveInteger(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const n = Number(raw.trim());
+  return Number.isInteger(n) && n >= 1 ? n : undefined;
+}
+
 /** The `eol` setting's enum: a forced terminator, or `AUTO` = keep the file's dominant one. */
 export const EOL_SETTINGS = ["AUTO", "LF", "CRLF", "CR"] as const;
 export type EolSetting = (typeof EOL_SETTINGS)[number];
@@ -134,6 +170,9 @@ const StoreConfigSchema = z.object({
   storeMaxAgeS: z.number().int().min(1).default(2592000),
   storeMaxTotalBytes: z.number().int().min(0).default(524288000),
   eol: z.enum(EOL_SETTINGS).default(EOL_DEFAULT),
+  janitor: z.enum(JANITOR_SETTINGS).default(JANITOR_DEFAULT),
+  janitorIntervalMs: z.number().int().min(1).default(JANITOR_INTERVAL_MS_DEFAULT),
+  janitorBatchSize: z.number().int().min(1).default(JANITOR_BATCH_SIZE_DEFAULT),
 });
 
 export type StoreConfig = z.infer<typeof StoreConfigSchema>;
@@ -152,6 +191,9 @@ let cachedEnvSpanMode: string | undefined;
 let cachedEnvEol: string | undefined;
 let cachedEnvSelectionRange: string | undefined;
 let cachedEnvAllowEncodingMigration: string | undefined;
+let cachedEnvJanitor: string | undefined;
+let cachedEnvJanitorIntervalMs: string | undefined;
+let cachedEnvJanitorBatchSize: string | undefined;
 
 export function configFilePath(): string {
   return join(resolveDshHome(), "plugins", "dsh-better-edit", "config.yaml");
@@ -202,6 +244,15 @@ storeMaxAgeS: 2592000
 
 # central janitor: max total bytes under runtime/ before LRU eviction (default 524288000 = 500 MB)
 storeMaxTotalBytes: 524288000
+
+# per-store janitor pass: on (default) sweeps expired/foreign/dangling rows in bounded batches when due | off never runs it
+janitor: on
+
+# per-store janitor cadence in milliseconds; a completed pass stamps the store meta map and the next pass is due this long after it (default 86400000 = 24h)
+janitorIntervalMs: 86400000
+
+# per-store janitor batch size: max rows deleted per statement loop, bounding write-lock hold time (default 64)
+janitorBatchSize: 64
 `;
 
 /**
@@ -377,6 +428,36 @@ function fsAdapter(): Partial<StoreConfig> {
         );
       }
     }
+    if (parsed.janitor !== undefined) {
+      const mode = parseJanitorSetting(parsed.janitor);
+      if (mode === undefined) {
+        emitPluginNotice(
+          `dsh-better-edit: janitor "${parsed.janitor}" invalid — expected on|off, fallback to ${JANITOR_DEFAULT}`,
+        );
+      } else {
+        out.janitor = mode;
+      }
+    }
+    if (parsed.janitorIntervalMs !== undefined) {
+      const n = parsePositiveInteger(parsed.janitorIntervalMs);
+      if (n === undefined) {
+        emitPluginNotice(
+          `dsh-better-edit: janitorIntervalMs "${parsed.janitorIntervalMs}" invalid — expected positive integer ms, fallback to ${JANITOR_INTERVAL_MS_DEFAULT}`,
+        );
+      } else {
+        out.janitorIntervalMs = n;
+      }
+    }
+    if (parsed.janitorBatchSize !== undefined) {
+      const n = parsePositiveInteger(parsed.janitorBatchSize);
+      if (n === undefined) {
+        emitPluginNotice(
+          `dsh-better-edit: janitorBatchSize "${parsed.janitorBatchSize}" invalid — expected positive integer, fallback to ${JANITOR_BATCH_SIZE_DEFAULT}`,
+        );
+      } else {
+        out.janitorBatchSize = n;
+      }
+    }
     if (parsed.storeMaxTotalBytes !== undefined) {
       const n = Number(parsed.storeMaxTotalBytes);
       const res = z.number().int().min(0).safeParse(n);
@@ -489,6 +570,39 @@ function envAdapter(base: StoreConfig): Partial<StoreConfig> {
       out.eol = setting;
     }
   }
+  const envJanitor = process.env[JANITOR_ENV_VAR];
+  if (envJanitor !== undefined) {
+    const mode = parseJanitorSetting(envJanitor);
+    if (mode === undefined) {
+      emitPluginNotice(
+        `dsh-better-edit: ${JANITOR_ENV_VAR} "${envJanitor}" invalid — expected on|off, fallback to ${base.janitor}`,
+      );
+    } else {
+      out.janitor = mode;
+    }
+  }
+  const envJanitorIntervalMs = process.env[JANITOR_INTERVAL_MS_ENV_VAR];
+  if (envJanitorIntervalMs !== undefined) {
+    const n = parsePositiveInteger(envJanitorIntervalMs);
+    if (n === undefined) {
+      emitPluginNotice(
+        `dsh-better-edit: ${JANITOR_INTERVAL_MS_ENV_VAR} "${envJanitorIntervalMs}" invalid — expected positive integer ms, fallback to ${base.janitorIntervalMs}`,
+      );
+    } else {
+      out.janitorIntervalMs = n;
+    }
+  }
+  const envJanitorBatchSize = process.env[JANITOR_BATCH_SIZE_ENV_VAR];
+  if (envJanitorBatchSize !== undefined) {
+    const n = parsePositiveInteger(envJanitorBatchSize);
+    if (n === undefined) {
+      emitPluginNotice(
+        `dsh-better-edit: ${JANITOR_BATCH_SIZE_ENV_VAR} "${envJanitorBatchSize}" invalid — expected positive integer, fallback to ${base.janitorBatchSize}`,
+      );
+    } else {
+      out.janitorBatchSize = n;
+    }
+  }
   const envConsent = process.env[ENCODING_MIGRATION_ENV_VAR];
   if (envConsent !== undefined) {
     const consent = parseEnvEncodingMigrationConsent(envConsent);
@@ -519,6 +633,11 @@ function complementMissingFieldsSync(yamlPath: string, yamlPartial: Partial<Stor
   if (yamlPartial.storeMaxTotalBytes === undefined)
     missingLines.push("storeMaxTotalBytes: 524288000");
   if (yamlPartial.eol === undefined) missingLines.push("eol: AUTO");
+  if (yamlPartial.janitor === undefined) missingLines.push(`janitor: ${JANITOR_DEFAULT}`);
+  if (yamlPartial.janitorIntervalMs === undefined)
+    missingLines.push(`janitorIntervalMs: ${JANITOR_INTERVAL_MS_DEFAULT}`);
+  if (yamlPartial.janitorBatchSize === undefined)
+    missingLines.push(`janitorBatchSize: ${JANITOR_BATCH_SIZE_DEFAULT}`);
   if (missingLines.length === 0) return;
   try {
     const raw = readFileSync(yamlPath, "utf-8");
@@ -552,6 +671,9 @@ export function loadConfig(): StoreConfig {
   const envEol = process.env[EOL_ENV_VAR];
   const envConsent = process.env[ENCODING_MIGRATION_ENV_VAR];
   const envSelectionRange = process.env[SELECTION_RANGE_ENV_VAR];
+  const envJanitor = process.env[JANITOR_ENV_VAR];
+  const envJanitorIntervalMs = process.env[JANITOR_INTERVAL_MS_ENV_VAR];
+  const envJanitorBatchSize = process.env[JANITOR_BATCH_SIZE_ENV_VAR];
 
   if (
     cachedConfig !== undefined &&
@@ -565,7 +687,10 @@ export function loadConfig(): StoreConfig {
     cachedEnvSpanMode === envSpanMode &&
     cachedEnvEol === envEol &&
     cachedEnvAllowEncodingMigration === envConsent &&
-    cachedEnvSelectionRange === envSelectionRange
+    cachedEnvSelectionRange === envSelectionRange &&
+    cachedEnvJanitor === envJanitor &&
+    cachedEnvJanitorIntervalMs === envJanitorIntervalMs &&
+    cachedEnvJanitorBatchSize === envJanitorBatchSize
   ) {
     return cachedConfig;
   }
@@ -608,6 +733,9 @@ export function loadConfig(): StoreConfig {
   cachedEnvEol = envEol;
   cachedEnvAllowEncodingMigration = envConsent;
   cachedEnvSelectionRange = envSelectionRange;
+  cachedEnvJanitor = envJanitor;
+  cachedEnvJanitorIntervalMs = envJanitorIntervalMs;
+  cachedEnvJanitorBatchSize = envJanitorBatchSize;
   return cfg;
 }
 
@@ -624,4 +752,7 @@ export function _resetConfigCache(): void {
   cachedEnvEol = undefined;
   cachedEnvAllowEncodingMigration = undefined;
   cachedEnvSelectionRange = undefined;
+  cachedEnvJanitor = undefined;
+  cachedEnvJanitorIntervalMs = undefined;
+  cachedEnvJanitorBatchSize = undefined;
 }
