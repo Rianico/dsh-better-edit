@@ -46,6 +46,7 @@ import {
 import { configDir, releaseHashStore } from "./store/index.js";
 import { ensureDefaultConfig } from "./store-config.js";
 import { detachAgent } from "./store-lifecycle-slot.js";
+import { armSteadyStateJanitor, runShutdownJanitorPass } from "./janitor-lifecycle.js";
 import { onAppStart, onSessionStart } from "./store/index.js";
 import { emitPluginNotice } from "./notice-channel.js";
 import { REQUIRED_SERVICES } from "./required-services.js";
@@ -274,6 +275,14 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       }
     }
 
+    try {
+      registerDisposer(armSteadyStateJanitor(agent));
+    } catch (error) {
+      emitPluginNotice(
+        `dsh-better-edit: failed to arm janitor for agent ${agent.id}: ${error instanceof Error ? error.message : String(error)} (#123)`,
+      );
+    }
+
     recordInstallDiagnostic({
       agent: agent.id,
       preset: probe?.presetId ?? null,
@@ -296,7 +305,10 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       }
       disposers.length = 0;
 
-      detachAgent(agent.id).catch((error) =>
+      void (async () => {
+        await runShutdownJanitorPass(agent.id);
+        await detachAgent(agent.id);
+      })().catch((error) =>
         emitPluginNotice(
           `dsh-better-edit: store detach failed for agent ${agent.id}: ${error instanceof Error ? error.message : String(error)}`,
         ),

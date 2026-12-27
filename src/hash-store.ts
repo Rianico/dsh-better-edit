@@ -1542,6 +1542,12 @@ function closeStoreAtPath(storePath: string): void {
   stores.delete(storePath);
 }
 
+/** The live connection at `storePath`, when one is already open; never opens anything. */
+export function openDatabaseAtPath(storePath: string): DatabaseSync | undefined {
+  const entry = stores.get(storePath);
+  return entry !== undefined && entry.db.isOpen ? entry.db : undefined;
+}
+
 function isStoreOpenAtPath(storePath: string): boolean {
   const entry = stores.get(storePath);
   return entry !== undefined && entry.db.isOpen;

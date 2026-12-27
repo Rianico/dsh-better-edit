@@ -35,6 +35,8 @@ import { buildReadTool } from "../../src/tool-read.js";
 import { buildEditTool } from "../../src/tool-edit.js";
 import { registerWriteHook } from "../../src/write-hook.js";
 import { execCwd } from "../../src/workspace-context.js";
+import { activeLeaseCutoff } from "../../src/lease-expiry.js";
+import { JANITOR_LAST_RUN_META_KEY } from "../../src/store-janitor.js";
 import {
   getText,
   getWritableTempRoot,
@@ -322,7 +324,7 @@ describe("agent-store — attach, scope and teardown wiring", () => {
     expect(handleIsOpen(store)).toBe(false);
   });
 
-  it("E. the agent teardown closes an idle store before its disposer returns", async () => {
+  it("E. the agent teardown runs the due janitor pass, then closes the idle store", async () => {
     const host = createStubHost("agent-teardown");
     const token = useToken(host.agent.id);
     mount(host);
@@ -340,14 +342,35 @@ describe("agent-store — attach, scope and teardown wiring", () => {
     expect(ownerCount(storePath)).toBe(1);
     expect(agentPathCount(token)).toBe(1);
 
+    const seeder = new DatabaseSync(storePath);
+    seeder
+      .prepare(
+        "INSERT INTO served_leases (session_id, file_path, anchor, line_id, canon_hash, " +
+          "served_snapshot_hash, served_line_number, updated_at, retired_at) " +
+          "VALUES ('s', '/seed.ts', 'AAAA', 1, 'canon', '__seed__', 1, ?, NULL)",
+      )
+      .run(activeLeaseCutoff(Date.now()) - 1);
+    seeder.close();
+
     const slotsBeforeDispose = _slotCountForTests();
     host.disposeAgent();
 
-    expect(handleIsOpen(store)).toBe(false);
+    await vi.waitFor(() => expect(handleIsOpen(store)).toBe(false));
     expect(ownerCount(storePath)).toBe(0);
-    expect(_slotCountForTests()).toBe(slotsBeforeDispose);
-    await flushMicrotasks();
     expect(_slotCountForTests()).toBe(slotsBeforeDispose - 1);
+
+    const verifier = new DatabaseSync(storePath);
+    expect(
+      (verifier.prepare("SELECT COUNT(*) AS n FROM served_leases").get() as { n: number }).n,
+    ).toBe(0);
+    expect(
+      (
+        verifier.prepare("SELECT value FROM meta WHERE key = ?").get(JANITOR_LAST_RUN_META_KEY) as
+          | { value: string }
+          | undefined
+      )?.value,
+    ).toBeTypeOf("string");
+    verifier.close();
     const reopened = await loadHashStore(workspace);
     attachStore(storePath, token);
     const closeSpy = vi.spyOn(DatabaseSync.prototype, "close").mockImplementationOnce(() => {
@@ -355,6 +378,9 @@ describe("agent-store — attach, scope and teardown wiring", () => {
     });
 
     expect(() => host.disposeAgent()).not.toThrow();
+    await vi.waitFor(() =>
+      expect(host.warnings.some((m) => m.includes("store detach failed"))).toBe(true),
+    );
     closeSpy.mockRestore();
     await flushMicrotasks();
 
@@ -362,7 +388,6 @@ describe("agent-store — attach, scope and teardown wiring", () => {
       message.startsWith("dsh-better-edit: tool set "),
     );
     expect(installLines).toHaveLength(1);
-    expect(host.warnings.some((m) => m.includes("store detach failed"))).toBe(true);
     expect(handleIsOpen(reopened)).toBe(true);
   });
 

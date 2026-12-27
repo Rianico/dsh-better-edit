@@ -315,6 +315,12 @@ export function isDraining(storePath: string): boolean {
   return slots.get(storePath)?.isDraining ?? false;
 }
 
+/** Read-only snapshot of the store paths this token is recorded against, in attach order. */
+export function agentStorePaths(agentToken: string): readonly string[] {
+  const paths = byToken.get(agentToken);
+  return paths === undefined ? [] : [...paths];
+}
+
 /** Read-only probe: how many store paths this token is recorded against. */
 export function agentPathCount(agentToken: string): number {
   return byToken.get(agentToken)?.size ?? 0;
