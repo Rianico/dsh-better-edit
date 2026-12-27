@@ -7,6 +7,50 @@
  * Ref: docs/adr/0067-one-visible-notice-channel.md
  */
 
+/** Plain summary of one janitor pass, as rendered by `janitorNoticeMessage`. */
+export interface MaintenanceNoticeSummary {
+  counts: Readonly<Record<string, number>>;
+  compactionReason: string;
+  bytesBefore: number;
+  reclaimedBytes: number;
+  deepCheckFailed: boolean;
+  rebuilt: boolean;
+}
+
+/**
+ * Render the one contained maintenance notice for a janitor pass, or
+ * `undefined` when the pass did no observable work (a clean no-op stays
+ * silent). Pure and leaf-local: callers pass the structured outcome, never
+ * prose to re-parse.
+ */
+export function janitorNoticeMessage(summary: MaintenanceNoticeSummary): string | undefined {
+  const deleted = Object.entries(summary.counts)
+    .filter(([, n]) => n > 0)
+    .map(([family, n]) => `${family}=${n}`);
+  const compactionObservable =
+    summary.compactionReason === "completed" ||
+    summary.compactionReason === "busy" ||
+    summary.compactionReason === "failed";
+  if (
+    deleted.length === 0 &&
+    !compactionObservable &&
+    !summary.rebuilt &&
+    !summary.deepCheckFailed
+  ) {
+    return undefined;
+  }
+  const segments: string[] = [];
+  if (deleted.length > 0) segments.push(`deleted ${deleted.join(", ")}`);
+  let compaction = `compaction=${summary.compactionReason} bytesBefore=${summary.bytesBefore}`;
+  if (summary.compactionReason === "completed") {
+    compaction += ` reclaimedBytes=${summary.reclaimedBytes}`;
+  }
+  segments.push(compaction);
+  if (summary.rebuilt) segments.push("heal=rebuilt");
+  else if (summary.deepCheckFailed) segments.push("heal=deep-check-failed");
+  return `dsh-better-edit: janitor pass ${segments.join("; ")}`;
+}
+
 /** Write one pre-rendered notice on the process warning channel; never fails the caller. */
 export function emitPluginNotice(message: string): void {
   try {

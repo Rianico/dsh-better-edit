@@ -6,6 +6,8 @@
  * a clock, and resolved settings; returns an outcome and never throws out of
  * a lifecycle handler. Off/throttled/in-flight/failed runs never mark; a
  * completed run marks before the deep check (a heal may reopen the conn).
+ * After a successful GC and passing deep check it runs gated post-sweep
+ * compaction (#391) and publishes one contained notice on observable work.
  * @module dsh-better-edit/store-janitor
  */
 import type { DatabaseSync } from "node:sqlite";
@@ -20,6 +22,13 @@ import {
   type SqlDeletionPredicate,
 } from "./lease-expiry.js";
 import { deepCheckDatabase } from "./health.js";
+import { emitPluginNotice, janitorNoticeMessage } from "./notice-channel.js";
+import {
+  compactStore,
+  createDbCompactionFace,
+  skippedCompactionOutcome,
+  type CompactionOutcome,
+} from "./store-compaction.js";
 import { withBusyRetry } from "./store-retry.js";
 import type { JanitorSetting } from "./store-config.js";
 
@@ -70,6 +79,8 @@ export interface JanitorStoreFace {
   setMeta(key: string, value: string): void;
   deleteBatched(table: string, predicate: SqlDeletionPredicate, batchSize: number): number;
   deepCheck(): boolean;
+  /** Gated post-sweep compaction; absent on a face that cannot compact. */
+  compact?(): CompactionOutcome;
 }
 
 /** Heal seams supplied by the lifecycle caller; both default to the store face / no rebuild. */
@@ -78,17 +89,20 @@ export interface JanitorDeps {
   deepCheck?: () => boolean | Promise<boolean>;
   /** Quarantine/rebuild route for an unhealthy store; resolves true when rebuilt. */
   rebuild?: () => boolean | Promise<boolean>;
+  /** Notice sink for the one maintenance summary; defaults to the plugin notice channel. */
+  notice?: (message: string) => void;
 }
 
 export type JanitorReason = "ran" | "off" | "throttled" | "in-flight" | "failed";
 
-/** The pass outcome: why it stopped, what it deleted, and how the deep check/heal went. */
+/** The pass outcome: why it stopped, what it deleted, compaction, and the deep check/heal. */
 export interface JanitorOutcome {
   ran: boolean;
   reason: JanitorReason;
   counts: JanitorCounts;
   deepCheckFailed: boolean;
   rebuilt: boolean;
+  compaction: CompactionOutcome;
 }
 
 const FAMILIES: readonly JanitorFamily[] = [
@@ -170,8 +184,31 @@ function outcome(
   counts: JanitorCounts,
   deepCheckFailed = false,
   rebuilt = false,
+  compaction: CompactionOutcome = skippedCompactionOutcome(),
 ): JanitorOutcome {
-  return { ran, reason, counts, deepCheckFailed, rebuilt };
+  return { ran, reason, counts, deepCheckFailed, rebuilt, compaction };
+}
+
+function emitPassNotice(
+  deps: JanitorDeps,
+  counts: JanitorCounts,
+  compaction: CompactionOutcome,
+  deepCheckFailed: boolean,
+  rebuilt: boolean,
+): void {
+  try {
+    const message = janitorNoticeMessage({
+      counts,
+      compactionReason: compaction.reason,
+      bytesBefore: compaction.bytesBefore,
+      reclaimedBytes: compaction.reclaimedBytes,
+      deepCheckFailed,
+      rebuilt,
+    });
+    if (message !== undefined) (deps.notice ?? emitPluginNotice)(message);
+  } catch {
+    // HACK: observability only — a broken notice sink must never fail the pass
+  }
 }
 
 /**
@@ -231,7 +268,17 @@ export async function runJanitorPass(
         rebuilt = false;
       }
     }
-    return outcome(true, "ran", counts, deepCheckFailed, rebuilt);
+
+    let compaction = skippedCompactionOutcome();
+    if (!deepCheckFailed && store.compact) {
+      try {
+        compaction = store.compact();
+      } catch {
+        compaction = { ...skippedCompactionOutcome(), reason: "failed" };
+      }
+    }
+    emitPassNotice(deps, counts, compaction, deepCheckFailed, rebuilt);
+    return outcome(true, "ran", counts, deepCheckFailed, rebuilt, compaction);
   } catch {
     return outcome(false, "failed", counts);
   } finally {
@@ -259,8 +306,10 @@ export function createDbJanitorStoreFace(db: DatabaseSync): JanitorStoreFace {
     "INSERT INTO meta (key, value) VALUES (?, ?) " +
       "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
   );
+  const compactionFace = createDbCompactionFace(db);
   return {
     flightKey: db,
+    compact: () => compactStore(compactionFace),
     getMeta: (key) =>
       withBusyRetry(() => {
         const row = getMetaStmt.get(key) as { value?: string } | undefined;
