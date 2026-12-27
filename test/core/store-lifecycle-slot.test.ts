@@ -10,6 +10,7 @@ import {
   detachAgent,
   inFlightCount,
   isDraining,
+  isStoreRebuildExclusive,
   ownerCount,
   releaseStore,
   tryRunStoreRebuild,
@@ -673,6 +674,50 @@ describe("store-lifecycle-slot", () => {
     expect(inFlightDuring).toBe(1);
     const draining = detachAgent("owner");
     await tick();
+    expect(closes).toEqual([]);
+    gate.resolve();
+    await descendant;
+    await draining;
+    expect(closes).toEqual([A]);
+  });
+
+  it("a stale-exclusive descendant still in its counted scope fails loud on drain-sensitive calls instead of deadlocking", async () => {
+    attachStore(A, "owner");
+    const gate = deferred();
+    let descendant!: Promise<void>;
+    const exclusive = tryRunStoreRebuild(A, async () => {
+      descendant = withStoreScope(A, async () => {
+        await gate.promise;
+        expect(isStoreRebuildExclusive(A)).toBe(false);
+        expect(inFlightCount(A)).toBe(1);
+        const awaitOutcome = await Promise.race([
+          awaitDrainingClose(A).then(() => "returned" as const),
+          new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 50)),
+        ]);
+        expect(awaitOutcome).toBe("returned");
+        expect(isDraining(A)).toBe(true);
+        expect(closes).toEqual([]);
+        let releaseOutcome = "pending";
+        await Promise.race([
+          releaseStore(A).then(
+            () => {
+              releaseOutcome = "resolved";
+            },
+            (error: unknown) => {
+              releaseOutcome = error instanceof Error ? error.message : String(error);
+            },
+          ),
+          new Promise<void>((resolve) => setTimeout(resolve, 50)),
+        ]);
+        expect(releaseOutcome).toMatch(/own scope/);
+        expect(isDraining(A)).toBe(true);
+        expect(closes).toEqual([]);
+      });
+    });
+    await exclusive;
+    expect(inFlightCount(A)).toBe(1);
+    const draining = detachAgent("owner");
+    expect(isDraining(A)).toBe(true);
     expect(closes).toEqual([]);
     gate.resolve();
     await descendant;

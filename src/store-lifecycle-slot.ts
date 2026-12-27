@@ -169,11 +169,19 @@ class Slot {
       : undefined;
   }
 
-  /** A live (non-stale) slot context for this flow, exclusive or ordinary. */
+  /**
+   * Whether this flow is inside a counted scope of this slot. Ordinary and live-exclusive
+   * contexts always qualify. A stale exclusive context qualifies only while its depth is
+   * positive: a counted descendant scope is still active and in flight, so a drain cannot
+   * finish until it ends. A stale continuation at depth zero owns no counted scope and may
+   * wait on a drain like any out-of-scope caller.
+   */
   #hasLiveContext(): boolean {
     const context = this.#scopeContext.getStore();
     if (context === undefined) return false;
-    return context.exclusive !== true || this.#liveExclusiveContext(context) !== undefined;
+    if (context.exclusive !== true) return true;
+    if (this.#liveExclusiveContext(context) !== undefined) return true;
+    return context.depth > 0;
   }
 
   /**
