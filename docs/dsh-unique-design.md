@@ -184,8 +184,9 @@ events as the built-in tools. A local implementation exists only for tests.
 - Every successful read or mutation emits `fs/observed` with the resulting version.
 - Writes dispatch `fs/write-intent` before writing, so the create/replace guard and
   stale-version checks see the same intent as a built-in `write`.
-- An fs policy failure surfaces as the host's own `FS_NOT_OBSERVED` / `FS_STALE_VERSION`, not
-  as a hashline error.
+- An fs policy failure on plugin-bridged IO maps to `[E_BLIND_REPLACE]` (`FS_NOT_OBSERVED`) or
+  `[E_STALE_RANGE]` (`FS_STALE_VERSION`) in `mapFsError`; built-in `write` is unshadowed and
+  receives whatever the host's own observation policy returns.
 
 **Evidence.** `src/fs-bridge.ts`, ADR-0030.
 **Failure mode if removed:** the next built-in `write` on the same file fails with

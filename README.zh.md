@@ -293,39 +293,39 @@ token 基准测试衡量的是模型发出的负载——它假设模型每次�
 
 ### 错误码
 
-| 代码                        | 含义                                                                                                                                   | 处理方式                                                                                                                                                                   |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `[E_BAD_PAYLOAD]`           | 请求形态错误（未知字段、缺少 `file`、元组位置错误）                                                                                    | 修正形态后重发                                                                                                                                                             |
-| `[E_MALFORMED_ANCHOR]`      | 锚点不是裸 4 字符锚点（粘贴的块、伪锚点或宽度错误）                                                                                    | 传裸 4 字符锚点后重试                                                                                                                                                      |
-| `[E_UNKNOWN_ANCHOR]`        | 该锚点从未为本文件提供过；全数字拼写属于保留集，永不会被提供                                                                           | `read` 获取新锚点                                                                                                                                                          |
-| `[E_FOREIGN_ANCHOR]`        | 该锚点在本文件中可解析，但租约属于另一路径（符号链接与其目标在路径键上不一致）                                                         | 使用本路径提供的锚点                                                                                                                                                       |
-| `[E_STALE_ANCHOR]`          | 锚点在此无法解析：该行内容自提供后已改变，或锚点来自另一个文件（跨文件粘贴）                                                           | `read` 获取新锚点                                                                                                                                                          |
-| `[E_AMBIGUOUS_MATCH]`       | `str_replace` 的 `old_str` 命中多处                                                                                                    | 扩大 `old_str` 上下文                                                                                                                                                      |
-| `[E_NO_MATCH]`              | `str_replace` 的 `old_str` 不存在                                                                                                      | 重新 `view` 后重试                                                                                                                                                         |
-| `[E_EMPTY_RANGE]`           | 编辑会清空非空文件                                                                                                                     | 改用 `write`                                                                                                                                                               |
-| `[E_STALE_RANGE]`           | 已提供的范围在磁盘上发生变化                                                                                                           | 使用回显的新行（已记录为提供）；不带行的拒绝会指名 `read`                                                                                                                  |
-| `[E_UNSERVED_RANGE]`        | 边界锚点从未解析，或 `strict` 下被替换的范围包含从未提供的内部行                                                                       | `hint`：使用回显的行（已记录为提供），不带行时指名 `read`。`strict`：不带行的拒绝会给出被替换的文件行数、未提供的行数与精确的绝对文件行，`read` 它们                       |
-| `[E_UNVERIFIED_RANGE]`      | 边界锚点无法对照已提供状态校验                                                                                                         | `read` 后重试                                                                                                                                                              |
-| `[E_SUSPICIOUS_TEXT]`       | 替换文本含复制的 `HASH│` 或 diff 预览标记                                                                                              | 移除后重发                                                                                                                                                                 |
-| `[E_BLIND_REPLACE]`         | `write` / `str_replace_editor` 在观察文件前执行                                                                                        | 先 `read` / `view`                                                                                                                                                         |
-| `[E_TARGET_LOST]`           | 目标在操作中途消失或身份改变                                                                                                           | `read` 后重新定位                                                                                                                                                          |
-| `[E_BATCH_ABORT]`           | 一个或多个编辑项失败，未写入任何内容。判词为 `Batch rejected: K of N edits failed`，随后每个失败项一行 `- edits[i] (path) [E_*]:` 条目 | 逐条修正失败项后重发批次                                                                                                                                                   |
-| `[E_NOOP_LOOP]`             | 同一空操作编辑被连续提交三次。带行的拒绝会展示并把该范围记录为已提供；缓冲区已变的拒绝不带行，并指名一次 `read`                        | 修改编辑内容；带行时可直接用展示的锚点重试                                                                                                                                 |
-| `[E_ACCESS]`                | 路径不可读或不可写                                                                                                                     | 修正权限                                                                                                                                                                   |
-| `[E_NOT_FOUND]`             | 文件不存在                                                                                                                             | 检查父目录                                                                                                                                                                 |
-| `[E_FILE_EXISTS]`           | `create` 目标已存在                                                                                                                    | 换一个路径                                                                                                                                                                 |
-| `[E_UNSUPPORTED_FILE]`      | 目录、二进制或非文本文件                                                                                                               | 选择文本文件                                                                                                                                                               |
-| `[E_ENCODING_UNWRITABLE]`   | 记录的编码无法由 UTF-8 文本写入复现                                                                                                    | 在编辑中发送 `allow_encoding_migration: "utf8"` 或 `"utf8bom"`（或在 `$DSH_HOME/plugins/dsh-better-edit/config.yaml` 中设置 `allowEncodingMigration`），或在插件外重新编码 |
-| `[E_UNSUPPORTED]`           | `str_replace_editor undo_edit` 未实现                                                                                                  | 改用 `undo_last_edit`                                                                                                                                                      |
-| `[E_BAD_COMMAND]`           | 未知的 `str_replace_editor` 命令                                                                                                       | 使用 `view`、`str_replace`、`insert` 或 `create`                                                                                                                           |
-| `[E_LARGE_FILE]`            | 超过两个上限之一：`read`/`edit` 准入的 200,000 行，或分配器可发出的 14,766,336 个锚点拼写                                              | 分臂处理：`read` 用非线性读取器（shell 命令）；`edit` 用 `write` 或非线性方案；分配器的 hash-space 臂不附 remedy                                                           |
-| `[E_UNDO_STALE]`            | 编辑之后文件被修改，或文件已不存在                                                                                                     | 不写任何内容；重新读取后再试                                                                                                                                               |
-| `[E_UNDO_UNAVAILABLE]`      | 撤销历史无法持久化                                                                                                                     | 重试编辑                                                                                                                                                                   |
-| `[E_UNDO_NOT_RECORDED]`     | 回滚已落盘但存储未能记录                                                                                                               | 重新读取；下次撤销会以过期为由拒绝并保留历史                                                                                                                               |
-| `[E_UNDO_TRANSACTION_OPEN]` | 该文件的剪切事务仍未关闭，文件对尚未落定                                                                                               | 不写任何内容；下次编辑收敛事务后再重试撤销                                                                                                                                 |
-| `[E_UNDO_REVERT_FAILED]`    | 关联撤销中途被打断且永不报告成功；开放的回滚意图将在下一次有效应用时经由持久意图修复收敛，历史保留                                     | 运行任意编辑以便修复收敛事务，然后重试撤销                                                                                                                                 |
-| `[E_STORE_NEWER_VERSION]`   | 存储由更新版本的插件写入                                                                                                               | 升级插件；或迁移存储：在 `$DSH_HOME/plugins/dsh-better-edit/config.yaml` 中设置 `storeDir`，或使用环境变量 `DSH_BETTER_EDIT_STORE_DIR`                                     |
-| `[E_UNKNOWN]`               | 未预期的内部错误                                                                                                                       | 上报；消息原文保留                                                                                                                                                         |
+| 代码                        | 含义                                                                                                                                         | 处理方式                                                                                                                                                                   |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[E_BAD_PAYLOAD]`           | 请求形态错误（未知字段、缺少 `file`、元组位置错误）                                                                                          | 修正形态后重发                                                                                                                                                             |
+| `[E_MALFORMED_ANCHOR]`      | 锚点不是裸 4 字符锚点（粘贴的块、伪锚点或宽度错误）                                                                                          | 传裸 4 字符锚点后重试                                                                                                                                                      |
+| `[E_UNKNOWN_ANCHOR]`        | 该锚点从未为本文件提供过；全数字拼写属于保留集，永不会被提供                                                                                 | `read` 获取新锚点                                                                                                                                                          |
+| `[E_FOREIGN_ANCHOR]`        | 该锚点在本文件中可解析，但租约属于另一路径（符号链接与其目标在路径键上不一致）                                                               | 使用本路径提供的锚点                                                                                                                                                       |
+| `[E_STALE_ANCHOR]`          | 锚点在此无法解析：该行内容自提供后已改变，或锚点来自另一个文件（跨文件粘贴）                                                                 | `read` 获取新锚点                                                                                                                                                          |
+| `[E_AMBIGUOUS_MATCH]`       | `str_replace` 的 `old_str` 命中多处                                                                                                          | 扩大 `old_str` 上下文                                                                                                                                                      |
+| `[E_NO_MATCH]`              | `str_replace` 的 `old_str` 不存在                                                                                                            | 重新 `view` 后重试                                                                                                                                                         |
+| `[E_EMPTY_RANGE]`           | 编辑会清空非空文件                                                                                                                           | 改用 `write`                                                                                                                                                               |
+| `[E_STALE_RANGE]`           | 已提供的范围在磁盘上发生变化                                                                                                                 | 使用回显的新行（已记录为提供）；不带行的拒绝会指名 `read`                                                                                                                  |
+| `[E_UNSERVED_RANGE]`        | 边界锚点从未解析，或 `strict` 下被替换的范围包含从未提供的内部行                                                                             | `hint`：使用回显的行（已记录为提供），不带行时指名 `read`。`strict`：不带行的拒绝会给出被替换的文件行数、未提供的行数与精确的绝对文件行，`read` 它们                       |
+| `[E_UNVERIFIED_RANGE]`      | 边界锚点无法对照已提供状态校验                                                                                                               | `read` 后重试                                                                                                                                                              |
+| `[E_SUSPICIOUS_TEXT]`       | 替换文本含复制的 `HASH│` 或 diff 预览标记                                                                                                    | 移除后重发                                                                                                                                                                 |
+| `[E_BLIND_REPLACE]`         | `str_replace_editor` 在 `view` 前执行，或宿主观察策略（`fs/write-intent`）以 `FS_NOT_OBSERVED` 拒绝写入（本插件不对内置 `write` 加盲写守卫） | 先 `view` / `read`                                                                                                                                                         |
+| `[E_TARGET_LOST]`           | 目标在操作中途消失或身份改变                                                                                                                 | `read` 后重新定位                                                                                                                                                          |
+| `[E_BATCH_ABORT]`           | 一个或多个编辑项失败，未写入任何内容。判词为 `Batch rejected: K of N edits failed`，随后每个失败项一行 `- edits[i] (path) [E_*]:` 条目       | 逐条修正失败项后重发批次                                                                                                                                                   |
+| `[E_NOOP_LOOP]`             | 同一空操作编辑被连续提交三次。带行的拒绝会展示并把该范围记录为已提供；缓冲区已变的拒绝不带行，并指名一次 `read`                              | 修改编辑内容；带行时可直接用展示的锚点重试                                                                                                                                 |
+| `[E_ACCESS]`                | 路径不可读或不可写                                                                                                                           | 修正权限                                                                                                                                                                   |
+| `[E_NOT_FOUND]`             | 文件不存在                                                                                                                                   | 检查父目录                                                                                                                                                                 |
+| `[E_FILE_EXISTS]`           | `create` 目标已存在                                                                                                                          | 换一个路径                                                                                                                                                                 |
+| `[E_UNSUPPORTED_FILE]`      | 目录、二进制或非文本文件                                                                                                                     | 选择文本文件                                                                                                                                                               |
+| `[E_ENCODING_UNWRITABLE]`   | 记录的编码无法由 UTF-8 文本写入复现                                                                                                          | 在编辑中发送 `allow_encoding_migration: "utf8"` 或 `"utf8bom"`（或在 `$DSH_HOME/plugins/dsh-better-edit/config.yaml` 中设置 `allowEncodingMigration`），或在插件外重新编码 |
+| `[E_UNSUPPORTED]`           | `str_replace_editor undo_edit` 未实现                                                                                                        | 改用 `undo_last_edit`                                                                                                                                                      |
+| `[E_BAD_COMMAND]`           | 未知的 `str_replace_editor` 命令                                                                                                             | 使用 `view`、`str_replace`、`insert` 或 `create`                                                                                                                           |
+| `[E_LARGE_FILE]`            | 超过两个上限之一：`read`/`edit` 准入的 200,000 行，或分配器可发出的 14,766,336 个锚点拼写                                                    | 分臂处理：`read` 用非线性读取器（shell 命令）；`edit` 用 `write` 或非线性方案；分配器的 hash-space 臂不附 remedy                                                           |
+| `[E_UNDO_STALE]`            | 编辑之后文件被修改，或文件已不存在                                                                                                           | 不写任何内容；重新读取后再试                                                                                                                                               |
+| `[E_UNDO_UNAVAILABLE]`      | 撤销历史无法持久化                                                                                                                           | 重试编辑                                                                                                                                                                   |
+| `[E_UNDO_NOT_RECORDED]`     | 回滚已落盘但存储未能记录                                                                                                                     | 重新读取；下次撤销会以过期为由拒绝并保留历史                                                                                                                               |
+| `[E_UNDO_TRANSACTION_OPEN]` | 该文件的剪切事务仍未关闭，文件对尚未落定                                                                                                     | 不写任何内容；下次编辑收敛事务后再重试撤销                                                                                                                                 |
+| `[E_UNDO_REVERT_FAILED]`    | 关联撤销中途被打断且永不报告成功；开放的回滚意图将在下一次有效应用时经由持久意图修复收敛，历史保留                                           | 运行任意编辑以便修复收敛事务，然后重试撤销                                                                                                                                 |
+| `[E_STORE_NEWER_VERSION]`   | 存储由更新版本的插件写入                                                                                                                     | 升级插件；或迁移存储：在 `$DSH_HOME/plugins/dsh-better-edit/config.yaml` 中设置 `storeDir`，或使用环境变量 `DSH_BETTER_EDIT_STORE_DIR`                                     |
+| `[E_UNKNOWN]`               | 未预期的内部错误                                                                                                                             | 上报；消息原文保留                                                                                                                                                         |
 
 ### 警告码
 
@@ -351,7 +351,7 @@ dsh 的工具注册表按作用域解析：agent 看到的是 `agent → preset 
 
 1. 通过其 `cordis.patch.yml` bundle 补丁作为宿主层 Cordis 插件挂载。
 2. 在 `agent/created` 时，将 hashline 工具**以及** `tool:read` / `tool:edit` 提示词片段注册到 agent 自身的作用域层——从而为该 agent 遮蔽 preset 的内置工具，并在 agent 销毁时自动解除。
-3. 保留内置的 `write`，通过作用域内的 `tools/pre-execute` 监听器在执行前拒绝精确的同会话/同路径/同行锚点回显，并由 `tools/post-execute` 在成功结果后附加 hashline 自动读取。
+3. 保留内置的 `write`（不改变其默认覆盖行为；盲写/过期拒绝由宿主的 `fs/write-intent` / 观察策略负责），仅通过作用域内的 `tools/pre-execute` 监听器在执行前拒绝精确的同会话/同路径/同行锚点回显（`[E_SUSPICIOUS_TEXT]`），并由 `tools/post-execute` 在成功结果后附加 hashline 自动读取并发出 `fs/observed`。
 
 `str_replace_editor` 遮蔽遵循同一条规则：仅当 preset 自身组合了该内置工具时才会注册，因此随附 preset 中没有这个工具（见[工具](#工具)）。
 
@@ -368,21 +368,21 @@ dsh 的工具注册表按作用域解析：agent 看到的是 `agent → preset 
 ```
 dsh-better-edit/
 ├── src/
-│   ├── hashline/        # 哈希 + 已提供状态核心（从 pi-hashline-edit-lsz 逐字节移植）
-│   ├── tool-read.ts     # read  — HASH│内容、offset/limit 分页
-│   ├── tool-edit.ts     # edit  — 按哈希范围、reject-and-serve
-│   ├── tool-batch-edit.ts
-│   ├── tool-undo.ts     # undo_last_edit
-│   ├── sandbox.ts       # FsSandboxController 镜像（sandbox_permissions/justification）
-│   ├── write-hook.ts    # 附加到 write 结果的自动读取
-│   ├── served-store.ts  # 按工作区的 SQLite 存储（node:sqlite）
-│   └── workspace.ts     # 会话 cwd 的 AsyncLocalStorage 载体
-├── benchmark/           # 可复现的 hashline、str_replace 与 oh-my-pi token 基准测试
-│   └── corpus/          # 固定的 103 行语料
-├── test/                # 615 个测试（移植 + 回归）
-├── assets/              # logo 与 banner
-├── cordis.patch.yml     # bundle 补丁
-└── package.json         # dsh.bundle manifest
+│   ├── hashline/                  # 哈希 + 已提供状态核心（从 pi-hashline-edit-lsz 逐字节移植）
+│   ├── tool-read.ts               # read  — HASH│内容、offset/limit 分页
+│   ├── tool-edit.ts               # edit  — 按哈希范围、reject-and-serve
+│   ├── tool-str-replace-editor.ts # str_replace_editor 影子工具
+│   ├── tool-undo.ts               # undo_last_edit
+│   ├── sandbox.ts                 # FsSandboxController 镜像（sandbox_permissions/justification）
+│   ├── write-hook.ts              # write 的锚点回显拒绝 + 结果自动读取
+│   ├── hash-store.ts              # 按工作区的 SQLite 存储（node:sqlite）
+│   └── workspace-context.ts       # 会话 cwd 的 AsyncLocalStorage 载体
+├── benchmark/                     # 可复现的 hashline、str_replace 与 oh-my-pi token 基准测试
+│   └── corpus/                    # 固定的 103 行语料
+├── test/                          # 301 个测试文件（单元、集成、架构）
+├── assets/                        # logo 与 banner
+├── cordis.patch.yml               # bundle 补丁
+└── package.json                   # dsh.bundle manifest
 ```
 
 ## 开发
@@ -390,7 +390,7 @@ dsh-better-edit/
 ```sh
 npm install
 npm run typecheck   # tsc --noEmit
-npm test            # vitest run（615 个测试）
+npm test            # vitest run
 npm run build       # tsc → lib/
 npm run benchmark   # 可复现的 token 成本基准测试（benchmark/）
 ```
