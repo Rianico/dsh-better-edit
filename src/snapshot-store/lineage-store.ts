@@ -18,6 +18,7 @@ import { withBusyRetry } from "../store-retry.js";
 import { pairLineage } from "./pairing.js";
 import { withTransaction } from "./txn.js";
 import { emitPluginNotice } from "../notice-channel.js";
+import { isExpiredActiveLease } from "../lease-expiry.js";
 
 /**
  * The snapshot key `(path, snapshotHash)`: the current epoch's prefix plus the content checksum —
@@ -82,6 +83,7 @@ export interface LeaseRow {
   snapshotHash: string;
   lineNumber: number;
   retiredAt: number | null;
+  updatedAt: number;
 }
 
 export interface LineageStore {
@@ -155,6 +157,7 @@ interface LeaseRecord {
   served_snapshot_hash: string;
   served_line_number: number;
   retired_at: number | null;
+  updated_at: number;
 }
 
 /** Canonical DDL for the four lineage-owned tables (IF NOT EXISTS, additive). */
@@ -352,11 +355,11 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
       "retired_at = NULL",
   );
   const getLeaseStmt = db.prepare(
-    "SELECT line_id, canon_hash, served_snapshot_hash, served_line_number, retired_at " +
+    "SELECT line_id, canon_hash, served_snapshot_hash, served_line_number, retired_at, updated_at " +
       "FROM served_leases WHERE session_id = ? AND file_path = ? AND anchor = ?",
   );
   const getLeaseHomesStmt = db.prepare(
-    "SELECT DISTINCT file_path FROM served_leases WHERE session_id = ? AND anchor = ? AND file_path != ?",
+    "SELECT file_path, updated_at, retired_at FROM served_leases WHERE session_id = ? AND anchor = ? AND file_path != ?",
   );
   const updateLineageAnchorStmt = db.prepare(
     "UPDATE line_lineage SET anchor = ? WHERE snapshot_id = ? AND line_number = ?",
@@ -614,13 +617,29 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
         snapshotHash: row.served_snapshot_hash,
         lineNumber: row.served_line_number,
         retiredAt: row.retired_at,
+        updatedAt: row.updated_at,
       };
     },
     leaseHomes(sessionKey, excludePath, anchor) {
       const rows = getLeaseHomesStmt.all(sessionKey, anchor, excludePath) as {
         file_path: string;
+        updated_at: number;
+        retired_at: number | null;
       }[];
-      return rows.map((row) => row.file_path);
+      const now = Date.now();
+      return [
+        ...new Set(
+          rows
+            .filter(
+              (row) =>
+                !isExpiredActiveLease(
+                  { updatedAt: row.updated_at, retiredAt: row.retired_at },
+                  now,
+                ),
+            )
+            .map((row) => row.file_path),
+        ),
+      ];
     },
     snapshotIdFor(path, snapshotHash) {
       return (getSnapshotStmt.get(path, snapshotHash) as { snapshot_id: number } | undefined)

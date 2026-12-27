@@ -33,6 +33,7 @@ describe("lease-source import arrows", () => {
         "./hash-store.js",
         "./hashline/served-evidence.js",
         "./notice-channel.js",
+        "./lease-expiry.js",
       ]),
     );
   });

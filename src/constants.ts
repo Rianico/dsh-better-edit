@@ -1,4 +1,5 @@
 import { formatError } from "./domain-errors.js";
+import { LEASE_ACTIVE_TTL_MS } from "./lease-expiry.js";
 
 export const AUTO_READ_MAX = 2000;
 export const SNIFF_BYTES = 8192;
@@ -12,7 +13,7 @@ export const HASH_STORE_VERSION = 13;
 export const EDITS_MAX_ITEMS = 32;
 /** @deprecated batch_edit seam removed (ADR-0003) — use EDITS_MAX_ITEMS */
 export const BATCH_EDIT_MAX_ITEMS = EDITS_MAX_ITEMS;
-export const SERVED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const SERVED_TTL_MS = LEASE_ACTIVE_TTL_MS;
 export const SERVED_ECHO_CAP = 150;
 
 export const DIFF_REMOVED_CAP = 6;

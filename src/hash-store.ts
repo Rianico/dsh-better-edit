@@ -49,6 +49,10 @@ import {
   type MaterializedSnapshot,
 } from "./snapshot-store/lineage-store.js";
 import { snapshotEpochKey } from "./snapshot-store/epoch.js";
+import {
+  foreignGenerationLeaseDeletionPredicate,
+  foreignGenerationSnapshotDeletionPredicate,
+} from "./lease-expiry.js";
 import { withTransaction } from "./snapshot-store/txn.js";
 
 /** A served-row array: per-position hash, or null for never-served slots. */
@@ -804,19 +808,22 @@ function sweepForeignAnchorGeneration(db: DatabaseSync): void {
     | { value?: string }
     | undefined;
   if (stamped?.value === stamp) return;
-  const prefix = `${stamp}:%`;
+  const foreignSnapshots = foreignGenerationSnapshotDeletionPredicate();
+  const foreignLeases = foreignGenerationLeaseDeletionPredicate();
   let sweepOpen = false;
   try {
     db.exec("BEGIN IMMEDIATE");
     sweepOpen = true;
-    db.prepare("DELETE FROM file_snapshots WHERE snapshot_hash NOT LIKE ?").run(prefix);
+    db.prepare(`DELETE FROM file_snapshots WHERE ${foreignSnapshots.sql}`).run(
+      ...foreignSnapshots.params,
+    );
     db.prepare(
       "DELETE FROM line_lineage WHERE snapshot_id NOT IN (SELECT snapshot_id FROM file_snapshots)",
     ).run();
-    db.prepare("DELETE FROM served_leases WHERE served_snapshot_hash NOT LIKE ?").run(prefix);
+    db.prepare(`DELETE FROM served_leases WHERE ${foreignLeases.sql}`).run(...foreignLeases.params);
     db.prepare("DELETE FROM served_session_meta").run();
-    db.prepare("DELETE FROM file_undo WHERE snapshot_hash IS NULL OR snapshot_hash NOT LIKE ?").run(
-      prefix,
+    db.prepare(`DELETE FROM file_undo WHERE snapshot_hash IS NULL OR ${foreignSnapshots.sql}`).run(
+      ...foreignSnapshots.params,
     );
     db.prepare("DELETE FROM cut_intent").run();
     db.prepare(

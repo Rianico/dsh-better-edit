@@ -11,6 +11,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+
+* **janitor:** shared lease-expiry semantics — one owner (`src/lease-expiry.ts`) defines the 7-day active cutoff and 1-hour retired grace consumed by grant resolution, the snapshot pin probe, store-open pruning, and the foreign-generation sweep; expired active leases are treated as absent at resolution (boundary equality still resolves), and explicit SQL deletion predicates for expired-active, retired-past-grace, foreign-generation, and dangling lease/snapshot families are exported for the janitor pass. No schema version bump.
+
 ## [1.9.0] - 2026-12-27
 
 ### Features
