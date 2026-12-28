@@ -11,7 +11,7 @@
  * a soft overflow that in practice lapses as leases expire; `deferredBytes` / `overSoftOverflow`
  */
 import type { DatabaseSync } from "node:sqlite";
-import { SERVED_TTL_MS } from "../constants.js";
+import { LEASE_RETIRED_GRACE_MS, activeLeaseCutoff, retiredGraceCutoff } from "../lease-expiry.js";
 import { withBusyRetry } from "../store-retry.js";
 import { withTransaction } from "./txn.js";
 import { emitPluginNotice } from "../notice-channel.js";
@@ -22,7 +22,7 @@ export const VACUUM_PER_PATH_BUDGET_BYTES = 10 * 1024 * 1024;
 export const VACUUM_MAX_SNAPSHOTS_PER_PATH = 10;
 export const VACUUM_MIN_SNAPSHOTS_PER_PATH = 2;
 export const VACUUM_LINEAGE_BYTES_PER_LINE = 52;
-export const VACUUM_RETIRED_PIN_MS = 60 * 60 * 1000;
+export const VACUUM_RETIRED_PIN_MS = LEASE_RETIRED_GRACE_MS;
 
 /** Bounds for one vacuum pass; the policy values are the module-level production constants. */
 export interface VacuumOptions {
@@ -234,9 +234,7 @@ export function vacuumSnapshots(db: DatabaseSync, options: VacuumOptions = {}): 
   if (rows.length === 0) return empty;
 
   const pinned = new Set(
-    stmts
-      .listPinned(now - SERVED_TTL_MS, now - VACUUM_RETIRED_PIN_MS)
-      .map((row) => row.snapshot_id),
+    stmts.listPinned(activeLeaseCutoff(now), retiredGraceCutoff(now)).map((row) => row.snapshot_id),
   );
   for (const id of options.protectSnapshotIds ?? []) pinned.add(id);
 

@@ -10,6 +10,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 
 import { installDiagnosticFor, isInstallRowActivated } from "./install-diagnostics.js";
+
 import { emitPluginNotice } from "./notice-channel.js";
 import { REQUIRED_SERVICES } from "./required-services.js";
 

@@ -17,7 +17,8 @@ import { DatabaseSync } from "node:sqlite";
 import { resolveDshHome } from "@deepseek-ai/dsh-home-paths";
 import { loadConfig } from "./store-config.js";
 import { errCode } from "./utils.js";
-import { HASH_STORE_BUSY_TIMEOUT, HASH_STORE_VERSION, SERVED_TTL_MS } from "./constants.js";
+import { HASH_STORE_BUSY_TIMEOUT, HASH_STORE_VERSION } from "./constants.js";
+import { activeLeaseCutoff } from "./lease-expiry.js";
 import {
   isStoreFileName,
   storeFileNameFor,
@@ -315,7 +316,7 @@ export async function onStoreOpen(
   handleGitPollution(storePath);
 
   try {
-    stmts.servedMetaPruneOlderThan(Date.now() - SERVED_TTL_MS);
+    stmts.servedMetaPruneOlderThan(activeLeaseCutoff(Date.now()));
   } catch (error) {
     emitPluginNotice(
       `dsh-better-edit: served prune failed for ${storePath}: ${error instanceof Error ? error.message : String(error)}`,

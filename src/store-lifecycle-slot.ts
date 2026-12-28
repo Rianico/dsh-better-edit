@@ -20,6 +20,18 @@ export interface StoreLifecycleHooks {
 }
 
 /**
+ * The per-slot async context: the nesting depth of scopes this flow is inside, and whether
+ * those scopes run under a rebuild-exclusive hold. One holder object is shared across nested
+ * scopes so the depth reads as "scopes this flow owns" against the slot's total in-flight count.
+ */
+interface ScopeContext {
+  depth: number;
+  exclusive: boolean;
+  /** Identity of the exclusive hold that minted this context; stale after release. */
+  token?: object;
+}
+
+/**
  * One pending close. `finish` resolves the promise every waiter holds; `cancelled` says a new
  * owner arrived first and the handle must stay open; `closed` records that THIS drain ran the
  * close, which is the flag `release` reports; `forced` marks a drain no attach may cancel.
@@ -41,9 +53,14 @@ interface Drain {
 class Slot {
   readonly #storePath: string;
   readonly #owners = new Set<string>();
-  readonly #scopeContext = new AsyncLocalStorage<true>();
+  readonly #scopeContext = new AsyncLocalStorage<ScopeContext>();
   #inFlight = 0;
   #drain: Drain | null = null;
+  #exclusiveHeld = false;
+  #exclusiveToken: object | null = null;
+  /** Waiters woken by a change notification but not yet resumed into their scope. */
+  #pendingWaiters = 0;
+  readonly #changeWaiters = new Set<() => void>();
 
   constructor(storePath: string) {
     this.#storePath = storePath;
@@ -59,6 +76,10 @@ class Slot {
 
   get isDraining(): boolean {
     return this.#drain !== null;
+  }
+
+  get isExclusiveHeld(): boolean {
+    return this.#exclusiveHeld;
   }
 
   /** Registry-only snapshot: the tokens to purge from the reverse index on a forced release. */
@@ -98,13 +119,112 @@ class Slot {
    * anything by itself — an unowned caller stays warm across calls.
    */
   async withScope<T>(fn: () => Promise<T>): Promise<T> {
+    const existing = this.#scopeContext.getStore();
+    const liveExclusive = this.#liveExclusiveContext(existing);
+    if (liveExclusive !== undefined) {
+      // HACK: counted passthrough bounded to the live hold: a descendant scope
+      // HACK: entered during the hold counts in flight, so a drain waits for it
+      // HACK: even though the hold itself has ended by the time it finishes.
+      this.#inFlight += 1;
+      liveExclusive.depth += 1;
+      try {
+        return await this.#scopeContext.run(liveExclusive, fn);
+      } finally {
+        liveExclusive.depth -= 1;
+        this.#inFlight -= 1;
+        this.#notifyChange();
+        if (this.#inFlight === 0) this.#settleIdle();
+      }
+    }
+    // HACK: a stale exclusive context (a descendant resuming after its hold
+    // HACK: ended) is no context at all: enter as an ordinary counted scope.
+    const staleExclusive = existing?.exclusive === true;
+    while (this.#exclusiveHeld) {
+      await this.#waitForChange();
+      this.#pendingWaiters -= 1;
+    }
     this.#inFlight += 1;
+    const holder =
+      existing !== undefined && !staleExclusive ? existing : { depth: 0, exclusive: false };
+    holder.depth += 1;
     try {
-      return await this.#scopeContext.run(true, fn);
+      return await this.#scopeContext.run(holder, fn);
     } finally {
+      holder.depth -= 1;
       this.#inFlight -= 1;
+      this.#notifyChange();
       if (this.#inFlight === 0) this.#settleIdle();
     }
+  }
+
+  /** True when the calling flow runs inside this slot's currently-held exclusive hold. */
+  isLiveExclusiveContext(): boolean {
+    return this.#liveExclusiveContext(this.#scopeContext.getStore()) !== undefined;
+  }
+
+  #liveExclusiveContext(context: ScopeContext | undefined): ScopeContext | undefined {
+    if (context?.exclusive !== true || !this.#exclusiveHeld) return undefined;
+    return context.token !== undefined && context.token === this.#exclusiveToken
+      ? context
+      : undefined;
+  }
+
+  /**
+   * Whether this flow is inside a counted scope of this slot. Ordinary and live-exclusive
+   * contexts always qualify. A stale exclusive context qualifies only while its depth is
+   * positive: a counted descendant scope is still active and in flight, so a drain cannot
+   * finish until it ends. A stale continuation at depth zero owns no counted scope and may
+   * wait on a drain like any out-of-scope caller.
+   */
+  #hasLiveContext(): boolean {
+    const context = this.#scopeContext.getStore();
+    if (context === undefined) return false;
+    if (context.exclusive !== true) return true;
+    if (this.#liveExclusiveContext(context) !== undefined) return true;
+    return context.depth > 0;
+  }
+
+  /**
+   * Runs rebuild-exclusive work only when no foreign scope is in flight: a scope this flow does
+   * not own makes the attempt refuse instead of closing the handle under it, and a concurrent
+   * rebuild refuses instead of interleaving quarantines. While held, new scopes wait at the
+   * barrier and no drain finishes, so the close/quarantine/reopen sequence cannot be raced.
+   * Scopes nested inside the work itself pass straight through.
+   */
+  async runRebuildExclusive<T>(fn: () => Promise<T>): Promise<StoreRebuildAttempt<T>> {
+    const existing = this.#scopeContext.getStore();
+    if (this.#liveExclusiveContext(existing) !== undefined) return { ran: true, value: await fn() };
+    if (this.#exclusiveHeld) return { ran: false, reason: "rebuild-in-progress" };
+    const ownDepth = existing !== undefined && !existing.exclusive ? existing.depth : 0;
+    if (this.#inFlight > ownDepth) return { ran: false, reason: "foreign-scope" };
+    this.#exclusiveHeld = true;
+    const token: object = {};
+    this.#exclusiveToken = token;
+    const exclusiveContext: ScopeContext = { depth: ownDepth, exclusive: true, token };
+    try {
+      return { ran: true, value: await this.#scopeContext.run(exclusiveContext, fn) };
+    } finally {
+      this.#exclusiveHeld = false;
+      this.#exclusiveToken = null;
+      this.#notifyChange();
+      if (this.#inFlight === 0) this.#settleIdle();
+    }
+  }
+
+  #waitForChange(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      this.#changeWaiters.add(resolve);
+    });
+  }
+
+  #notifyChange(): void {
+    if (this.#changeWaiters.size === 0) return;
+    const waiters = [...this.#changeWaiters];
+    this.#changeWaiters.clear();
+    // HACK: notified waiters have not re-entered yet: a drain must not settle
+    // HACK: ahead of them, or the handle closes under their about-to-enter scope.
+    this.#pendingWaiters += waiters.length;
+    for (const resolve of waiters) resolve();
   }
 
   /**
@@ -134,7 +254,7 @@ class Slot {
    * refuse reopening onto a handle that is about to close.
    */
   async awaitDrainingClose(): Promise<void> {
-    if (this.#scopeContext.getStore() === true) return;
+    if (this.#hasLiveContext()) return;
     const drain = this.#drain;
     if (drain === null) return;
     await drain.promise;
@@ -146,7 +266,7 @@ class Slot {
    * already started, so the close still runs when the scope ends.
    */
   #awaitDrain(drain: Drain): Promise<void> {
-    if (this.#drain === drain && this.#scopeContext.getStore() === true) {
+    if (this.#drain === drain && this.#hasLiveContext()) {
       throw new Error("store slot: cannot await a store drain from inside its own scope");
     }
     return drain.promise;
@@ -165,7 +285,8 @@ class Slot {
     });
     const drain: Drain = { forced, cancelled: false, closed: false, promise, finish };
     this.#drain = drain;
-    if (this.#inFlight === 0) this.#finishDrain(drain);
+    if (this.#inFlight === 0 && !this.#exclusiveHeld && this.#pendingWaiters === 0)
+      this.#finishDrain(drain);
     return drain;
   }
 
@@ -188,6 +309,7 @@ class Slot {
   }
 
   #settleIdle(): void {
+    if (this.#exclusiveHeld || this.#pendingWaiters > 0) return;
     const drain = this.#drain;
     if (drain !== null) this.#finishDrain(drain);
   }
@@ -296,6 +418,35 @@ export async function releaseStore(
   }
 }
 
+/** The outcome of a rebuild-exclusive attempt: the work ran, or it was refused and why. */
+export type StoreRebuildAttempt<T> =
+  | { ran: true; value: T }
+  | { ran: false; reason: "foreign-scope" | "rebuild-in-progress" };
+
+/**
+ * Attempts rebuild-exclusive work for one path through the slot barrier. Refuses — never waits,
+ * never touches the handle — while a scope this flow does not own is in flight, so a heal can
+ * never close a handle under a live transaction. The caller reports a refusal as not rebuilt.
+ */
+export async function tryRunStoreRebuild<T>(
+  storePath: string,
+  fn: () => Promise<T>,
+): Promise<StoreRebuildAttempt<T>> {
+  try {
+    return await slotFor(storePath).runRebuildExclusive(fn);
+  } finally {
+    prune(storePath);
+  }
+}
+
+/**
+ * True when the calling flow runs inside this path's live rebuild-exclusive hold.
+ * A descendant resumed after the hold ended reads false: its context is stale.
+ */
+export function isStoreRebuildExclusive(storePath: string): boolean {
+  return slots.get(storePath)?.isLiveExclusiveContext() ?? false;
+}
+
 /** Joins the pending close for this path, if any. A path the registry never saw is a no-op. */
 export async function awaitDrainingClose(storePath: string): Promise<void> {
   const slot = slots.get(storePath);
@@ -313,6 +464,12 @@ export function inFlightCount(storePath: string): number {
 
 export function isDraining(storePath: string): boolean {
   return slots.get(storePath)?.isDraining ?? false;
+}
+
+/** Read-only snapshot of the store paths this token is recorded against, in attach order. */
+export function agentStorePaths(agentToken: string): readonly string[] {
+  const paths = byToken.get(agentToken);
+  return paths === undefined ? [] : [...paths];
 }
 
 /** Read-only probe: how many store paths this token is recorded against. */
@@ -349,7 +506,8 @@ function slotFor(storePath: string): Slot {
 function prune(storePath: string): void {
   const slot = slots.get(storePath);
   if (slot === undefined) return;
-  if (slot.ownerCount > 0 || slot.inFlightCount > 0 || slot.isDraining) return;
+  if (slot.ownerCount > 0 || slot.inFlightCount > 0 || slot.isDraining || slot.isExclusiveHeld)
+    return;
   slots.delete(storePath);
 }
 

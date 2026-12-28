@@ -213,6 +213,7 @@ describe("lineage-store — lease grant", () => {
       snapshotHash: snapshotHashFor(content),
       lineNumber: 1,
       retiredAt: null,
+      updatedAt: expect.any(Number),
     });
     expect(lineage.leaseFor("s1", "/a.ts", hashes[1]!)?.lineNumber).toBe(2);
   });

@@ -661,9 +661,8 @@ const MUTANTS = {
       {
         file: VACUUM,
         old:
-          "    stmts\n" +
-          "      .listPinned(now - SERVED_TTL_MS, now - VACUUM_RETIRED_PIN_MS)\n" +
-          "      .map((row) => row.snapshot_id),",
+          "    stmts.listPinned(activeLeaseCutoff(now), retiredGraceCutoff(now))" +
+          ".map((row) => row.snapshot_id),",
         new: "    [],",
       },
     ],

@@ -12,6 +12,7 @@
  */
 
 import { emitPluginNotice } from "./notice-channel.js";
+import { isExpiredActiveLease } from "./lease-expiry.js";
 import { isCurrentSnapshotEpoch } from "./snapshot-store/epoch.js";
 import type { HashStore, InternalHashStore } from "./hash-store.js";
 import type { LeaseSpanSource } from "./hashline/served-evidence.js";
@@ -68,12 +69,14 @@ export function leaseSourceFrom(
   sessionKey: string,
   absolutePath: string,
   positions: Map<number, number>,
+  now: () => number = Date.now,
 ): LeaseSpanSource {
   const internal = internalStore(store);
   return {
     leaseFor: (anchor) => {
       const lease = internal.leaseFor(sessionKey, absolutePath, anchor);
       if (lease === undefined) return undefined;
+      if (isExpiredActiveLease(lease, now())) return undefined;
       if (!isCurrentSnapshotEpoch(lease.snapshotHash)) return undefined;
       return {
         lineId: lease.lineId,
@@ -101,8 +104,9 @@ export function makeLeaseSource(
   sessionKey: string,
   absolutePath: string,
   content: string,
+  now: () => number = Date.now,
 ): LeaseSpanSource | undefined {
   const positions = identityPositions(store, absolutePath, content);
   if (positions === undefined) return undefined;
-  return leaseSourceFrom(store, sessionKey, absolutePath, positions);
+  return leaseSourceFrom(store, sessionKey, absolutePath, positions, now);
 }

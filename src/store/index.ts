@@ -39,6 +39,8 @@ export {
 export {
   isCorruptionError,
   loadHashStore,
+  openDatabaseAtPath,
+  rebuildStoreAtPath,
   releaseHashStore,
   shutdownHashStore,
   withStore,

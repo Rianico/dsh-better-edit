@@ -11,18 +11,26 @@
  * alphabet → delete the corrupt row) lives here, once, for every row family.
  */
 
-import { rename, mkdir, stat } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { link, open, rename, mkdir, stat, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { format } from "node:util";
-import { hashStorePath, storeConfigFilePath, storeIdentityFor } from "./store-tenancy.js";
+import {
+  hashStorePath,
+  storeConfigFilePath,
+  storeFileSiblings,
+  storeIdentityFor,
+} from "./store-tenancy.js";
 import { adoptIfNeeded, storedVersion } from "./store-adoption.js";
 import { onStoreOpen, setStoresGetter } from "./store-lifecycle.js";
 import {
   awaitDrainingClose,
   configureStoreLifecycle,
+  isStoreRebuildExclusive,
   ownerCount,
   releaseStore,
+  tryRunStoreRebuild,
   withStoreScope,
 } from "./store-lifecycle-slot.js";
 import { workspaceCwd } from "./workspace-context.js";
@@ -32,6 +40,9 @@ import { HASH_STORE_VERSION, HASH_STORE_BUSY_TIMEOUT } from "./constants.js";
 import { isValidOutlineFoldRange, type OutlineFoldRange } from "./outline-folds.js";
 export type { OutlineFoldRange } from "./outline-folds.js";
 import { DomainError } from "./domain-errors.js";
+import { isCorruptionError } from "./store-corruption.js";
+
+export { isCorruptionError } from "./store-corruption.js";
 import {
   isValidHashList,
   reportVacuum,
@@ -39,7 +50,7 @@ import {
   type VacuumResult,
 } from "./snapshot-store/index.js";
 import { withBusyRetry } from "./store-retry.js";
-import { emitPluginNotice } from "./notice-channel.js";
+import { emitPluginNotice, sanitizeNoticeMessage, sanitizeNoticeText } from "./notice-channel.js";
 import {
   createLineageStore,
   ensureLineageTables,
@@ -49,6 +60,10 @@ import {
   type MaterializedSnapshot,
 } from "./snapshot-store/lineage-store.js";
 import { snapshotEpochKey } from "./snapshot-store/epoch.js";
+import {
+  foreignGenerationLeaseDeletionPredicate,
+  foreignGenerationSnapshotDeletionPredicate,
+} from "./lease-expiry.js";
 import { withTransaction } from "./snapshot-store/txn.js";
 
 /** A served-row array: per-position hash, or null for never-served slots. */
@@ -425,22 +440,6 @@ export function loadServedStore(cwd?: string): Promise<ServedPersistence> {
   return loadHashStore(cwd) as unknown as Promise<ServedPersistence>;
 }
 
-export function isCorruptionError(error: unknown): boolean {
-  if (error instanceof DomainError) return false;
-  if (error && typeof error === "object") {
-    const errcode = (error as { errcode?: unknown }).errcode;
-    if (typeof errcode === "number") {
-      return errcode === 11 || errcode === 24 || errcode === 26;
-    }
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === "string" && /NOTADB|CORRUPT/.test(code)) return true;
-  }
-  return (
-    error instanceof Error &&
-    /corrupt|not a database|malformed|database disk image/i.test(error.message)
-  );
-}
-
 function openDbWithBusyRetry(storePath: string): {
   db: DatabaseSync;
   stmts: Prepared;
@@ -454,6 +453,15 @@ const stores = new Map<
   { path: string; db: DatabaseSync; stmts: Prepared; store: InternalHashStore }
 >();
 const openings = new Map<string, Promise<HashStore>>();
+/**
+ * Per-opening progress for the entry currently in `openings`: `begun` flips when the
+ * opening scope actually enters its body. An entry still waiting at the rebuild
+ * barrier has not begun, and joining it from inside that hold would deadlock.
+ */
+interface OpeningMeta {
+  begun: boolean;
+}
+const openingMeta = new Map<string, OpeningMeta>();
 /** Per-path release epochs: a load that began before a bump must not reopen the closed handle. */
 const releaseEpochs = new Map<string, number>();
 
@@ -804,19 +812,22 @@ function sweepForeignAnchorGeneration(db: DatabaseSync): void {
     | { value?: string }
     | undefined;
   if (stamped?.value === stamp) return;
-  const prefix = `${stamp}:%`;
+  const foreignSnapshots = foreignGenerationSnapshotDeletionPredicate();
+  const foreignLeases = foreignGenerationLeaseDeletionPredicate();
   let sweepOpen = false;
   try {
     db.exec("BEGIN IMMEDIATE");
     sweepOpen = true;
-    db.prepare("DELETE FROM file_snapshots WHERE snapshot_hash NOT LIKE ?").run(prefix);
+    db.prepare(`DELETE FROM file_snapshots WHERE ${foreignSnapshots.sql}`).run(
+      ...foreignSnapshots.params,
+    );
     db.prepare(
       "DELETE FROM line_lineage WHERE snapshot_id NOT IN (SELECT snapshot_id FROM file_snapshots)",
     ).run();
-    db.prepare("DELETE FROM served_leases WHERE served_snapshot_hash NOT LIKE ?").run(prefix);
+    db.prepare(`DELETE FROM served_leases WHERE ${foreignLeases.sql}`).run(...foreignLeases.params);
     db.prepare("DELETE FROM served_session_meta").run();
-    db.prepare("DELETE FROM file_undo WHERE snapshot_hash IS NULL OR snapshot_hash NOT LIKE ?").run(
-      prefix,
+    db.prepare(`DELETE FROM file_undo WHERE snapshot_hash IS NULL OR ${foreignSnapshots.sql}`).run(
+      ...foreignSnapshots.params,
     );
     db.prepare("DELETE FROM cut_intent").run();
     db.prepare(
@@ -1491,17 +1502,70 @@ function isHealthy(db: DatabaseSync): boolean {
   }
 }
 
-async function quarantineStore(storePath: string): Promise<void> {
-  const suffix = `.corrupt-${Date.now()}`;
-  for (const candidate of [storePath, `${storePath}-wal`, `${storePath}-shm`]) {
+async function quarantineStore(storePath: string, baseSuffix?: string): Promise<void> {
+  // HACK: pid + entropy in the default suffix make cross-process collisions
+  // HACK: vanishingly unlikely; the claim below makes them harmless when they happen.
+  const claimed =
+    baseSuffix ?? `.corrupt-${Date.now()}-${process.pid}-${randomBytes(4).toString("hex")}`;
+  for (const candidate of storeFileSiblings(storePath)) {
+    await quarantineOne(candidate, claimed);
+  }
+}
+
+/**
+ * Moves one store file aside without ever overwriting an existing target: the
+ * hard link claims its name atomically (`EEXIST` on a collision retries the
+ * next suffix), so the stat-then-rename window cannot clobber a quarantine
+ * another process claimed in between. Filesystems without hard links fall back
+ * to claiming the target with an exclusive create, then renaming over that
+ * placeholder this process owns.
+ */
+async function quarantineOne(candidate: string, baseSuffix: string): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const target = `${candidate}${attempt === 0 ? baseSuffix : `${baseSuffix}-${attempt}`}`;
     try {
-      await rename(candidate, `${candidate}${suffix}`);
+      await link(candidate, target);
+    } catch (error) {
+      const code = errCode(error);
+      if (code === "ENOENT") return;
+      if (code === "EEXIST") continue;
+      if (code === "EPERM" || code === "EXDEV" || code === "ENOTSUP" || code === "EOPNOTSUPP") {
+        try {
+          if (await quarantineByPlaceholder(candidate, target)) return;
+        } catch (fallbackError) {
+          if (errCode(fallbackError) === "ENOENT") return;
+          console.error("Failed to quarantine corrupt hash store file:", fallbackError);
+          return;
+        }
+        continue;
+      }
+      console.error("Failed to quarantine corrupt hash store file:", error);
+      return;
+    }
+    try {
+      await unlink(candidate);
     } catch (error) {
       if (errCode(error) !== "ENOENT") {
-        console.error("Failed to quarantine corrupt hash store file:", error);
+        console.error("Failed to remove quarantined hash store file:", error);
       }
     }
+    return;
   }
+  console.error("Failed to quarantine corrupt hash store file: no free quarantine suffix");
+}
+
+/** Renames over a placeholder this caller just claimed exclusively; false on `EEXIST`. */
+async function quarantineByPlaceholder(candidate: string, target: string): Promise<boolean> {
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(target, "wx");
+  } catch (error) {
+    if (errCode(error) === "EEXIST") return false;
+    throw error;
+  }
+  await handle.close();
+  await rename(candidate, target);
+  return true;
 }
 
 function shutdownDb(db: DatabaseSync): void {
@@ -1509,7 +1573,7 @@ function shutdownDb(db: DatabaseSync): void {
     db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   } catch (error) {
     emitPluginNotice(
-      `dsh-better-edit: wal_checkpoint failed on shutdown: ${error instanceof Error ? error.message : String(error)}`,
+      `dsh-better-edit: wal_checkpoint failed on shutdown: ${sanitizeNoticeMessage(error)}`,
     );
   }
   db.close();
@@ -1535,14 +1599,63 @@ function closeStoreAtPath(storePath: string): void {
   stores.delete(storePath);
 }
 
+/** The live connection at `storePath`, when one is already open; never opens anything. */
+export function openDatabaseAtPath(storePath: string): DatabaseSync | undefined {
+  const entry = stores.get(storePath);
+  return entry !== undefined && entry.db.isOpen ? entry.db : undefined;
+}
+
 function isStoreOpenAtPath(storePath: string): boolean {
   const entry = stores.get(storePath);
   return entry !== undefined && entry.db.isOpen;
 }
 
+/**
+ * The janitor's production heal seam for one store path, run through the slot's
+ * rebuild-exclusive barrier: close the live handle (if any), quarantine the main
+ * file plus every sidecar beside it, and reopen through the ordinary open path
+ * (which re-adopts a predecessor generation and re-runs its corruption retries
+ * on the fresh file). While another owner's scope is in flight the attempt
+ * refuses without touching the handle — a heal never closes a handle under a
+ * live scope — and resolves `false`, so the pass reports not rebuilt. Resolves
+ * `true` only when a live handle exists again afterwards; the quarantined
+ * bytes are never deleted. Never throws — a failed heal reads as `false` so
+ * the pass can report it and move on.
+ */
+export async function rebuildStoreAtPath(storePath: string): Promise<boolean> {
+  try {
+    const attempt = await tryRunStoreRebuild(storePath, async () => {
+      closeStoreAtPath(storePath);
+      await quarantineStore(storePath);
+      await loadHashStoreAtPath(storePath);
+      return isStoreOpenAtPath(storePath);
+    });
+    if (!attempt.ran) {
+      emitPluginNotice(
+        `dsh-better-edit: store rebuild deferred for ${sanitizeNoticeText(storePath)}: ${attempt.reason}`,
+      );
+      return false;
+    }
+    return attempt.value;
+  } catch (error) {
+    emitPluginNotice(
+      `dsh-better-edit: store rebuild failed for ${sanitizeNoticeText(storePath)}: ${sanitizeNoticeMessage(error)}`,
+    );
+    return false;
+  }
+}
+
 /** Test-only: how many in-flight opens the coalescing map still holds. */
 export function __openingsCountForTests(): number {
   return openings.size;
+}
+
+/** Test-only: quarantine with a caller-chosen suffix base, so collisions are deterministic. */
+export async function __quarantineStoreForTests(
+  storePath: string,
+  baseSuffix: string,
+): Promise<void> {
+  return quarantineStore(storePath, baseSuffix);
 }
 
 const STAT_BATCH = 64;
@@ -1619,11 +1732,28 @@ async function loadHashStoreAtPath(storePath: string): Promise<HashStore> {
   const cached = stores.get(storePath);
   if (cached && cached.db.isOpen) return cached.store;
   const existing = openings.get(storePath);
-  if (existing) return reopenIfDrained(existing, storePath, epoch);
-  const promise = withStoreScope(storePath, () => openStore(storePath)).finally(() => {
-    openings.delete(storePath);
+  // HACK: an opening that has not begun still waits at the rebuild barrier for
+  // HACK: this very hold to end; joining it under the hold cycles on the reopen.
+  // HACK: Open directly instead — the waiting opening re-checks the cache when
+  // HACK: its scope enters and adopts this handle. A begun opening progresses.
+  const waitingOnHold =
+    existing !== undefined &&
+    isStoreRebuildExclusive(storePath) &&
+    openingMeta.get(storePath)?.begun !== true;
+  if (existing && !waitingOnHold) return reopenIfDrained(existing, storePath, epoch);
+  const meta: OpeningMeta = { begun: false };
+  let promise!: Promise<HashStore>;
+  promise = withStoreScope(storePath, async () => {
+    meta.begun = true;
+    const nowCached = stores.get(storePath);
+    if (nowCached?.db.isOpen) return nowCached.store;
+    return openStore(storePath);
+  }).finally(() => {
+    if (openings.get(storePath) === promise) openings.delete(storePath);
+    if (openingMeta.get(storePath) === meta) openingMeta.delete(storePath);
   });
   openings.set(storePath, promise);
+  openingMeta.set(storePath, meta);
   return reopenIfDrained(promise, storePath, epoch);
 }
 
@@ -1678,6 +1808,7 @@ export function shutdownHashStore(): void {
     }
   }
   openings.clear();
+  openingMeta.clear();
   if (failed) throw firstError;
 }
 

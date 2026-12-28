@@ -14,7 +14,7 @@ model that the official tutorials assume you know. Two mental models carry the
 whole surface: the **two planes** (where your code runs) and **own layer wins**
 (how tools and prompt sections shadow each other). Every rule below is checkable against the running deployment. If a tool fails to appear, fails to shadow, or breaks the next built-in tool, one of these rules was missed.
 
-**Baseline:** `@deepseek-ai/dsh-*@0.2.x` (`0.2.1-rc.2`–`0.2.2-rc.5`) + `@deepseek-ai/cordis@4.0.5`–`4.1.x`. `0.2.2-rc.5` moved the stack to `cordis ~4.1.0`. Scope/generation invariants are shared. **Step admission is 0.2.2+** (0.2.1 has no `toolSet`). This skill is version-pinned — re-read the source when the baseline moves. Deep source map: [reference/preset-tool-runtime.md](reference/preset-tool-runtime.md).
+**Baseline:** repo baseline `@deepseek-ai/dsh-*@0.2.x` (`0.2.1-rc.2`–`0.2.2-rc.5` + `cordis@4.0.5`–`4.1.x`; step admission is 0.2.2+). Current release surface: `0.4.x` (`0.4.0-rc.1`, `cordis ~4.3.0`) — see [0.4.x surface delta](#04x-surface-delta). Scope/generation invariants are shared. Re-read source declarations when the baseline moves. Deep source map: [reference/preset-tool-runtime.md](reference/preset-tool-runtime.md).
 Official documentation and guides:
 - [Your first plugin](https://deepseek-harness.github.io/deepseek-harness/en/develop/basic/index.md)
 - [Build a tool](https://deepseek-harness.github.io/deepseek-harness/en/develop/basic/tool.md)
@@ -264,8 +264,17 @@ Events communicate across plugins. Cordis supports four execution modes on `ctx`
 
 ### Cordis events vs Session events
 
-- **Cordis events** (`namespace/action`, e.g. `agent/pre-step`, `agent/request-error`, `tools/result`) live on `ctx`.
+- **Cordis events** (`namespace/action`) live on `ctx`: `agent/created` (serial); `agent/disposed`/`agent/status`/`agent/paused`/`agent/resumed` (emit); `agent/pre-step`/`agent/request`/`agent/request-finish`/`agent/turn-stopping`; `session/created`/`session/disposed`/`session/event` (emit) and `session/flush` (parallel); `tools/pre-execute`/`tools/execute`/`tools/post-execute` (waterfall) and `tools/result`/`tools/change` (emit).
 - **Durable session records** (`turn/*`, `step/*`, `tool/call`, `tool/result`, `compaction/*`) are not Cordis events. Observe them by listening to `session/event` and inspecting `event.type`.
+
+### 0.4.x surface delta
+
+- **Unload:** `Fiber.signal` aborts when unloading starts; `fiber.task()` delays effect disposal until the task settles; async effect disposers are awaited. Keep cleanup baseline-compatible when the repo still pins 0.2.x.
+- **Events:** 0.4 renames `agent/request-error` → `agent/request-finish` and adds `agent/paused`/`agent/resumed`; `ctx.on`/`ctx.once` options take an `EventOptions` object (boolean `prepend` shorthand removed).
+- **Services:** associated service keys use `:`; timer service is `std:timer` (`ctx.std.timer`; helpers require inject `std:timer`), while 0.2's base mounts the same timer plugin as `timer`.
+- **Agent:** `Agent.runMaintenance(task)` runs a non-turn task from true idle; status stays `idle`, `whenIdle()` waits for it, nested/busy calls throw synchronously, and cancel/disposal aborts its signal.
+- **Lifecycle truth:** `ctx.effect` cleanup runs before `agent/disposed`; `agent/disposed`/`session/disposed` are fire-and-forget notifications, not pre-detach seams. Sequence teardown work inside the effect before detach. `session/event` and `agent/status` are `emit` too.
+- **HMR:** `dsh-hmr` serializes unload → load → apply; old listeners/effects are removed before the new `apply`, so in-memory throttles reset across reloads — persist them or guard single-flight.
 
 ---
 

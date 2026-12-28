@@ -137,6 +137,9 @@ eol: AUTO # 行尾：AUTO（文件主导行尾，其次系统行尾）| LF | CRL
 undo_ttl_s: 604800 # 撤销历史 TTL（秒）；-1 = 永久保留（默认 604800 = 7 天）
 storeMaxAgeS: 2592000 # central 清理：runtime/<name>-<hash8>/ 目录最大闲置时长（秒），超时后被清理（默认 2592000 = 30 天）
 storeMaxTotalBytes: 524288000 # central 清理：runtime/ 下总字节数上限，超限后按 LRU 清理（默认 524288000 = 500 MB)
+janitor: on # on | off——per-store pass 到期时清扫过期/异世代/悬空行
+janitorIntervalMs: 86400000 # 两次已完成 janitor pass 的最小间隔（毫秒，持久化在 store meta 中）
+janitorBatchSize: 64 # 每条 delete 语句最多删除的行数
 ```
 
 > [!TIP]
@@ -149,7 +152,14 @@ DSH_BETTER_EDIT_STORE_DIR=central|workspace|/abs
 DSH_BETTER_EDIT_AUTO_GITIGNORE=true|false  # 大小写不敏感
 DSH_BETTER_EDIT_SPAN_MODE=hint|strict
 DSH_BETTER_EDIT_EOL=AUTO|LF|CRLF|CR          # 大小写不敏感
+DSH_BETTER_EDIT_STORE_JANITOR=on|off
+DSH_BETTER_EDIT_STORE_JANITOR_INTERVAL_MS=86400000
+DSH_BETTER_EDIT_STORE_JANITOR_BATCH_SIZE=64
 ```
+
+**Store janitor 压缩**——per-store janitor pass 成功且 deep check 通过之后，store 只在 autocommit、空闲页至少占文件 25% 且至少 1 MiB 时运行 SQLite `VACUUM`，使用短 busy budget 并在之后恢复（`src/store-compaction.ts`）。pass 报告结构化 compaction 结果（`completed`/`skipped`/`in-transaction`/`no-free-pages`/`below-threshold`/`busy`/`failed`）及压缩前后字节与回收字节；busy 或 failed 的 compaction 永不抛出到 pass 之外。pass 有可观察工作时恰发布一条 plugin notice，汇总已删除的行族、compaction 结果与 heal；干净的 no-op 保持静默，notice 路径从不依赖 teardown 时的 live console。per-store pass 只在 tool 路径之外运行——稳态通过 `Agent.runMaintenance()` 在 `agent/status` idle 边界运行，shutdown 时在 per-agent effect teardown 里、store detach 之前运行，永不打开冷 store。
+
+**Store 生命周期**——store 自己关闭自己：最后一个 detach 的 agent 释放其 workspace 的 handle——无 in-flight 时同步关闭，有 in-flight 时在工作排空后关闭。与另一 agent 共享的 workspace 在任意 agent 仍持有时保持打开。关闭不删除任何数据——undo 历史保留，恢复的会话仍能 `undo_last_edit`。必须释放目录的 host 可调用 `releaseHashStore(cwd?: string, options?: { force?: boolean }): Promise<boolean>`：graceful release 在 agent 仍持有该 path 时拒绝（`false`）并保持不动，否则排空并关闭；`force` 清除 claim、排空并关闭；省略 `cwd` 则针对每一个打开的 store。仅当每个目标 path 都完成 drain 并关闭时返回 `true`。另一 agent 或 in-flight 操作会保持 store 打开，因此 workspace 或 runtime-cache 目录在最后 claim 关闭前仍不可删；只在不会再有新的 store 调用时才 call force-release，并预期与 release 重叠的 load 会以 `hash store: released while the store was opening` 拒绝。详见 [ADR-0057](docs/adr/0057-session-scoped-per-workspace-store-lifecycle.md)。
 
 **span 模式**——`strict` 用于审计、CI 或代码评审会话：任何未经检视的内部行都不得被替换；`hint` 用于交互式工作：模型通常清楚自己替换的范围。`hint`（默认）应用编辑并以 `[W_UNSERVED_INTERIOR]` 披露，给出被替换的文件行数、未提供的行数，以及压缩成区间的精确绝对文件行；`strict` 在写入前以无行的 `[E_UNSERVED_RANGE]` 拒绝，事实与前者一致。两种声音由同一个格式化器负责，语法与列表压缩不会漂移（[ADR-0053](docs/adr/0053-unserved-interior-one-formatter.md)）。不提供按调用覆盖——策略归 profile 所有。详见 [ADR-0045](docs/adr/0045-strict-span-mode.md)。
 
