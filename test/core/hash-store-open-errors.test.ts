@@ -18,6 +18,14 @@ const state = vi.hoisted(() => ({
   runCalls: 0,
   rename: vi.fn(async (_src: string, _dst: string) => undefined),
   link: vi.fn(async (_src: string, _dst: string) => undefined),
+  openOverride: null as
+    | ((path: string, flags: string) => Promise<{ close: () => Promise<void> }>)
+    | null,
+  unlinkOverride: null as ((path: string) => Promise<void>) | null,
+  realOpen: null as
+    | ((path: string, flags: string) => Promise<{ close: () => Promise<void> }>)
+    | null,
+  realUnlink: null as ((path: string) => Promise<void>) | null,
   mkdir: vi.fn(async () => undefined),
   readFile: vi.fn(async () => {
     const err = new Error("no such file") as NodeJS.ErrnoException;
@@ -69,12 +77,27 @@ vi.mock("node:sqlite", () => ({
 
 vi.mock("fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("fs/promises")>();
+  state.realOpen = actual.open as unknown as (
+    path: string,
+    flags: string,
+  ) => Promise<{ close: () => Promise<void> }>;
+  state.realUnlink = actual.unlink as unknown as (path: string) => Promise<void>;
   return {
     ...actual,
     rename: state.rename,
     link: state.link,
     mkdir: state.mkdir,
     readFile: state.readFile,
+    open: async (path: string, flags: string) => {
+      if (state.openOverride !== null) return state.openOverride(path, flags);
+      if (state.realOpen === null) throw new Error("real open unavailable");
+      return state.realOpen(path, flags);
+    },
+    unlink: async (path: string) => {
+      if (state.unlinkOverride !== null) return state.unlinkOverride(path);
+      if (state.realUnlink === null) throw new Error("real unlink unavailable");
+      return state.realUnlink(path);
+    },
   };
 });
 
@@ -100,7 +123,19 @@ beforeEach(() => {
   state.busyOnce = null;
   state.persistentBusy = false;
   state.runCalls = 0;
+  state.openOverride = null;
+  state.unlinkOverride = null;
+  // HACK: clearAllMocks drops calls but not implementations, so re-install
+  // HACK: the no-op defaults or a prior case's link/rename leaks into this one.
   vi.clearAllMocks();
+  state.rename.mockImplementation(async () => undefined);
+  state.link.mockImplementation(async () => undefined);
+  state.mkdir.mockImplementation(async () => undefined);
+  state.readFile.mockImplementation(async () => {
+    const err = new Error("no such file") as NodeJS.ErrnoException;
+    err.code = "ENOENT";
+    throw err;
+  });
 });
 
 describe("hash store open error handling", () => {
@@ -271,11 +306,17 @@ describe("quarantine placeholder fallback", () => {
     });
     realRename();
     const { __quarantineStoreForTests } = await import("../../src/hash-store");
-    const missingDir = join(tmpHome, "quarantine-enoent-missing");
-    await expect(
-      __quarantineStoreForTests(join(missingDir, "hash-store-v13.sqlite"), ".corrupt-enoent"),
-    ).resolves.toBeUndefined();
-    expect(existsSync(missingDir)).toBe(false);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const missingDir = join(tmpHome, "quarantine-enoent-missing");
+      await expect(
+        __quarantineStoreForTests(join(missingDir, "hash-store-v13.sqlite"), ".corrupt-enoent"),
+      ).resolves.toBeUndefined();
+      expect(existsSync(missingDir)).toBe(false);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("cleans its placeholder and stays a no-op when the rename reports ENOENT", async () => {
@@ -287,9 +328,15 @@ describe("quarantine placeholder fallback", () => {
       throw errno("ENOENT");
     });
     const { __quarantineStoreForTests } = await import("../../src/hash-store");
-    await expect(
-      __quarantineStoreForTests(storePath, ".corrupt-rename-enoent"),
-    ).resolves.toBeUndefined();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(
+        __quarantineStoreForTests(storePath, ".corrupt-rename-enoent"),
+      ).resolves.toBeUndefined();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
     expect(readFileSync(storePath, "utf-8")).toBe("main-bytes");
     expect(existsSync(`${storePath}.corrupt-rename-enoent`)).toBe(false);
   });
@@ -319,6 +366,144 @@ describe("quarantine placeholder fallback", () => {
     expect(readFileSync(`${storePath}-wal`, "utf-8")).toBe("-wal-bytes");
     expect(existsSync(`${storePath}.corrupt-contained`)).toBe(false);
     expect(existsSync(`${storePath}-wal.corrupt-contained`)).toBe(false);
+  });
+
+  it("contains a non-ENOENT placeholder open failure and leaves sources untouched", async () => {
+    const { storePath } = makeStore("quarantine-placeholder-open-eacces", ["", "-wal"]);
+    state.link.mockImplementation(async () => {
+      throw errno("EXDEV");
+    });
+    state.openOverride = async () => {
+      throw errno("EACCES");
+    };
+    realRename();
+    const { __quarantineStoreForTests } = await import("../../src/hash-store");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let notices: string[] = [];
+    try {
+      await expect(
+        __quarantineStoreForTests(storePath, ".corrupt-open-eacces"),
+      ).resolves.toBeUndefined();
+      notices = warn.mock.calls.map((call) => call.join(" "));
+    } finally {
+      warn.mockRestore();
+    }
+    expect(notices.some((notice) => notice.includes("quarantine"))).toBe(true);
+    expect(readFileSync(storePath, "utf-8")).toBe("main-bytes");
+    expect(readFileSync(`${storePath}-wal`, "utf-8")).toBe("-wal-bytes");
+    expect(existsSync(`${storePath}.corrupt-open-eacces`)).toBe(false);
+    expect(existsSync(`${storePath}-wal.corrupt-open-eacces`)).toBe(false);
+  });
+
+  it("cleans the failed placeholder and rolls back earlier placeholders when handle close fails", async () => {
+    const { storePath } = makeStore("quarantine-placeholder-close-fails", ["", "-wal"]);
+    state.link.mockImplementation(async () => {
+      throw errno("EXDEV");
+    });
+    state.openOverride = async (path, flags) => {
+      if (path.endsWith("-wal.corrupt-close-fails")) {
+        return {
+          close: async () => {
+            throw errno("EIO");
+          },
+        };
+      }
+      if (state.realOpen === null) throw new Error("real open unavailable");
+      return state.realOpen(path, flags);
+    };
+    realRename();
+    const { __quarantineStoreForTests } = await import("../../src/hash-store");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let notices: string[] = [];
+    try {
+      await expect(
+        __quarantineStoreForTests(storePath, ".corrupt-close-fails"),
+      ).resolves.toBeUndefined();
+      notices = warn.mock.calls.map((call) => call.join(" "));
+    } finally {
+      warn.mockRestore();
+    }
+    expect(notices.some((notice) => notice.includes("quarantine"))).toBe(true);
+    expect(readFileSync(storePath, "utf-8")).toBe("main-bytes");
+    expect(readFileSync(`${storePath}-wal`, "utf-8")).toBe("-wal-bytes");
+    expect(existsSync(`${storePath}.corrupt-close-fails`)).toBe(false);
+    expect(existsSync(`${storePath}-wal.corrupt-close-fails`)).toBe(false);
+  });
+
+  it("reports a non-ENOENT linked-move unlink failure and moves the remaining siblings", async () => {
+    const { storePath } = makeStore("quarantine-linked-unlink-fails", ["", "-wal"]);
+    state.link.mockImplementation(async (src: string, dst: string) => {
+      linkSync(src, dst);
+    });
+    state.unlinkOverride = async (path) => {
+      if (path === storePath) throw errno("EACCES");
+      if (state.realUnlink === null) throw new Error("real unlink unavailable");
+      return state.realUnlink(path);
+    };
+    realRename();
+    const { __quarantineStoreForTests } = await import("../../src/hash-store");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let notices: string[] = [];
+    try {
+      await expect(
+        __quarantineStoreForTests(storePath, ".corrupt-linked-unlink"),
+      ).resolves.toBeUndefined();
+      notices = warn.mock.calls.map((call) => call.join(" "));
+    } finally {
+      warn.mockRestore();
+    }
+    expect(notices.some((notice) => notice.includes("quarantine"))).toBe(true);
+    expect(readFileSync(`${storePath}.corrupt-linked-unlink`, "utf-8")).toBe("main-bytes");
+    expect(readFileSync(storePath, "utf-8")).toBe("main-bytes");
+    expect(existsSync(`${storePath}-wal`)).toBe(false);
+    expect(readFileSync(`${storePath}-wal.corrupt-linked-unlink`, "utf-8")).toBe("-wal-bytes");
+  });
+
+  it("rolls back earlier placeholder claims when a later sibling collides under the placeholder fallback", async () => {
+    const { storePath } = makeStore("quarantine-placeholder-rollback", ["", "-wal", "-shm"]);
+    writeFileSync(`${storePath}-wal.corrupt-rollback`, "wal-sentinel");
+    state.link.mockImplementation(async () => {
+      throw errno("EXDEV");
+    });
+    realRename();
+    const { __quarantineStoreForTests } = await import("../../src/hash-store");
+    await __quarantineStoreForTests(storePath, ".corrupt-rollback");
+    expect(readFileSync(`${storePath}-wal.corrupt-rollback`, "utf-8")).toBe("wal-sentinel");
+    expect(existsSync(`${storePath}.corrupt-rollback`)).toBe(false);
+    expect(existsSync(`${storePath}-shm.corrupt-rollback`)).toBe(false);
+    for (const sibling of ["", "-wal", "-shm"]) {
+      expect(existsSync(`${storePath}${sibling}`)).toBe(false);
+      expect(readFileSync(`${storePath}${sibling}.corrupt-rollback-1`, "utf-8")).toBe(
+        `${sibling || "main"}-bytes`,
+      );
+    }
+  });
+
+  it("reports exhaustion after every quarantine suffix collides and leaves the source untouched", async () => {
+    const { storePath } = makeStore("quarantine-exhausted", [""]);
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const suffix = attempt === 0 ? "" : `-${attempt}`;
+      writeFileSync(`${storePath}.corrupt-exhausted${suffix}`, `sentinel-${attempt}`);
+    }
+    state.link.mockImplementation(async () => {
+      throw errno("EXDEV");
+    });
+    realRename();
+    const { __quarantineStoreForTests } = await import("../../src/hash-store");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let notices: string[] = [];
+    try {
+      await expect(
+        __quarantineStoreForTests(storePath, ".corrupt-exhausted"),
+      ).resolves.toBeUndefined();
+      notices = warn.mock.calls.map((call) => call.join(" "));
+    } finally {
+      warn.mockRestore();
+    }
+    expect(notices.some((notice) => notice.includes("no free quarantine suffix"))).toBe(true);
+    expect(readFileSync(storePath, "utf-8")).toBe("main-bytes");
+    expect(readFileSync(`${storePath}.corrupt-exhausted`, "utf-8")).toBe("sentinel-0");
+    expect(readFileSync(`${storePath}.corrupt-exhausted-99`, "utf-8")).toBe("sentinel-99");
   });
 
   it("keeps one coherent suffix group when link claims collide on a later sibling", async () => {

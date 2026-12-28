@@ -781,6 +781,58 @@ describe("store-lifecycle-slot", () => {
     expect(closes).toEqual([A]);
   });
 
+  it("a stale-exclusive continuation inside a still-active outer scope fails loud instead of deadlocking on a drain", async () => {
+    attachStore(A, "owner");
+    const gate = deferred();
+    const outerGate = deferred();
+    let stale!: Promise<void>;
+    let detachOutcome = "pending";
+    let drainWaitOutcome = "pending";
+    let releaseOutcome = "pending";
+    const outer = withStoreScope(A, async () => {
+      const exclusive = await tryRunStoreRebuild(A, async () => {
+        stale = (async () => {
+          await gate.promise;
+          detachOutcome = await Promise.race([
+            detachAgent("owner").then(
+              () => "resolved" as const,
+              (error: unknown) => (error instanceof Error ? error.message : String(error)),
+            ),
+            new Promise<string>((resolve) => setTimeout(() => resolve("timeout"), 50)),
+          ]);
+          drainWaitOutcome = await Promise.race([
+            awaitDrainingClose(A).then(() => "returned" as const),
+            new Promise<string>((resolve) => setTimeout(() => resolve("timeout"), 50)),
+          ]);
+          releaseOutcome = await Promise.race([
+            releaseStore(A, { force: true }).then(
+              (released) => `resolved:${released}`,
+              (error: unknown) => (error instanceof Error ? error.message : String(error)),
+            ),
+            new Promise<string>((resolve) => setTimeout(() => resolve("timeout"), 50)),
+          ]);
+        })();
+      });
+      expect(exclusive.ran).toBe(true);
+      await outerGate.promise;
+    });
+    await tick();
+    expect(inFlightCount(A)).toBe(1);
+    gate.resolve();
+    const staleOutcome = await Promise.race([
+      stale.then(() => "completed" as const),
+      new Promise<string>((resolve) => setTimeout(() => resolve("timeout"), 500)),
+    ]);
+    outerGate.resolve();
+    await outer;
+    await Promise.allSettled([stale]);
+    expect(staleOutcome).toBe("completed");
+    expect(detachOutcome).toMatch(/own scope/);
+    expect(drainWaitOutcome).toBe("returned");
+    expect(releaseOutcome).toMatch(/own scope/);
+    expect(closes).toEqual([A]);
+  });
+
   it("a descendant entered during a hold inside an outer scope remains counted after the hold", async () => {
     attachStore(A, "owner");
     const gate = deferred();
