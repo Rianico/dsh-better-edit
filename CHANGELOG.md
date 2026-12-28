@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-28
+
 ### Features
 
 * **janitor:** lifecycle wiring — steady-state passes run through `Agent.runMaintenance()` at the `agent/status` idle boundary with its synchronous busy throw guarded, and shutdown passes run inside the per-agent effect teardown under the slot scope before store detach, never opening a cold store; effect-owned listeners re-arm on reload with the persistent stamp deduping sweeps, and no tool hot-path event is subscribed. (#394)
