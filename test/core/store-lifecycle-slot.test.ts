@@ -725,6 +725,160 @@ describe("store-lifecycle-slot", () => {
     expect(closes).toEqual([A]);
   });
 
+  it("a stale continuation outliving the hold and its enclosing outer scope awaits a drain normally", async () => {
+    attachStore(A, "owner");
+    const gate = deferred();
+    const foreignGate = deferred();
+    let drainWaitReturnedEarly = false;
+    let releaseReturnedEarly = false;
+    let releaseOutcome = "pending";
+    let stale!: Promise<void>;
+    const outer = withStoreScope(A, async () => {
+      const exclusive = await tryRunStoreRebuild(A, async () => {
+        stale = (async () => {
+          await gate.promise;
+          let drainWaitSettled = false;
+          const drainWait = awaitDrainingClose(A).then(() => {
+            drainWaitSettled = true;
+          });
+          const release = releaseStore(A).then(
+            (released) => {
+              releaseOutcome = `resolved:${released}`;
+            },
+            (error: unknown) => {
+              releaseOutcome = error instanceof Error ? error.message : String(error);
+            },
+          );
+          await tick();
+          drainWaitReturnedEarly = drainWaitSettled;
+          releaseReturnedEarly = releaseOutcome !== "pending";
+          await Promise.allSettled([drainWait, release]);
+        })();
+      });
+      expect(exclusive.ran).toBe(true);
+    });
+    await outer;
+    expect(inFlightCount(A)).toBe(0);
+    const foreign = withStoreScope(A, async () => {
+      await foreignGate.promise;
+    });
+    const draining = detachAgent("owner");
+    expect(isDraining(A)).toBe(true);
+    gate.resolve();
+    await tick();
+    await tick();
+    foreignGate.resolve();
+    await foreign;
+    await draining;
+    const staleOutcome = await Promise.race([
+      stale.then(() => "completed" as const),
+      new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 50)),
+    ]);
+    expect(staleOutcome).toBe("completed");
+    expect(drainWaitReturnedEarly).toBe(false);
+    expect(releaseReturnedEarly).toBe(false);
+    expect(releaseOutcome).toBe("resolved:true");
+    expect(closes).toEqual([A]);
+  });
+
+  it("a stale-exclusive continuation inside a still-active outer scope fails loud instead of deadlocking on a drain", async () => {
+    attachStore(A, "owner");
+    const gate = deferred();
+    const outerGate = deferred();
+    let stale!: Promise<void>;
+    let detachOutcome = "pending";
+    let drainWaitOutcome = "pending";
+    let releaseOutcome = "pending";
+    const outer = withStoreScope(A, async () => {
+      const exclusive = await tryRunStoreRebuild(A, async () => {
+        stale = (async () => {
+          await gate.promise;
+          detachOutcome = await Promise.race([
+            detachAgent("owner").then(
+              () => "resolved" as const,
+              (error: unknown) => (error instanceof Error ? error.message : String(error)),
+            ),
+            new Promise<string>((resolve) => setTimeout(() => resolve("timeout"), 50)),
+          ]);
+          drainWaitOutcome = await Promise.race([
+            awaitDrainingClose(A).then(() => "returned" as const),
+            new Promise<string>((resolve) => setTimeout(() => resolve("timeout"), 50)),
+          ]);
+          releaseOutcome = await Promise.race([
+            releaseStore(A, { force: true }).then(
+              (released) => `resolved:${released}`,
+              (error: unknown) => (error instanceof Error ? error.message : String(error)),
+            ),
+            new Promise<string>((resolve) => setTimeout(() => resolve("timeout"), 50)),
+          ]);
+        })();
+      });
+      expect(exclusive.ran).toBe(true);
+      await outerGate.promise;
+    });
+    await tick();
+    expect(inFlightCount(A)).toBe(1);
+    gate.resolve();
+    const staleOutcome = await Promise.race([
+      stale.then(() => "completed" as const),
+      new Promise<string>((resolve) => setTimeout(() => resolve("timeout"), 500)),
+    ]);
+    outerGate.resolve();
+    await outer;
+    await Promise.allSettled([stale]);
+    expect(staleOutcome).toBe("completed");
+    expect(detachOutcome).toMatch(/own scope/);
+    expect(drainWaitOutcome).toBe("returned");
+    expect(releaseOutcome).toMatch(/own scope/);
+    expect(closes).toEqual([A]);
+  });
+
+  it("a descendant entered during a hold inside an outer scope remains counted after the hold", async () => {
+    attachStore(A, "owner");
+    const gate = deferred();
+    let descendant!: Promise<void>;
+    let awaitOutcome = "pending";
+    let releaseOutcome = "pending";
+    let wasExclusiveAfterHold: boolean | null = null;
+    const outer = withStoreScope(A, async () => {
+      const exclusive = await tryRunStoreRebuild(A, async () => {
+        descendant = withStoreScope(A, async () => {
+          await gate.promise;
+          wasExclusiveAfterHold = isStoreRebuildExclusive(A);
+          awaitOutcome = await Promise.race([
+            awaitDrainingClose(A).then(() => "returned" as const),
+            new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 50)),
+          ]);
+          await Promise.race([
+            releaseStore(A).then(
+              () => {
+                releaseOutcome = "resolved";
+              },
+              (error: unknown) => {
+                releaseOutcome = error instanceof Error ? error.message : String(error);
+              },
+            ),
+            new Promise<void>((resolve) => setTimeout(resolve, 50)),
+          ]);
+        });
+      });
+      expect(exclusive.ran).toBe(true);
+      expect(inFlightCount(A)).toBe(2);
+    });
+    await outer;
+    expect(inFlightCount(A)).toBe(1);
+    const draining = detachAgent("owner");
+    expect(isDraining(A)).toBe(true);
+    expect(closes).toEqual([]);
+    gate.resolve();
+    await descendant;
+    await draining;
+    expect(wasExclusiveAfterHold).toBe(false);
+    expect(awaitOutcome).toBe("returned");
+    expect(releaseOutcome).toMatch(/own scope/);
+    expect(closes).toEqual([A]);
+  });
+
   it("a descendant entering a scope after the hold ends is counted normally, not passed through", async () => {
     attachStore(A, "owner");
     const gate = deferred();

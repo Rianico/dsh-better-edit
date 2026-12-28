@@ -1507,65 +1507,124 @@ async function quarantineStore(storePath: string, baseSuffix?: string): Promise<
   // HACK: vanishingly unlikely; the claim below makes them harmless when they happen.
   const claimed =
     baseSuffix ?? `.corrupt-${Date.now()}-${process.pid}-${randomBytes(4).toString("hex")}`;
-  for (const candidate of storeFileSiblings(storePath)) {
-    await quarantineOne(candidate, claimed);
+  const siblings = storeFileSiblings(storePath);
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const suffix = attempt === 0 ? claimed : `${claimed}-${attempt}`;
+    const outcome = await claimQuarantineGroup(siblings, suffix);
+    if (outcome.status === "collision") continue;
+    if (outcome.status === "ready") await moveQuarantineGroup(outcome.claims);
+    return;
   }
+  emitPluginNotice(
+    `dsh-better-edit: failed to quarantine corrupt hash store file for ${sanitizeNoticeText(storePath)}: no free quarantine suffix`,
+  );
+}
+
+/** One atomically claimed quarantine target for a sibling, not yet moved into place. */
+type QuarantineClaim =
+  | { readonly kind: "linked"; readonly source: string; readonly target: string }
+  | { readonly kind: "placeholder"; readonly source: string; readonly target: string };
+
+type QuarantineClaimOutcome =
+  | { readonly status: "ready"; readonly claims: readonly QuarantineClaim[] }
+  | { readonly status: "collision" | "failed" | "absent" };
+
+/**
+ * Claims every present sibling's target at one suffix, or none of them. Policy:
+ * a hard link claims its name atomically, so a collision never clobbers a
+ * quarantine another process claimed. `ENOENT` skips an absent sibling;
+ * `EEXIST` on any sibling rolls the group back and retries at the next
+ * suffix, so the family never splits across suffix groups. Any other `link`
+ * failure falls back to an exclusive-create placeholder claim (renamed over
+ * later); placeholder `EEXIST` collides the same way, placeholder `ENOENT`
+ * is absent, and any other placeholder failure is contained: rollback,
+ * notice-channel report, sources untouched, nothing throws.
+ */
+async function claimQuarantineGroup(
+  siblings: readonly string[],
+  suffix: string,
+): Promise<QuarantineClaimOutcome> {
+  const claims: QuarantineClaim[] = [];
+  for (const candidate of siblings) {
+    const target = `${candidate}${suffix}`;
+    try {
+      await link(candidate, target);
+      claims.push({ kind: "linked", source: candidate, target });
+      continue;
+    } catch (error) {
+      const code = errCode(error);
+      if (code === "ENOENT") continue;
+      if (code === "EEXIST") {
+        await rollbackQuarantineClaims(claims);
+        return { status: "collision" };
+      }
+    }
+    let handle: Awaited<ReturnType<typeof open>>;
+    try {
+      handle = await open(target, "wx");
+    } catch (error) {
+      const code = errCode(error);
+      if (code === "ENOENT") continue;
+      if (code === "EEXIST") {
+        await rollbackQuarantineClaims(claims);
+        return { status: "collision" };
+      }
+      await rollbackQuarantineClaims(claims);
+      reportQuarantineFailure(candidate, error);
+      return { status: "failed" };
+    }
+    try {
+      await handle.close();
+    } catch (error) {
+      await unlink(target).catch(() => undefined);
+      await rollbackQuarantineClaims(claims);
+      reportQuarantineFailure(candidate, error);
+      return { status: "failed" };
+    }
+    claims.push({ kind: "placeholder", source: candidate, target });
+  }
+  return claims.length === 0 ? { status: "absent" } : { status: "ready", claims };
+}
+
+/** Best-effort release of claimed targets; sources keep their other name or placeholder-free path. */
+async function rollbackQuarantineClaims(claims: readonly QuarantineClaim[]): Promise<void> {
+  for (const claim of claims) {
+    await unlink(claim.target).catch(() => undefined);
+  }
+}
+
+function reportQuarantineFailure(candidate: string, error: unknown): void {
+  emitPluginNotice(
+    `dsh-better-edit: failed to quarantine corrupt hash store file for ${sanitizeNoticeText(candidate)}: ${sanitizeNoticeMessage(error)}`,
+  );
 }
 
 /**
- * Moves one store file aside without ever overwriting an existing target: the
- * hard link claims its name atomically (`EEXIST` on a collision retries the
- * next suffix), so the stat-then-rename window cannot clobber a quarantine
- * another process claimed in between. Filesystems without hard links fall back
- * to claiming the target with an exclusive create, then renaming over that
- * placeholder this process owns.
+ * Moves claimed siblings onto their targets: hard-linked sources are
+ * unlinked (their bytes already live at the target), placeholders are
+ * renamed over. A move failure is contained per sibling — a failed rename
+ * removes its empty placeholder, leaving the source untouched — and is
+ * reported on the notice channel instead of throwing.
  */
-async function quarantineOne(candidate: string, baseSuffix: string): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const target = `${candidate}${attempt === 0 ? baseSuffix : `${baseSuffix}-${attempt}`}`;
-    try {
-      await link(candidate, target);
-    } catch (error) {
-      const code = errCode(error);
-      if (code === "ENOENT") return;
-      if (code === "EEXIST") continue;
-      if (code === "EPERM" || code === "EXDEV" || code === "ENOTSUP" || code === "EOPNOTSUPP") {
-        try {
-          if (await quarantineByPlaceholder(candidate, target)) return;
-        } catch (fallbackError) {
-          if (errCode(fallbackError) === "ENOENT") return;
-          console.error("Failed to quarantine corrupt hash store file:", fallbackError);
-          return;
+async function moveQuarantineGroup(claims: readonly QuarantineClaim[]): Promise<void> {
+  for (const claim of claims) {
+    if (claim.kind === "linked") {
+      try {
+        await unlink(claim.source);
+      } catch (error) {
+        if (errCode(error) !== "ENOENT") {
+          reportQuarantineFailure(claim.source, error);
         }
-        continue;
       }
-      console.error("Failed to quarantine corrupt hash store file:", error);
-      return;
+      continue;
     }
     try {
-      await unlink(candidate);
+      await rename(claim.source, claim.target);
     } catch (error) {
-      if (errCode(error) !== "ENOENT") {
-        console.error("Failed to remove quarantined hash store file:", error);
-      }
+      await unlink(claim.target).catch(() => undefined);
+      if (errCode(error) !== "ENOENT") reportQuarantineFailure(claim.source, error);
     }
-    return;
   }
-  console.error("Failed to quarantine corrupt hash store file: no free quarantine suffix");
-}
-
-/** Renames over a placeholder this caller just claimed exclusively; false on `EEXIST`. */
-async function quarantineByPlaceholder(candidate: string, target: string): Promise<boolean> {
-  let handle: Awaited<ReturnType<typeof open>>;
-  try {
-    handle = await open(target, "wx");
-  } catch (error) {
-    if (errCode(error) === "EEXIST") return false;
-    throw error;
-  }
-  await handle.close();
-  await rename(candidate, target);
-  return true;
 }
 
 function shutdownDb(db: DatabaseSync): void {

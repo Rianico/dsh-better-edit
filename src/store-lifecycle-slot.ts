@@ -20,15 +20,22 @@ export interface StoreLifecycleHooks {
 }
 
 /**
- * The per-slot async context: the nesting depth of scopes this flow is inside, and whether
- * those scopes run under a rebuild-exclusive hold. One holder object is shared across nested
- * scopes so the depth reads as "scopes this flow owns" against the slot's total in-flight count.
+ * The per-slot async context: the nesting depth of scopes this holder itself counted, and
+ * whether those scopes run under a rebuild-exclusive hold. One holder object is shared across
+ * nested scopes so the depth reads as "scopes this flow owns" against the slot's total
+ * in-flight count. An exclusive holder starts at zero counted descendants: the outer scope's
+ * depth is its base for the foreign-scope check only, never seeded into the hold's own depth.
+ * It does retain that enclosing counted holder as `parent`, so a stale continuation that
+ * outlives only the hold — while the outer scope is still in flight — still reads as inside
+ * its own scope instead of awaiting a drain that cannot finish until the outer scope ends.
  */
 interface ScopeContext {
   depth: number;
   exclusive: boolean;
   /** Identity of the exclusive hold that minted this context; stale after release. */
   token?: object;
+  /** Enclosing counted holder retained across a hold, for stale-continuation liveness. */
+  parent?: ScopeContext;
 }
 
 /**
@@ -145,7 +152,9 @@ class Slot {
     }
     this.#inFlight += 1;
     const holder =
-      existing !== undefined && !staleExclusive ? existing : { depth: 0, exclusive: false };
+      existing !== undefined && !staleExclusive
+        ? existing
+        : { depth: 0, exclusive: false, parent: existing?.parent };
     holder.depth += 1;
     try {
       return await this.#scopeContext.run(holder, fn);
@@ -171,17 +180,23 @@ class Slot {
 
   /**
    * Whether this flow is inside a counted scope of this slot. Ordinary and live-exclusive
-   * contexts always qualify. A stale exclusive context qualifies only while its depth is
-   * positive: a counted descendant scope is still active and in flight, so a drain cannot
-   * finish until it ends. A stale continuation at depth zero owns no counted scope and may
-   * wait on a drain like any out-of-scope caller.
+   * contexts always qualify. A stale exclusive context qualifies while its own depth is
+   * positive (a counted descendant is still in flight) or any retained enclosing holder's
+   * depth is positive (the outer scope is still in flight): either way a drain cannot
+   * finish until that scope ends. Only a stale continuation past both may wait on a drain
+   * like any out-of-scope caller.
    */
   #hasLiveContext(): boolean {
     const context = this.#scopeContext.getStore();
     if (context === undefined) return false;
     if (context.exclusive !== true) return true;
     if (this.#liveExclusiveContext(context) !== undefined) return true;
-    return context.depth > 0;
+    let retained: ScopeContext | undefined = context;
+    while (retained !== undefined) {
+      if (retained.depth > 0) return true;
+      retained = retained.parent;
+    }
+    return false;
   }
 
   /**
@@ -200,7 +215,16 @@ class Slot {
     this.#exclusiveHeld = true;
     const token: object = {};
     this.#exclusiveToken = token;
-    const exclusiveContext: ScopeContext = { depth: ownDepth, exclusive: true, token };
+    // HACK: seed only the hold's own counted descendants (zero), not `ownDepth`: after the
+    // HACK: hold ends, a stale continuation must read depth zero unless a scoped descendant
+    // HACK: entered during the hold is still running and counted itself. The enclosing
+    // HACK: counted holder is retained as `parent` (not seeded into depth) so such a
+    // HACK: continuation still fails loud while that outer scope remains in flight.
+    const parent = existing !== undefined && !existing.exclusive ? existing : existing?.parent;
+    const exclusiveContext: ScopeContext =
+      parent === undefined
+        ? { depth: 0, exclusive: true, token }
+        : { depth: 0, exclusive: true, token, parent };
     try {
       return { ran: true, value: await this.#scopeContext.run(exclusiveContext, fn) };
     } finally {

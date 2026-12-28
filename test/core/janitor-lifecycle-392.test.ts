@@ -728,10 +728,46 @@ describe("production wiring against a real store (#392)", () => {
     // HACK: the colliding sentinel keeps its bytes; the quarantined main file
     // HACK: lands at the next suffix instead of overwriting it.
     expect(readFileSync(`${main}${suffix}`, "utf-8")).toBe("pre-existing-sentinel");
+    // HACK: one coherent suffix group — the main collision advances the whole
+    // HACK: family, so no sibling lands at the colliding base suffix.
     expect(readFileSync(`${main}${suffix}-1`, "utf-8")).toBe("main-bytes");
-    expect(readFileSync(`${wal}${suffix}`, "utf-8")).toBe("wal-bytes");
-    expect(readFileSync(`${shm}${suffix}`, "utf-8")).toBe("shm-bytes");
-    expect(readFileSync(`${journal}${suffix}`, "utf-8")).toBe("journal-bytes");
+    expect(existsSync(`${wal}${suffix}`)).toBe(false);
+    expect(readFileSync(`${wal}${suffix}-1`, "utf-8")).toBe("wal-bytes");
+    expect(readFileSync(`${shm}${suffix}-1`, "utf-8")).toBe("shm-bytes");
+    expect(readFileSync(`${journal}${suffix}-1`, "utf-8")).toBe("journal-bytes");
+  });
+
+  it("quarantine keeps one coherent suffix group when a later sibling collides", async () => {
+    useWorkspace();
+    const dir = join(home, "quarantine-coherent");
+    mkdirSync(dir, { recursive: true });
+    const storePath = join(dir, "hash-store-v13.sqlite");
+    const main = storePath;
+    const wal = `${storePath}-wal`;
+    const shm = `${storePath}-shm`;
+    const journal = `${storePath}-journal`;
+    for (const [path, body] of [
+      [main, "main-bytes"],
+      [wal, "wal-bytes"],
+      [shm, "shm-bytes"],
+      [journal, "journal-bytes"],
+    ] as const) {
+      writeFileSync(path, body);
+    }
+    const suffix = ".corrupt-1700000000000-4242-coherent";
+    writeFileSync(`${shm}${suffix}`, "shm-sentinel");
+    await __quarantineStoreForTests(storePath, suffix);
+    expect(readFileSync(`${shm}${suffix}`, "utf-8")).toBe("shm-sentinel");
+    for (const [path, body] of [
+      [main, "main-bytes"],
+      [wal, "wal-bytes"],
+      [shm, "shm-bytes"],
+      [journal, "journal-bytes"],
+    ] as const) {
+      expect(existsSync(path)).toBe(false);
+      expect(existsSync(`${path}${suffix}`)).toBe(path === shm);
+      expect(readFileSync(`${path}${suffix}-1`, "utf-8")).toBe(body);
+    }
   });
 });
 
