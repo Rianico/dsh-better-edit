@@ -20,9 +20,11 @@ export interface StoreLifecycleHooks {
 }
 
 /**
- * The per-slot async context: the nesting depth of scopes this flow is inside, and whether
- * those scopes run under a rebuild-exclusive hold. One holder object is shared across nested
- * scopes so the depth reads as "scopes this flow owns" against the slot's total in-flight count.
+ * The per-slot async context: the nesting depth of scopes this holder itself counted, and
+ * whether those scopes run under a rebuild-exclusive hold. One holder object is shared across
+ * nested scopes so the depth reads as "scopes this flow owns" against the slot's total
+ * in-flight count. An exclusive holder starts at zero counted descendants: the outer scope's
+ * depth is its base for the foreign-scope check only, never seeded into the hold's own depth.
  */
 interface ScopeContext {
   depth: number;
@@ -200,7 +202,10 @@ class Slot {
     this.#exclusiveHeld = true;
     const token: object = {};
     this.#exclusiveToken = token;
-    const exclusiveContext: ScopeContext = { depth: ownDepth, exclusive: true, token };
+    // HACK: seed only the hold's own counted descendants (zero), not `ownDepth`: after the
+    // HACK: hold ends, a stale continuation must read depth zero unless a scoped descendant
+    // HACK: entered during the hold is still running and counted itself.
+    const exclusiveContext: ScopeContext = { depth: 0, exclusive: true, token };
     try {
       return { ran: true, value: await this.#scopeContext.run(exclusiveContext, fn) };
     } finally {
