@@ -1,5 +1,13 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { mkdirSync } from "node:fs";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -8,8 +16,8 @@ const state = vi.hoisted(() => ({
   busyOnce: null as Error | null,
   persistentBusy: false,
   runCalls: 0,
-  rename: vi.fn(async () => undefined),
-  link: vi.fn(async () => undefined),
+  rename: vi.fn(async (_src: string, _dst: string) => undefined),
+  link: vi.fn(async (_src: string, _dst: string) => undefined),
   mkdir: vi.fn(async () => undefined),
   readFile: vi.fn(async () => {
     const err = new Error("no such file") as NodeJS.ErrnoException;
@@ -184,6 +192,150 @@ describe("hash store open error handling", () => {
       message: "database disk image is malformed",
     });
     expect(isCorruptionError(lookalike)).toBe(false);
+  });
+});
+
+describe("quarantine placeholder fallback", () => {
+  function errno(code: string): Error {
+    const error = new Error(code) as NodeJS.ErrnoException;
+    error.code = code;
+    return error;
+  }
+
+  function realRename(): void {
+    state.rename.mockImplementation(async (src: string, dst: string) => {
+      renameSync(src, dst);
+    });
+  }
+
+  function makeStore(
+    label: string,
+    present: readonly string[],
+  ): { dir: string; storePath: string } {
+    const dir = join(tmpHome, label);
+    mkdirSync(dir, { recursive: true });
+    const storePath = join(dir, "hash-store-v13.sqlite");
+    for (const suffix of present) {
+      writeFileSync(`${storePath}${suffix}`, `${suffix || "main"}-bytes`);
+    }
+    return { dir, storePath };
+  }
+
+  it("moves present siblings through the placeholder fallback when link is unsupported", async () => {
+    const { storePath } = makeStore("quarantine-placeholder-success", ["", "-wal", "-shm"]);
+    state.link.mockImplementation(async () => {
+      throw errno("EXDEV");
+    });
+    realRename();
+    const { __quarantineStoreForTests } = await import("../../src/hash-store");
+    const suffix = ".corrupt-placeholder";
+    await __quarantineStoreForTests(storePath, suffix);
+    expect(existsSync(storePath)).toBe(false);
+    expect(readFileSync(`${storePath}${suffix}`, "utf-8")).toBe("main-bytes");
+    expect(readFileSync(`${storePath}-wal${suffix}`, "utf-8")).toBe("-wal-bytes");
+    expect(readFileSync(`${storePath}-shm${suffix}`, "utf-8")).toBe("-shm-bytes");
+    expect(readdirSync(join(tmpHome, "quarantine-placeholder-success")).sort()).toEqual([
+      `hash-store-v13.sqlite-shm${suffix}`,
+      `hash-store-v13.sqlite-wal${suffix}`,
+      `hash-store-v13.sqlite${suffix}`,
+    ]);
+  });
+
+  it("retries the next suffix coherently when the placeholder target already exists", async () => {
+    const { storePath } = makeStore("quarantine-placeholder-eexist", [
+      "",
+      "-wal",
+      "-shm",
+      "-journal",
+    ]);
+    writeFileSync(`${storePath}.corrupt-placeholder`, "pre-existing-sentinel");
+    state.link.mockImplementation(async () => {
+      throw errno("EPERM");
+    });
+    realRename();
+    const { __quarantineStoreForTests } = await import("../../src/hash-store");
+    await __quarantineStoreForTests(storePath, ".corrupt-placeholder");
+    expect(readFileSync(`${storePath}.corrupt-placeholder`, "utf-8")).toBe("pre-existing-sentinel");
+    for (const sibling of ["", "-wal", "-shm", "-journal"]) {
+      expect(existsSync(`${storePath}${sibling}`)).toBe(false);
+      expect(existsSync(`${storePath}${sibling}.corrupt-placeholder`)).toBe(sibling === "");
+      expect(readFileSync(`${storePath}${sibling}.corrupt-placeholder-1`, "utf-8")).toBe(
+        `${sibling || "main"}-bytes`,
+      );
+    }
+  });
+
+  it("treats ENOENT from the placeholder fallback as a no-op", async () => {
+    state.link.mockImplementation(async () => {
+      throw errno("EXDEV");
+    });
+    realRename();
+    const { __quarantineStoreForTests } = await import("../../src/hash-store");
+    const missingDir = join(tmpHome, "quarantine-enoent-missing");
+    await expect(
+      __quarantineStoreForTests(join(missingDir, "hash-store-v13.sqlite"), ".corrupt-enoent"),
+    ).resolves.toBeUndefined();
+    expect(existsSync(missingDir)).toBe(false);
+  });
+
+  it("cleans its placeholder and stays a no-op when the rename reports ENOENT", async () => {
+    const { storePath } = makeStore("quarantine-rename-enoent", [""]);
+    state.link.mockImplementation(async () => {
+      throw errno("EXDEV");
+    });
+    state.rename.mockImplementation(async () => {
+      throw errno("ENOENT");
+    });
+    const { __quarantineStoreForTests } = await import("../../src/hash-store");
+    await expect(
+      __quarantineStoreForTests(storePath, ".corrupt-rename-enoent"),
+    ).resolves.toBeUndefined();
+    expect(readFileSync(storePath, "utf-8")).toBe("main-bytes");
+    expect(existsSync(`${storePath}.corrupt-rename-enoent`)).toBe(false);
+  });
+
+  it("contains a non-ENOENT fallback failure, reports it on the notice channel, and leaves sources untouched", async () => {
+    const { storePath } = makeStore("quarantine-contained", ["", "-wal"]);
+    state.link.mockImplementation(async () => {
+      throw errno("EIO");
+    });
+    state.rename.mockImplementation(async () => {
+      throw errno("EACCES");
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let notices: string[] = [];
+    try {
+      const { __quarantineStoreForTests } = await import("../../src/hash-store");
+      await expect(
+        __quarantineStoreForTests(storePath, ".corrupt-contained"),
+      ).resolves.toBeUndefined();
+      notices = warn.mock.calls.map((call) => call.join(" "));
+    } finally {
+      warn.mockRestore();
+    }
+    expect(state.rename).toHaveBeenCalled();
+    expect(notices.some((notice) => notice.includes("quarantine"))).toBe(true);
+    expect(readFileSync(storePath, "utf-8")).toBe("main-bytes");
+    expect(readFileSync(`${storePath}-wal`, "utf-8")).toBe("-wal-bytes");
+    expect(existsSync(`${storePath}.corrupt-contained`)).toBe(false);
+    expect(existsSync(`${storePath}-wal.corrupt-contained`)).toBe(false);
+  });
+
+  it("keeps one coherent suffix group when link claims collide on a later sibling", async () => {
+    const { storePath } = makeStore("quarantine-link-coherent", ["", "-wal", "-shm"]);
+    writeFileSync(`${storePath}-wal.corrupt-link`, "wal-sentinel");
+    state.link.mockImplementation(async (src: string, dst: string) => {
+      linkSync(src, dst);
+    });
+    realRename();
+    const { __quarantineStoreForTests } = await import("../../src/hash-store");
+    await __quarantineStoreForTests(storePath, ".corrupt-link");
+    expect(readFileSync(`${storePath}-wal.corrupt-link`, "utf-8")).toBe("wal-sentinel");
+    expect(readFileSync(`${storePath}.corrupt-link-1`, "utf-8")).toBe("main-bytes");
+    expect(readFileSync(`${storePath}-wal.corrupt-link-1`, "utf-8")).toBe("-wal-bytes");
+    expect(readFileSync(`${storePath}-shm.corrupt-link-1`, "utf-8")).toBe("-shm-bytes");
+    expect(existsSync(`${storePath}.corrupt-link`)).toBe(false);
+    expect(existsSync(`${storePath}-shm.corrupt-link`)).toBe(false);
   });
 });
 
