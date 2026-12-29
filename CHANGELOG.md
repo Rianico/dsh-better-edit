@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-12-29
+
 ### Bug Fixes
 
 * **read preview:** detach preview lines in every mode at the presentation seam so retaining multiple pages no longer pins a full copy of the file per page, on every supported Node version. (#401)
