@@ -65,6 +65,7 @@
     "test:soak": "vitest run --config vitest.soak.config.ts",
     "prepublishOnly": "npm run typecheck && npm test && node scripts/assert-tagged.mjs",
     "benchmark": "node benchmark/run.mjs",
+    "benchmark:retention": "node --expose-gc benchmark/read-retention.mjs",
     "lint": "oxlint .",
     "lint:fix": "oxlint --fix .",
     "format": "oxfmt --check . && oxfmt --check .agents/skills/verify-dsh-better-edit/SKILL.md .agents/skills/verify-dsh-better-edit/features/README.md .agents/skills/verify-dsh-better-edit/features/read.md .agents/skills/verify-dsh-better-edit/features/edit.md .agents/skills/verify-dsh-better-edit/features/undo.md .agents/skills/verify-dsh-better-edit/features/toolview.md .agents/skills/verify-dsh-better-edit/features/install.md .agents/skills/verify-formal-store-lifecycle/SKILL.md .agents/skills/verify-formal-store-lifecycle/scripts/probe.ts .agents/skills/verify-janitor-maintenance/SKILL.md .agents/skills/verify-janitor-maintenance/features/README.md .agents/skills/verify-janitor-maintenance/features/janitor-maintenance.md .agents/skills/verify-store-recovery/SKILL.md .agents/skills/verify-store-recovery/features/README.md .agents/skills/verify-store-recovery/features/store-recovery.md",

@@ -102,7 +102,7 @@ export function buildReadPresentation(content: {
 }): ReadPresentation {
   return {
     label: content.label,
-    lines: [...content.lines],
+    lines: content.lines.map((line) => ({ number: line.number, text: detachString(line.text) })),
     totalLines: content.totalLines,
     ...(content.lang === undefined ? {} : { lang: content.lang }),
     ...(content.note === undefined ? {} : { note: content.note }),
@@ -302,6 +302,11 @@ export function langForPath(path: string): string | undefined {
   const dot = path.lastIndexOf(".");
   if (dot === -1) return undefined;
   return LANG_BY_EXTENSION[path.slice(dot + 1).toLowerCase()];
+}
+
+/** A standalone copy of `text` sharing no backing store with its source string. */
+export function detachString(text: string): string {
+  return Buffer.from(text, "utf16le").toString("utf16le");
 }
 
 /** `text` cut to at most `maxBytes` UTF-8 bytes on a code-point boundary. */
