@@ -140,3 +140,28 @@ The token headline over `str_replace` belongs to the _pattern_, not to any one i
 
 Run with a different corpus or edit script to see how the numbers scale — the script is a plain
 ~505-line `.mjs` with no build step.
+
+## Read retention (separate check)
+
+`read-retention.mjs` proves a retained read preview does not pin a full copy of its source file
+per page: it reads eight paged windows of a synthetic ~16 MiB file through the built `read` tool
+(verbatim mode, fresh source string per read), retains every presentation, collects, and asserts
+post-GC heap growth stays below twice one source copy (a pinned slice per row would retain ~16 MiB
+per page instead). It needs a prior build because it imports `lib/`, and `--expose-gc` because it
+measures after collection:
+
+```sh
+pnpm run build
+pnpm run benchmark:retention   # node --expose-gc benchmark/read-retention.mjs
+```
+
+The engines floor is Node ≥24 and CI pins Node 26, so run it on both majors when touching the
+detach seam — string-copy behaviour differs between them, and a copy primitive that detaches on
+one major silently pins on the other. On Node 24.14.0 and 26.14.0 the retained heap stays flat
+(~12–16 MiB across all eight pages) with the presentation-layer detach in place.
+
+The benchmark drives verbatim reads end to end. Served and outline reads funnel through the same
+`buildReadPresentation` seam in `src/tool-read.ts`, and that shared seam — plus served and outline
+pages end to end — is covered by `test/tools/read-presentation-retention.test.ts`, which runs
+under `pnpm run verify` (no prior build: its child imports `src/` through tsx) and asserts a
+tighter 1.5× retention bound per mode.
