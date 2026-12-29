@@ -13,7 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
-* **read:** detach preview lines so retaining multiple pages no longer pins a full copy of the file per page.
+* **read preview:** detach preview lines so retaining multiple pages no longer pins a full copy of the file per page.
 
 ## [1.10.0] - 2026-12-28
 
