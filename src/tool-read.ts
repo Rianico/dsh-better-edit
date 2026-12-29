@@ -204,7 +204,7 @@ export function buildReadTool(io: FileIO, options: ReadToolOptions = {}) {
 
         const lines = shown.map((row) => ({
           number: row.position + 1,
-          text: capReadLine(row.text, MAX_READ_LINE_BYTES),
+          text: structuredClone(capReadLine(row.text, MAX_READ_LINE_BYTES)),
         }));
         const lang = langForPath(rawPath);
         const presentation = buildReadPresentation({
