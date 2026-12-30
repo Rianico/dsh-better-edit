@@ -21,7 +21,7 @@ import { formatError, formatWarning } from "./domain-errors.js";
 import { canon } from "./hashline/hash-assign.js";
 import type { LineEnding } from "./edit-diff.js";
 import { recordServedTruncated, retireAnchors } from "./session-view.js";
-import { abortIf, splitLines } from "./utils.js";
+import { abortIf, splitLines, visLines } from "./utils.js";
 import { runFileEdits, isForeignTextRef } from "./mutation/engine.js";
 import type { FileEditResult, PreparedItem } from "./mutation/engine.js";
 import { saveUndo } from "./undo-edit.js";
@@ -442,6 +442,8 @@ export async function execute(opts: {
     absolutePath: result.absolutePath,
     originalNormalized: result.originalNormalized,
     result: result.result,
+    originalLines: visLines(result.originalNormalized),
+    resultLines: visLines(result.result),
     originalHashes: result.originalHashes,
     resultHashes: result.resultHashes,
     warnings: result.warnings,

@@ -1,5 +1,5 @@
 import type { ServedRow } from "./hashline/anchor-pipeline.js";
-import { genDiff } from "./edit-diff.js";
+import { genDiff, genDiffFromLines } from "./edit-diff.js";
 import { formatWarning } from "./domain-errors.js";
 import { truncateHead, formatSize } from "./file-view.js";
 import { clipLine } from "./utils.js";
@@ -204,6 +204,8 @@ export type BatchSection = {
   totalAddedLines: number;
   totalRemovedLines: number;
   served?: readonly (string | null)[];
+  originalLines?: readonly string[];
+  resultLines?: readonly string[];
 };
 
 export type BatchDetails = EditDetails;
@@ -219,15 +221,28 @@ export function buildBatchResult(sections: BatchSection[], dryRun = false): TRes
   const diffBySection = new Map<BatchSection, ReturnType<typeof genDiff>>();
   const disclosureBySection = new Map<BatchSection, string>();
   for (const s of appliedFiles) {
-    const diffResult = genDiff(
-      s.originalNormalized,
-      s.result,
-      1,
-      s.resultHashes,
-      s.originalHashes,
-      s.served,
-      dryRun,
-    );
+    const diffResult =
+      s.originalLines !== undefined && s.resultLines !== undefined
+        ? genDiffFromLines({
+            oldContent: s.originalNormalized,
+            newContent: s.result,
+            oldLines: s.originalLines,
+            newLines: s.resultLines,
+            contextLines: 1,
+            newContentHashes: s.resultHashes,
+            oldContentHashes: s.originalHashes,
+            served: s.served,
+            dryRun,
+          })
+        : genDiff(
+            s.originalNormalized,
+            s.result,
+            1,
+            s.resultHashes,
+            s.originalHashes,
+            s.served,
+            dryRun,
+          );
     diffBySection.set(s, diffResult);
     const unserved = diffResult.unservedRemovedLines;
     if (unserved.length > 0) {

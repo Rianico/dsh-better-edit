@@ -7,7 +7,7 @@
 
 import { defineTool, type ToolExecution } from "@deepseek-ai/dsh-tools";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
-import { toLF, stripBOM, genDiff, restoreEndings } from "./edit-diff.js";
+import { toLF, stripBOM, genDiffFromLines, restoreEndings } from "./edit-diff.js";
 import { visLines, splitLines, codeOf, errCode } from "./utils.js";
 import { DomainError, formatError } from "./domain-errors.js";
 import { assertUndoRequest } from "./contract.js";
@@ -157,24 +157,28 @@ async function restoreCorrelatedMember(args: {
     promoteRetiredForAnchorSpace,
   );
   const remainingUndoCounts = new Map<string, number>();
-  for (const line of visLines(member.content)) {
+  const restoredLines = visLines(member.content);
+  const currentLines = visLines(currentNormalized);
+  for (const line of restoredLines) {
     remainingUndoCounts.set(line, (remainingUndoCounts.get(line) ?? 0) + 1);
   }
   let linesAddedByEdit = 0;
-  for (const line of visLines(currentNormalized)) {
+  for (const line of currentLines) {
     const remaining = remainingUndoCounts.get(line) ?? 0;
     if (remaining > 0) remainingUndoCounts.set(line, remaining - 1);
     else linesAddedByEdit++;
   }
   let linesRemovedByEdit = 0;
   for (const remaining of remainingUndoCounts.values()) linesRemovedByEdit += remaining;
-  const undoDiffResult = genDiff(
-    currentNormalized,
-    member.content,
-    1,
-    restoredHashes,
-    currentHashes,
-  );
+  const undoDiffResult = genDiffFromLines({
+    oldContent: currentNormalized,
+    newContent: member.content,
+    oldLines: currentLines,
+    newLines: restoredLines,
+    contextLines: 1,
+    newContentHashes: restoredHashes,
+    oldContentHashes: currentHashes,
+  });
   const undoDenseRows: typeof undoDiffResult.servedRows = restoredHashes.map((hash, position) => ({
     position,
     hash,
@@ -558,24 +562,28 @@ export function buildUndoTool(io: FileIO, sandbox: FsSandboxController) {
           promoteRetiredForAnchorSpace,
         );
         const remainingUndoCounts = new Map<string, number>();
-        for (const line of visLines(undo.content)) {
+        const restoredLines = visLines(undo.content);
+        const currentLines = visLines(currentNormalized);
+        for (const line of restoredLines) {
           remainingUndoCounts.set(line, (remainingUndoCounts.get(line) ?? 0) + 1);
         }
         let linesAddedByEdit = 0;
-        for (const line of visLines(currentNormalized)) {
+        for (const line of currentLines) {
           const remaining = remainingUndoCounts.get(line) ?? 0;
           if (remaining > 0) remainingUndoCounts.set(line, remaining - 1);
           else linesAddedByEdit++;
         }
         let linesRemovedByEdit = 0;
         for (const remaining of remainingUndoCounts.values()) linesRemovedByEdit += remaining;
-        const undoDiffResult = genDiff(
-          currentNormalized,
-          undo.content,
-          1,
-          restoredHashes,
-          currentHashes,
-        );
+        const undoDiffResult = genDiffFromLines({
+          oldContent: currentNormalized,
+          newContent: undo.content,
+          oldLines: currentLines,
+          newLines: restoredLines,
+          contextLines: 1,
+          newContentHashes: restoredHashes,
+          oldContentHashes: currentHashes,
+        });
         const undoDiff = undoDiffResult.diff;
         const undoDenseRows: typeof undoDiffResult.servedRows = [];
         for (let i = 0; i < restoredHashes.length; i++) {
