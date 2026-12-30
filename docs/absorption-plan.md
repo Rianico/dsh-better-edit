@@ -611,9 +611,11 @@ Cursor UNCHANGED (`0b1934c`).
 
 Cursor UNCHANGED (`0b1934c`).
 
-## Absorption plan 2026-12-30 — recent upstream perf optimizations (pending execution, corrected after review)
+## Absorption plan 2026-12-30 — recent upstream perf optimizations (completed: spec #402 T0–T4 absorbed; corrected after review)
 
 **Basis:** downstream `dsh-better-edit@1.10.1` @ `55711340` (`HASH_STORE_VERSION = 13`, cursor `0b1934c`); upstream `pi-better-edit` `origin/main` @ `b66226f` (`0b1934c..origin/main` is 239 commits covering perf and non-perf work). `#471` is on `origin/main` as squash `5e278f5` (feature-branch equivalent `83a130c`). Pin every port by exact pre-`#472` commit SHA, never the moving branch/tag — `#472` adds structural refactors (splitting `hash-identity`, deepening `store-kernel`, unifying schema DDL ownership, refactoring `mutation-engine`/`undo`/`read-expansion`) that would drift paths. This is a **targeted performance port outside the absorbed cursor**: the cursor stays `0b1934c`.
+
+**Status (2026-12-30):** completed — T0–T4 (#403–#407) landed through PRs #409/#410/#413/#414/#415 (`7ac69159`, `e2c8b2b9`, `de753531`, `aa62534c`, `a658b0bc`); `HASH_STORE_VERSION` is 16 and the cursor remains `0b1934c`. Final verdict, benchmark summary, and deferred follow-ups follow.
 
 ### Triage table (corrected after review)
 
@@ -639,6 +641,16 @@ Cursor UNCHANGED (`0b1934c`).
 | `#468`        | `1d4096d` | DECLINE/DEFER                    | —     | no downstream carrier (no outline chain-level headers)                                                                                                                |
 | `#471`        | `5e278f5` | PORT (no schema)                 | 1     | fuse ASCII check into XXH32 lane reads; squash on `origin/main` (feature-branch equivalent `83a130c`)                                                                 |
 
+### Final verdict (T0–T4, completed 2026-12-30)
+
+| Ticket                         | Upstream SHA(s)                                                                                                                     | Downstream PR / squash | Schema               | Headline outcome                                                                                                                                                                                      |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **T0 #403** (prerequisites)    | `80bc8d2` (ADR-0044 pairing trim)                                                                                                   | #409 / `7ac69159`      | 13 (no bump)         | Pairing boundary trim (ADR-0071), runtime benchmark baseline on `55711340`, ADR-0070 filed, #445/#444 ledger notes.                                                                                   |
+| **T1 #404** (no-schema wins)   | `fc8b55f`, `5e278f5`, `b1c89c8`, `1dd7655`, `12f9989`, `e3947ab` parts b/c, `6d26c1f` parts b/c                                     | #410 / `e2c8b2b9`      | no schema            | Pure-JS ASCII XXH32 fast path, char-code anchors + counted occupancy, adopt-path hashing deferred, count-only decode helper, copy-free alignment, single-sort pairing, zero-split `genDiffFromLines`. |
+| **T2 #405** (v14 foundation)   | `55e3c1c`, `fc8b55f`, `5db176a`, `9f55a43`, `80bc8d2` (upstream ADR-0043 stat identity), `c00d9c0` part c                           | #413 / `de753531`      | v14 (13 → 14)        | Packed lineage, fused digests/`LoadedSnapshotView`/sparse occupancy, counter + fast vacuum, stat identity, undo anchor words.                                                                         |
+| **T3 #406** (v15 served state) | `c00d9c0` parts a/b, `6d26c1f` part a, `e3947ab` part b, `586c658`, `eaaa638` (#409 mirror cache ported; other hunks dispositioned) | #414 / `aa62534c`      | v15 (14 → 15)        | Compact served mirror, sparse lease grants + 60 s refresh, count-only decode callers, O(window) stat warm read, mirror cache.                                                                         |
+| **T4 #407** (v16 CoW lineage)  | `e67d26d` (#465)                                                                                                                    | #415 / `a658b0bc`      | v16 (15 → 16; final) | Chunked CoW lineage, chunk counters/caches with ABA discipline, chunk-aware vacuum/janitor/dangling predicate, range read seam.                                                                       |
+
 ### Blockers and resolved decisions
 
 1. **ADR-0043 vs Phase order.** ADR-0043 (stat-identity adoption) adds `file_snapshots.stat_key` + `idx_snapshots_path_stat`, so it belongs to Phase 2's schema bump (folded into v14, no extra copy-forward). ADR-0044 (pure pairing boundary trim, no schema) is Phase 0/1. Do not split ADR-0043 from its schema change.
@@ -660,10 +672,10 @@ Cursor UNCHANGED (`0b1934c`).
 
 - **Phase 0 — unblock and record:** file ADR-0070; benchmark baseline on `55711340`; add `#445`/`#444` entries to the ledger; land ADR-0044 pairing boundary trim (`src/snapshot-store/pairing.ts`, differential corpus vs untrimmed).
 - **Phase 1 — no-schema hot-path wins:** `#458a+#471` pure-JS ASCII `xxh32` with xxhash-wasm parity tests; `#385` char-code anchors + drop `hashCache`; `#393` occupancy-count exhaustion; `#445` reuse materialized lines/fail-closed fresh mismatch; `#447b` count-only decode helper; `#447c` alignment without copying prior rows; `#463b` single-sort `pairLineage`; `#463c` zero-split `genDiff` (`src/edit-diff.ts` + `tool-undo.ts` + `edit-response.ts`). Gate: `pnpm run verify && pnpm run build`, ported parity/differential tests, runtime benchmark before/after.
-- **Phase 2 — storage foundation (schema v14):** `#441` packed lineage (line-table, migration from `line_lineage`, all conflict fixes above, lazy drift/identity gating adapted to SessionView/Mutation); `#458b/c` fused digests + zero-copy checked lineage; `#460` LoadedSnapshotView/splice digests/sparse occupancy; `#446` byte counter + O(1) vacuum fast path; ADR-0043 stat-key column/index + adoption; `#464c` undo word-membership. Gate: v13->v14 migration + rollback tests, packed-lineage parity, vacuum behavior unchanged. **Landed in T2 (#405)** — see the T2 record below; v15/v16 remain future separate generations.
-- **Phase 3 — read/served state (schema v15):** `#447b` callers wired to count-only decode; `#463a` O(window) stat-hit warm read with fail-closed canon checks; `#400` + `#447a` sparse lease grants/refresh in `grantLeases`; `#411` per-hunk leftovers; `#464a/b` compact served mirror (`mirror_mode`, guarded idempotent migration, `outline_folds` preserved, write-before-lease ordering and invalidation repair). Gate: warm-read parity/fallback tests, mirror repair tests, benchmark trade-off accepted. **Landed in T3 (#406)** — see the T3 record below; v16 remains a future separate generation.
+- **Phase 2 — storage foundation (schema v14):** `#441` packed lineage (line-table, migration from `line_lineage`, all conflict fixes above, lazy drift/identity gating adapted to SessionView/Mutation); `#458b/c` fused digests + zero-copy checked lineage; `#460` LoadedSnapshotView/splice digests/sparse occupancy; `#446` byte counter + O(1) vacuum fast path; ADR-0043 stat-key column/index + adoption; `#464c` undo word-membership. Gate: v13->v14 migration + rollback tests, packed-lineage parity, vacuum behavior unchanged. **Landed in T2 (#405)** — see the T2 record below; v15 and v16 landed later as separate generations.
+- **Phase 3 — read/served state (schema v15):** `#447b` callers wired to count-only decode; `#463a` O(window) stat-hit warm read with fail-closed canon checks; `#400` + `#447a` sparse lease grants/refresh in `grantLeases`; `#411` per-hunk leftovers; `#464a/b` compact served mirror (`mirror_mode`, guarded idempotent migration, `outline_folds` preserved, write-before-lease ordering and invalidation repair). Gate: warm-read parity/fallback tests, mirror repair tests, benchmark trade-off accepted. **Landed in T3 (#406)** — see the T3 record below; v16 landed later as a separate generation.
 - **Phase 4 — CoW lineage (schema v16):** `#465` `lineage_chunks` + manifest + dual-seed chunk hash + generation-keyed ABA-safe cache + chunk-aware vacuum/janitor/lease-expiry predicates. Gate: chunk migration/rollback tests, dirty-chunk write measurement, janitor chunk-family tests. **Landed in T4 (#407)** — see the T4 record below; v16 is the final schema in the chain (no v17 planned).
-- **Phase 5 — record:** update `docs/absorption-plan.md`, `docs/divergence-from-upstream.md`, ADRs, `CHANGELOG.md` `[Unreleased]`; cursor stays `0b1934c` unless a full-sync decision is made.
+- **Phase 5 — record:** update `docs/absorption-plan.md`, `docs/divergence-from-upstream.md`, ADRs, `CHANGELOG.md` `[Unreleased]`; cursor stays `0b1934c` unless a full-sync decision is made. **Completed in T5 (#408)** — final verdict, benchmark summary and follow-ups below.
 
 ### T0 record 2026-12-30 (#403, prerequisites for spec #402)
 
@@ -701,6 +713,49 @@ Cursor UNCHANGED (`0b1934c`).
 - **Maintenance:** vacuum prices chunked manifests plus deduplicated chunk bytes (shared chunks counted once), reclaims unreferenced chunks after eviction, and computes post-eviction `pinnedBytes` including chunks shared with pinned survivors; malformed manifests price manifest-only with a notice and defer reclaim, missing chunk rows price zero actual bytes. The janitor reclaims unreferenced chunk bytes and reports them (`reclaimedLineageBytes` on the outcome and notice), extends `danglingSnapshots` with JS chunk-presence validation (`danglingChunklessSnapshotIds`) beside the mode-aware SQL predicate, and never exposes `lineage_chunks` to the batched DELETE path.
 - Tests: `test/core/store-v16-migration.test.ts`, `test/core/snapshot-lineage-chunked.test.ts`, `test/core/chunk-maintenance-407.test.ts`, `test/core/chunk-range-read-407.test.ts`; schema/dangling pins updated in `test/arch/ledger-links.test.ts`, `test/core/janitor-lifecycle-392.test.ts`, `test/core/lease-expiry-389.test.ts`. Cursor UNCHANGED (`0b1934c`).
 
+### T5 record 2026-12-30 (#408, final recording and benchmark summary)
+
+- **Final benchmark:** `node benchmark/runtime.mjs` final run (`/tmp/t5-runtime-final.json`), host node v26.14.0, darwin/arm64, iterations 5; final store `heapStoreVersion` 16 vs baseline v13 (`benchmark/baselines/55711340-darwin-arm64-node26.json`).
+
+| Scenario         | Metric          | Baseline (v13, `55711340`) | Final (v16, `a658b0bc`) | Change                    |
+| ---------------- | --------------- | -------------------------- | ----------------------- | ------------------------- |
+| `warmRead`       | warmMsMedian    | 15.537                     | 16.093                  | +3.6%                     |
+| `warmRead`       | coldMs          | 33.936                     | 33.367                  | −1.7%                     |
+| `warmRead`       | rssMiB          | 56.8                       | 68                      | —                         |
+| `warmWindowRead` | warmMsMedian    | — (no baseline)            | 24.607                  | new scenario (#414)       |
+| `warmWindowRead` | coldMs          | — (no baseline)            | 78.121                  | new scenario (#414)       |
+| `warmWindowRead` | rssMiB          | — (no baseline)            | 180.9                   | new scenario (#414)       |
+| `largeEdit`      | editMsMedian    | 52.401                     | 33.586                  | −35.9%                    |
+| `largeEdit`      | rssMiB          | 89.1                       | 196.2                   | —                         |
+| `pairing`        | defaultMsMedian | 30.503                     | 4.612                   | −84.9%                    |
+| `pairing`        | trimOffMsMedian | 24.605                     | 26.709                  | +8.6%                     |
+| `pairing`        | identical       | true                       | true                    | unchanged                 |
+| `pairing`        | rssMiB          | 258.6                      | 230.6                   | —                         |
+| `hashing`        | pureMsMedian    | 4.165                      | 5.397                   | +29.6% (n=5 spread noisy) |
+| `hashing`        | lineHashesMs    | 7.318                      | 4.421                   | −39.6%                    |
+| `hashing`        | rssMiB          | 272.6                      | 238.4                   | —                         |
+| `vacuum`         | ms              | 2.338                      | 0.721                   | −69.2%                    |
+| `vacuum`         | evicted         | 16                         | 16                      | unchanged                 |
+| `vacuum`         | totalBytesAfter | 416000                     | 128000                  | −69.2%                    |
+| `vacuum`         | rssMiB          | 273.1                      | 238.8                   | —                         |
+| `store`          | pageCount       | 2381                       | 2848                    | +19.6%                    |
+| `store`          | pageSize        | 4096                       | 4096                    | unchanged                 |
+| `store`          | pageBytes       | 9,752,576                  | 11,665,408              | +19.6%                    |
+| `store`          | mainBytes       | 9,703,424                  | 9,912,320               | +2.2%                     |
+| `store`          | walBytes        | 5,475,512                  | 5,590,872               | +2.1%                     |
+| `store`          | fileBytes       | 15,178,936                 | 15,503,192              | +2.1%                     |
+
+- **Benchmark notes:** `warmWindowRead` has no baseline because the scenario was added after baseline capture (#414, T3). The `store` rows compare the baseline v13 store against the final v16 store, so schema evolution confounds them — they are not a pure per-version regression. `hashing.pureMsMedian` runs n=5 with a noisy sample spread (+29.6%); the caller-facing `lineHashesMs` improved −39.6%. The baseline JSON was not refreshed for v16/`warmWindowRead`; left as a follow-up after merge.
+- **Deferred and follow-ups:**
+  - Windowed-anchor-output contract (T4 deviation): range validation fetches only overlapping chunks, but full `FileView.hashes` still assembles full anchors.
+  - `#411` remaining hunks skipped-declined: `#406` working-buffer anchor reuse and `#408` lineIds carry-through; `#407` skipped-duplicate (packed lineage supersedes column reads); `#409` mirror cache ported.
+  - `#457` declined: no downstream `Proxy`/guard wrapper layer; `#468` declined/deferred: no outline chain-level headers downstream.
+  - `#413` prompt pruning deferred: prompt-token budget, not runtime perf; needs its own prompt parity audit.
+  - `#394` batch-insert subsumed by `#441`/T2.
+  - Baseline JSON (`benchmark/baselines/55711340-darwin-arm64-node26.json`) not refreshed for v16/`warmWindowRead`; follow-up after merge.
+- **Docs:** divergence register schema row stays `HASH_STORE_VERSION = 16`; D-40–D-44 finalized (D-41/D-42 future-generation wording updated, D-43 = T3, D-44 = T4); ADR-0070 status finalized as Accepted/Implemented (v16 final, no v17 planned); ADR-0071 status confirmed Accepted/Implemented; `CHANGELOG.md` `[Unreleased]` gains one unattributed end-to-end perf summary bullet beside the attributed per-PR entries. No `src/` or `test/` behavior changes.
+- Cursor UNCHANGED (`0b1934c`).
+
 ## Checkpoint history & targeted-port ledger (archived from `AGENTS.md`)
 
 Moved out of `AGENTS.md` on 2026-12-03 so turn-0 context stays lean; `AGENTS.md` keeps the live cursor SHA (`0b1934ccd39dbabcb97ea9957e84b08d730391e7`) and links the sync procedure in `docs/agents/upstream-sync.md`, while this section preserves every prior checkpoint and targeted port verbatim.
@@ -717,6 +772,7 @@ Moved out of `AGENTS.md` on 2026-12-03 so turn-0 context stays lean; `AGENTS.md`
 
 ### Targeted ports outside cursor `0b1934c` (newest first)
 
+- **2026-12-30 (`perf-absorb`, spec #402, T0–T4 completed)**: the recent-upstream perf absorption is complete — T0 #403 / PR #409 (`7ac69159`, pairing trim + ADR-0071, runtime baseline, ADR-0070), T1 #404 / PR #410 (`e2c8b2b9`, no schema), T2 #405 / PR #413 (`de753531`, v14), T3 #406 / PR #414 (`aa62534c`, v15), T4 #407 / PR #415 (`a658b0bc`, v16, final); final verdict, benchmark summary and deferred/follow-up list in §Absorption plan 2026-12-30 above; cursor UNCHANGED (`0b1934c`).
 - **2026-12-30 (`perf-absorb`, spec #402, T4 #407)**: schema v16 in one guarded `15 -> 16` bump — content-addressed 1024-line `lineage_chunks` with dual-seed XXH32 keys and manifests in `file_snapshots.lineage` under `lineage_mode`, `snapshot_chunk_bytes` bytes/generation triggers and readiness reconciliation, mode-aware committed-byte pricing, transactional idempotent `migrateLineageToChunked` (invalid packed rows left packed and readable, v15 source untouched), dirty-chunk writes with predecessor reuse, single mode-aware resolver plus windowed range fetch (full `FileView.hashes` still assembles full anchors), chunk-aware vacuum pricing/reclaim/pinned post-eviction bytes, janitor chunk reclaim/report bytes and chunk-aware dangling predicate; final schema in the chain (no v17), cursor unchanged.
 - **2026-12-30 (`perf-absorb`, spec #402, T3 #406)**: schema v15 in one guarded `14 -> 15` bump — `served_session_meta` rebuilt onto nullable `hashes` plus `mirror_mode`/`mirror_snapshot_id`/`mirror_snapshot_hash` preserving `outline_folds` and unrelated columns, lossless legacy conversion (dense/spans/legacy), dense invalidation repair with lease drop, vacuum dense pin, and bounded parsed-mirror cache; sparse committed diff-row/drift-row lease grants with a 60 s active-lease refresh horizon; count-only decode callers (#447b); O(window) stat-hit warm window read with fail-closed checksum/canon validation and a 1 MiB capture budget (#463a); cursor unchanged.
 - **2026-12-30 (`perf-absorb`, spec #402, T2 #405)**: schema v14 in one guarded `13 -> 14` bump — packed `file_snapshots.lineage` (16 bytes per line), `stat_key` + `idx_snapshots_path_stat`, trigger-maintained `snapshot_committed_bytes`, `line_lineage` retired (DDL out of `ensureSchema`, dropped on migration, dangling predicate reads packed presence), fail-closed `migrateLineageToPackedColumns` (`src/snapshot-lineage.ts`), fused digests / zero-copy `LoadedSnapshotView` / sparse anchor occupancy, O(1) vacuum fast path, upstream ADR-0043 stat-identity adoption, and `#464c` undo packed-word membership; v15/v16 remain future separate generations, cursor unchanged.
