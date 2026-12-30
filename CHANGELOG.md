@@ -13,11 +13,11 @@ All notable changes to this project will be documented in this file.
 
 ### Performance Improvements
 
-* **pairing:** trim the provably forced unique common prefix/suffix before the patience engine in `pairSnapshots`/`pairLineage`, keeping `trim?: false` as the differential reference, preserving scan-budget accounting, and pinning identical output over randomized and adversarial corpora (ADR-0071; port of upstream `80bc8d2` ADR-0044). No schema change.
+* **pairing:** trim the provably forced unique common prefix/suffix before the patience engine in `pairSnapshots`/`pairLineage`, keeping `trim?: false` as the differential reference, preserving scan-budget accounting, and pinning identical output over randomized and adversarial corpora (ADR-0071; port of upstream `80bc8d2` ADR-0044). No schema change. (#409)
 
 ### Documentation
 
-* **perf:** record the perf-absorption schema chain and digest-migration decisions in ADR-0070, add the `#445`/`#444` ledger notes, and add the macOS-runnable runtime benchmark (`benchmark/runtime.mjs`) with the `55711340` baseline JSON.
+* **perf:** record the perf-absorption schema chain and digest-migration decisions in ADR-0070, add the `#445`/`#444` ledger notes, and add the macOS-runnable runtime benchmark (`benchmark/runtime.mjs`) with the `55711340` baseline JSON. (#409)
 
 ## [1.10.1] - 2026-12-29
 
