@@ -94,9 +94,10 @@ describe("packed lineage raw digest — v14 storage", () => {
         expect.arrayContaining(["lineage", "stat_key"]),
       );
       const row = db
-        .prepare("SELECT length(lineage) AS bytes FROM file_snapshots WHERE path = ?")
-        .get(path) as { bytes: number } | undefined;
-      expect(row?.bytes).toBe(16);
+        .prepare("SELECT length(lineage) AS bytes, lineage_mode FROM file_snapshots WHERE path = ?")
+        .get(path) as { bytes: number; lineage_mode: string | null } | undefined;
+      expect(row?.bytes).toBe(8);
+      expect(row?.lineage_mode).toBe("chunked");
     } finally {
       db.close();
     }
@@ -141,13 +142,11 @@ describe("packed lineage raw digest — v14 storage", () => {
           .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'line_lineage'")
           .get(),
       ).toBeUndefined();
-      expect(
-        (
-          after
-            .prepare("SELECT length(lineage) AS bytes FROM file_snapshots WHERE path = ?")
-            .get(path) as { bytes: number }
-        ).bytes,
-      ).toBe(3 * 16);
+      const stored = after
+        .prepare("SELECT length(lineage) AS bytes, lineage_mode FROM file_snapshots WHERE path = ?")
+        .get(path) as { bytes: number; lineage_mode: string | null };
+      expect(stored.bytes).toBe(8);
+      expect(stored.lineage_mode).toBe("chunked");
       expect(
         (after.prepare("SELECT value FROM meta WHERE key = 'version'").get() as { value: string })
           .value,

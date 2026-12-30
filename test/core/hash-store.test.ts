@@ -20,6 +20,7 @@ import { splitLines } from "../../src/utils.js";
 import type { UndoEntry } from "../../src/undo-edit.js";
 import { getWritableTempRoot } from "../support/fixtures.js";
 import { hashStorePath } from "../../src/store-tenancy.js";
+import { resolveSnapshotLineageBytes } from "../../src/snapshot-lineage.js";
 import { packedLineageBlob } from "../support/packed-lineage.js";
 
 const SESSION = "test-session";
@@ -63,6 +64,18 @@ function countRows(db: DatabaseSync, table: CountTable): number {
 function countRowsByPath(db: DatabaseSync, table: CountByPathTable, path: string): number {
   return ((db.prepare(COUNT_BY_PATH_SQL[table]).get(path) as { n: number } | undefined)?.n ??
     0) as number;
+}
+
+function resolvedLineageLines(db: DatabaseSync, path: string): number {
+  const rows = db
+    .prepare("SELECT lineage, lineage_mode, line_count FROM file_snapshots WHERE path = ?")
+    .all(path) as { lineage: Uint8Array | null; lineage_mode: string | null; line_count: number }[];
+  let total = 0;
+  for (const row of rows) {
+    const bytes = resolveSnapshotLineageBytes(db, row.lineage_mode, row.lineage, row.line_count);
+    if (bytes !== null) total += bytes.byteLength / 16;
+  }
+  return total;
 }
 let tmpHome: string;
 beforeAll(async () => {
@@ -1308,9 +1321,10 @@ describe("hash-store — v7 snapshot materialization", () => {
       expect(snapHash).toBe(snapshotHashFor("x\n"));
       expect(countRows(keyed, "snapshots")).toBe(0);
       const keyedLineage = keyed
-        .prepare("SELECT length(lineage) AS bytes FROM file_snapshots WHERE path = ?")
-        .get("/e.ts") as { bytes: number };
-      expect(keyedLineage.bytes).toBe(16);
+        .prepare("SELECT length(lineage) AS bytes, lineage_mode FROM file_snapshots WHERE path = ?")
+        .get("/e.ts") as { bytes: number; lineage_mode: string | null };
+      expect(keyedLineage.bytes).toBe(8);
+      expect(keyedLineage.lineage_mode).toBe("chunked");
       keyed.close();
       shutdownHashStore();
       const raw = new DatabaseSync(sqlitePath(home), {
@@ -1417,13 +1431,7 @@ describe("hash-store — v7 snapshot materialization", () => {
           n: number;
         }
       ).n;
-      const linCount = (
-        drop
-          .prepare(
-            "SELECT COALESCE(length(lineage), 0) / 16 AS n FROM file_snapshots WHERE path = ?",
-          )
-          .get("/g.ts") as { n: number }
-      ).n;
+      const linCount = resolvedLineageLines(drop, "/g.ts");
       const committedBytesAfter = (
         drop.prepare("SELECT bytes FROM snapshot_committed_bytes WHERE id = 1").get() as {
           bytes: number;
@@ -1431,7 +1439,7 @@ describe("hash-store — v7 snapshot materialization", () => {
       ).bytes;
       expect(snapCount).toBe(1);
       expect(linCount).toBe(2);
-      expect(committedBytesAfter).toBe(32);
+      expect(committedBytesAfter).toBe(8);
       drop.close();
     });
   });
@@ -2204,11 +2212,7 @@ it("pruneMissing deletes the whole v7 lineage family for missing paths", async (
     await store.pruneMissing();
     const check = new DatabaseSync(sqlitePath(home));
     const count = (sql: string, p: string) => (check.prepare(sql).get(p) as { n: number }).n;
-    const lineageRows = (p: string) =>
-      count(
-        "SELECT COALESCE(SUM(length(lineage)), 0) / 16 AS n FROM file_snapshots WHERE path = ?",
-        p,
-      );
+    const lineageRows = (p: string) => resolvedLineageLines(check, p);
     for (const gone of ["/gone-fam.ts", "/gone-pure.ts"]) {
       expect(count("SELECT COUNT(*) AS n FROM file_snapshots WHERE path = ?", gone)).toBe(0);
       expect(lineageRows(gone)).toBe(0);
@@ -2261,12 +2265,7 @@ it("pruneMissing rolls back every table when a later delete faults", async () =>
     const check = new DatabaseSync(sqlitePath(home));
     const count = (sql: string, p: string) => (check.prepare(sql).get(p) as { n: number }).n;
     expect(count("SELECT COUNT(*) AS n FROM file_snapshots WHERE path = ?", "/gone-rb.ts")).toBe(1);
-    expect(
-      count(
-        "SELECT COUNT(*) AS n FROM file_snapshots WHERE path = ? AND length(lineage) = line_count * 16",
-        "/gone-rb.ts",
-      ),
-    ).toBe(1);
+    expect(resolvedLineageLines(check, "/gone-rb.ts")).toBe(1);
     expect(count("SELECT COUNT(*) AS n FROM line_id_counters WHERE path = ?", "/gone-rb.ts")).toBe(
       1,
     );

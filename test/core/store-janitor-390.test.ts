@@ -442,11 +442,11 @@ describe("janitor pass (#390)", () => {
   it("the janitor stamp lands beside preserved identity meta at the version pin", async () => {
     const { db } = newDb();
     try {
-      expect(HASH_STORE_VERSION).toBe(15);
+      expect(HASH_STORE_VERSION).toBe(16);
       // HACK: Seed the identity anchors the stamp must not disturb, then run a
       // HACK: real pass: anchor_generation and version survive byte-identical,
       // HACK: and the janitor stamp lands beside them under its own key.
-      db.exec("INSERT INTO meta (key, value) VALUES ('anchor_generation', '7'), ('version', '15')");
+      db.exec("INSERT INTO meta (key, value) VALUES ('anchor_generation', '7'), ('version', '16')");
       await runJanitorPass(createDbJanitorStoreFace(db), clockAt(NOW), settings());
       const anchor = db.prepare("SELECT value FROM meta WHERE key = 'anchor_generation'").get() as {
         value: string;
@@ -455,7 +455,7 @@ describe("janitor pass (#390)", () => {
         value: string;
       };
       expect(anchor.value).toBe("7");
-      expect(version.value).toBe("15");
+      expect(version.value).toBe("16");
       expect(meta(db)).toBe(String(NOW));
       expect(JANITOR_LAST_RUN_META_KEY).not.toBe("anchor_generation");
       expect(JANITOR_LAST_RUN_META_KEY).not.toBe("version");

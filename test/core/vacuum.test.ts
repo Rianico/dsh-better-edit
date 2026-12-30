@@ -107,9 +107,9 @@ function ageLease(db: DatabaseSync, path: string, anchor: string, updatedAt: num
 }
 
 /**
- * The pair-invariant ledger for a store: `lineage` is packed records retained (`length/16`),
- * `lineageLessSnapshots` counts rows whose packed lineage is absent or length-mismatched, and
- * `orphanLineage` / `legacyLineageTable` assert the retired child table never reappears.
+ * The pair-invariant ledger for a store: `lineage` is logical packed records retained,
+ * `lineageLessSnapshots` counts rows whose lineage payload is absent or length-mismatched for its
+ * mode, and `orphanLineage` / `legacyLineageTable` assert the retired child table never reappears.
  */
 function storeCounts(db: DatabaseSync): {
   snapshots: number;
@@ -122,10 +122,13 @@ function storeCounts(db: DatabaseSync): {
   const legacyLineageTable = one(
     "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'line_lineage'",
   );
-  const lineageBytes = one("SELECT COALESCE(SUM(length(lineage)), 0) AS count FROM file_snapshots");
+  const lineageRecords = one(
+    "SELECT COALESCE(SUM(CASE WHEN lineage_mode = 'chunked' THEN line_count " +
+      "ELSE COALESCE(length(lineage), 0) / 16 END), 0) AS count FROM file_snapshots",
+  );
   return {
     snapshots: one("SELECT COUNT(*) AS count FROM file_snapshots"),
-    lineage: Math.floor(Number(lineageBytes) / 16),
+    lineage: Number(lineageRecords),
     orphanLineage: legacyLineageTable
       ? one(
           "SELECT COUNT(*) AS count FROM line_lineage ll WHERE ll.snapshot_id NOT IN " +
@@ -133,8 +136,10 @@ function storeCounts(db: DatabaseSync): {
         )
       : 0,
     lineageLessSnapshots: one(
-      "SELECT COUNT(*) AS count FROM file_snapshots fs " +
-        "WHERE fs.lineage IS NULL OR length(fs.lineage) != fs.line_count * 16",
+      "SELECT COUNT(*) AS count FROM file_snapshots fs WHERE fs.lineage IS NULL OR " +
+        "CASE WHEN fs.lineage_mode = 'chunked' " +
+        "THEN length(fs.lineage) != ((fs.line_count + 1023) / 1024) * 8 " +
+        "ELSE length(fs.lineage) != fs.line_count * 16 END",
     ),
     legacyLineageTable,
   };
@@ -261,7 +266,9 @@ describe("vacuum — per-path and global budgets", () => {
     const orphans = db
       .prepare(
         "SELECT COUNT(*) AS count FROM file_snapshots " +
-          "WHERE lineage IS NULL OR length(lineage) != line_count * 16",
+          "WHERE lineage IS NULL OR CASE WHEN lineage_mode = 'chunked' " +
+          "THEN length(lineage) != ((line_count + 1023) / 1024) * 8 " +
+          "ELSE length(lineage) != line_count * 16 END",
       )
       .get() as { count: number };
     expect(orphans.count).toBe(0);

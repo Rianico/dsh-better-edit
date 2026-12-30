@@ -245,7 +245,7 @@ describe("store v15 — fresh target shape", () => {
       const db = new DatabaseSync(hashStorePath(), { readOnly: true });
       try {
         expect(metaVersion(db)).toBe(String(HASH_STORE_VERSION));
-        expect(HASH_STORE_VERSION).toBe(15);
+        expect(HASH_STORE_VERSION).toBe(16);
         const info = tableInfo(db, "served_session_meta");
         expect(info.map((column) => column.name)).toEqual([
           "session_id",
@@ -293,7 +293,7 @@ describe("store v15 — v14 copy-forward migration", () => {
 
       const check = new DatabaseSync(hashStorePath());
       try {
-        expect(metaVersion(check)).toBe("15");
+        expect(metaVersion(check)).toBe("16");
         const info = tableInfo(check, "served_session_meta");
         expect(info.find((column) => column.name === "hashes")?.notnull).toBe(0);
         expect(info.map((column) => column.name)).toContain("mirror_mode");
@@ -381,7 +381,7 @@ describe("store v15 — v14 copy-forward migration", () => {
       let rowsAfter: Record<string, unknown>[];
       try {
         rowsAfter = servedRows(reopened);
-        expect(metaVersion(reopened)).toBe("15");
+        expect(metaVersion(reopened)).toBe("16");
       } finally {
         reopened.close();
       }
@@ -400,7 +400,7 @@ describe("store v15 — v14 copy-forward migration", () => {
       shutdownHashStore();
       const replay = new DatabaseSync(hashStorePath(), { readOnly: true });
       try {
-        expect(metaVersion(replay)).toBe("15");
+        expect(metaVersion(replay)).toBe("16");
         expect(servedRows(replay)).toEqual(rowsBefore);
       } finally {
         replay.close();

@@ -16,6 +16,7 @@ import {
   VACUUM_SOFT_OVERFLOW_BYTES,
 } from "../../src/snapshot-store/index.js";
 import { ensureSnapshotCommittedBytesCounter } from "../../src/snapshot-store/committed-bytes.js";
+import { ensureSnapshotChunkBytesCounter } from "../../src/snapshot-store/chunk-bytes.js";
 import { createLineageStore, type LineageStore } from "../../src/snapshot-store/lineage-store.js";
 import { validAnchorsFor } from "../support/packed-lineage.js";
 
@@ -41,6 +42,7 @@ function open(): { db: DatabaseSync; lineage: LineageStore } {
   createFileUndoTable(db);
   const lineage = createLineageStore(db);
   ensureSnapshotCommittedBytesCounter(db);
+  ensureSnapshotChunkBytesCounter(db);
   return { db, lineage };
 }
 
@@ -52,14 +54,33 @@ function counterBytes(db: DatabaseSync): number {
   ).bytes;
 }
 
+function chunkCounterBytes(db: DatabaseSync): number {
+  return (
+    db.prepare("SELECT bytes FROM snapshot_chunk_bytes WHERE id = 1").get() as {
+      bytes: number;
+    }
+  ).bytes;
+}
+
 function expectedCommittedBytes(db: DatabaseSync): number {
   const rows = db
-    .prepare("SELECT committed, line_count, length(lineage) AS lineage_bytes FROM file_snapshots")
-    .all() as { committed: number; line_count: number; lineage_bytes: number | null }[];
+    .prepare(
+      "SELECT committed, line_count, lineage_mode, length(lineage) AS lineage_bytes FROM file_snapshots",
+    )
+    .all() as {
+    committed: number;
+    line_count: number;
+    lineage_mode: string | null;
+    lineage_bytes: number | null;
+  }[];
   let total = 0;
   for (const row of rows) {
     if (row.committed !== 1) continue;
     const actual = Number(row.lineage_bytes ?? 0);
+    if (row.lineage_mode === "chunked") {
+      total += Number.isFinite(actual) && actual > 0 ? actual : 0;
+      continue;
+    }
     total +=
       Number.isFinite(actual) && actual > 0
         ? actual
@@ -221,12 +242,12 @@ describe("snapshot committed-byte counter (#446)", () => {
     const hashes = validAnchorsFor(content, "materialize");
     const first = lineage.commitSnapshot({ path: "/mat.ts", content, hashes });
     expect(first.inserted).toBe(true);
-    expect(counterBytes(db)).toBe(3 * VACUUM_LINEAGE_BYTES_PER_LINE);
+    expect(counterBytes(db)).toBe(8);
     expect(counterBytes(db)).toBe(expectedCommittedBytes(db));
 
     const adopted = lineage.commitSnapshot({ path: "/mat.ts", content, hashes });
     expect(adopted.inserted).toBe(false);
-    expect(counterBytes(db)).toBe(48);
+    expect(counterBytes(db)).toBe(8);
     expect(counterBytes(db)).toBe(expectedCommittedBytes(db));
 
     const secondContent = "alpha\nbravo\ncharlie\ndelta";
@@ -236,7 +257,7 @@ describe("snapshot committed-byte counter (#446)", () => {
       hashes: validAnchorsFor(secondContent, "materialize-2"),
     });
     expect(counterBytes(db)).toBe(expectedCommittedBytes(db));
-    expect(counterBytes(db)).toBe(48 + 4 * 16);
+    expect(counterBytes(db)).toBe(16);
   });
 });
 
@@ -248,8 +269,10 @@ describe("vacuum fast path (#446)", () => {
     commitContent(lineage, path, "alpha\nbravo\ndelta", "fast-2");
     const newestId = commitContent(lineage, path, "alpha\nbravo\necho", "fast-3");
     const before = counterBytes(db);
-    expect(before).toBe(9 * VACUUM_LINEAGE_BYTES_PER_LINE);
+    const chunkBefore = chunkCounterBytes(db);
+    expect(before).toBe(24);
     expect(before).toBe(expectedCommittedBytes(db));
+    expect(chunkBefore).toBe(3 * 48);
 
     let result: ReturnType<typeof vacuumSnapshots> | undefined;
     const events = withSqlTrace((trace) => {
@@ -259,7 +282,7 @@ describe("vacuum fast path (#446)", () => {
 
     expect(result).toEqual({
       evicted: 0,
-      totalBytes: before,
+      totalBytes: before + chunkBefore,
       pinnedBytes: 0,
       deferredBytes: 0,
       overSoftOverflow: false,
@@ -267,6 +290,7 @@ describe("vacuum fast path (#446)", () => {
     });
     const sql = events.map((event) => event.sql);
     expect(sql.some((text) => text.includes("snapshot_committed_bytes"))).toBe(true);
+    expect(sql.some((text) => text.includes("snapshot_chunk_bytes"))).toBe(true);
     expect(
       sql.some((text) => text.includes("COUNT(*) AS n FROM file_snapshots WHERE path = ?")),
     ).toBe(true);

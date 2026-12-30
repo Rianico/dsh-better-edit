@@ -6,6 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   decodeSnapshotLineage,
   encodeSnapshotLineageColumns,
+  resolveSnapshotLineageBytes,
   type DecodedSnapshotLineageLine,
 } from "../../src/snapshot-lineage.js";
 import { splitLines } from "../../src/utils.js";
@@ -52,41 +53,53 @@ export function singleLinePackedLineage(
   return packedLineageBlob([anchor], [lineId], [canonHash], [rawHash]);
 }
 
-/** Decode the packed lineage of one snapshot row, or `[]` when absent/unreadable. */
+/** Decode the resolved lineage of one snapshot row (chunked or legacy), or `[]` when absent/unreadable. */
 export function packedLineageOf(
   db: DatabaseSync,
   path: string,
   snapshotHash: string,
 ): DecodedSnapshotLineageLine[] {
   const row = db
-    .prepare("SELECT lineage FROM file_snapshots WHERE path = ? AND snapshot_hash = ?")
-    .get(path, snapshotHash) as { lineage: Uint8Array | null } | undefined;
-  if (row === undefined || row.lineage === null) return [];
-  return decodeSnapshotLineage(row.lineage);
+    .prepare(
+      "SELECT lineage, lineage_mode, line_count FROM file_snapshots " +
+        "WHERE path = ? AND snapshot_hash = ?",
+    )
+    .get(path, snapshotHash) as
+    | { lineage: Uint8Array | null; lineage_mode: string | null; line_count: number }
+    | undefined;
+  if (row === undefined) return [];
+  const bytes = resolveSnapshotLineageBytes(db, row.lineage_mode, row.lineage, row.line_count);
+  if (bytes === null) return [];
+  return decodeSnapshotLineage(bytes);
 }
 
 interface LineageRow {
   snapshot_id: number;
   lineage: Uint8Array | null;
+  lineage_mode: string | null;
+  line_count: number;
 }
 
 function lineageRows(db: DatabaseSync, path?: string): LineageRow[] {
   if (path === undefined) {
     return db
-      .prepare("SELECT snapshot_id, lineage FROM file_snapshots")
+      .prepare("SELECT snapshot_id, lineage, lineage_mode, line_count FROM file_snapshots")
       .all() as unknown as LineageRow[];
   }
   return db
-    .prepare("SELECT snapshot_id, lineage FROM file_snapshots WHERE path = ?")
+    .prepare(
+      "SELECT snapshot_id, lineage, lineage_mode, line_count FROM file_snapshots WHERE path = ?",
+    )
     .all(path) as unknown as LineageRow[];
 }
 
-/** Every line id present in any packed lineage blob (optionally one path). */
+/** Every line id present in any resolved snapshot lineage (optionally one path). */
 export function packedLineIds(db: DatabaseSync, path?: string): Set<number> {
   const ids = new Set<number>();
   for (const row of lineageRows(db, path)) {
-    if (row.lineage === null) continue;
-    for (const line of decodeSnapshotLineage(row.lineage)) ids.add(line.lineId);
+    const bytes = resolveSnapshotLineageBytes(db, row.lineage_mode, row.lineage, row.line_count);
+    if (bytes === null) continue;
+    for (const line of decodeSnapshotLineage(bytes)) ids.add(line.lineId);
   }
   return ids;
 }
@@ -97,14 +110,15 @@ export function hasPackedLineId(db: DatabaseSync, lineId: number, path?: string)
 }
 
 /**
- * Rewrite packed lineage blobs with no raw evidence (the high bit of anchor byte 0 set): the
- * packed equivalent of `UPDATE line_lineage SET raw_hash = NULL`.
+ * Rewrite resolved lineage as a legacy packed blob with no raw evidence (the high bit of anchor
+ * byte 0 set): the packed equivalent of `UPDATE line_lineage SET raw_hash = NULL`. Rows written
+ * this way clear `lineage_mode`, so they read back through the legacy packed path.
  */
 export function clearPackedRawHashes(
   db: DatabaseSync,
   filter: { path?: string; snapshotHash?: string } = {},
 ): number {
-  let sql = "SELECT snapshot_id, lineage FROM file_snapshots";
+  let sql = "SELECT snapshot_id, lineage, lineage_mode, line_count FROM file_snapshots";
   const clauses: string[] = [];
   const params: string[] = [];
   if (filter.path !== undefined) {
@@ -117,11 +131,14 @@ export function clearPackedRawHashes(
   }
   if (clauses.length > 0) sql += ` WHERE ${clauses.join(" AND ")}`;
   const rows = db.prepare(sql).all(...params) as unknown as LineageRow[];
-  const update = db.prepare("UPDATE file_snapshots SET lineage = ? WHERE snapshot_id = ?");
+  const update = db.prepare(
+    "UPDATE file_snapshots SET lineage = ?, lineage_mode = NULL WHERE snapshot_id = ?",
+  );
   let changed = 0;
   for (const row of rows) {
-    if (row.lineage === null) continue;
-    const lines = decodeSnapshotLineage(row.lineage);
+    const bytes = resolveSnapshotLineageBytes(db, row.lineage_mode, row.lineage, row.line_count);
+    if (bytes === null) continue;
+    const lines = decodeSnapshotLineage(bytes);
     update.run(
       packedLineageBlob(
         lines.map((line) => line.anchor),

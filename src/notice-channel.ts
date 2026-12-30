@@ -10,6 +10,7 @@
 /** Plain summary of one janitor pass, as rendered by `janitorNoticeMessage`. */
 export interface MaintenanceNoticeSummary {
   counts: Readonly<Record<string, number>>;
+  reclaimedLineageBytes?: number;
   compactionReason: string;
   bytesBefore: number;
   reclaimedBytes: number;
@@ -27,12 +28,14 @@ export function janitorNoticeMessage(summary: MaintenanceNoticeSummary): string 
   const deleted = Object.entries(summary.counts)
     .filter(([, n]) => n > 0)
     .map(([family, n]) => `${family}=${n}`);
+  const reclaimedLineageBytes = summary.reclaimedLineageBytes ?? 0;
   const compactionObservable =
     summary.compactionReason === "completed" ||
     summary.compactionReason === "busy" ||
     summary.compactionReason === "failed";
   if (
     deleted.length === 0 &&
+    reclaimedLineageBytes <= 0 &&
     !compactionObservable &&
     !summary.rebuilt &&
     !summary.deepCheckFailed
@@ -41,6 +44,7 @@ export function janitorNoticeMessage(summary: MaintenanceNoticeSummary): string 
   }
   const segments: string[] = [];
   if (deleted.length > 0) segments.push(`deleted ${deleted.join(", ")}`);
+  if (reclaimedLineageBytes > 0) segments.push(`reclaimedLineageBytes=${reclaimedLineageBytes}`);
   let compaction = `compaction=${summary.compactionReason} bytesBefore=${summary.bytesBefore}`;
   if (summary.compactionReason === "completed") {
     compaction += ` reclaimedBytes=${summary.reclaimedBytes}`;

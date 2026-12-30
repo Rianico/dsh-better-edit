@@ -21,8 +21,12 @@ import {
 } from "./hash-assign.js";
 import { canonicalAsync } from "../canonical-path.js";
 import { pairLineage, type LineageLine } from "../snapshot-store/pairing.js";
-import type { LineageRow } from "../snapshot-store/lineage-store.js";
-import type { LoadedSnapshotView } from "../snapshot-lineage.js";
+import type { LineageRow, SnapshotRange } from "../snapshot-store/lineage-store.js";
+import {
+  SNAPSHOT_LINEAGE_BYTES_PER_LINE,
+  decodeSnapshotLineageRange,
+  type LoadedSnapshotView,
+} from "../snapshot-lineage.js";
 
 export { RAW_RETAIN_MAX_BYTES } from "../text-decode.js";
 
@@ -41,6 +45,13 @@ export interface HashSnapshotIO {
    * rejection is a miss: stat identity never fails an authoritative read.
    */
   statSnapshot?(path: string, statKey: string): Promise<LoadedSnapshotView | undefined>;
+  /** Packed lineage bytes for one stat-matched snapshot's inclusive line range; only overlapping chunks are fetched. */
+  statSnapshotRange?(
+    path: string,
+    statKey: string,
+    startLine: number,
+    endLine: number,
+  ): Promise<SnapshotRange | undefined>;
   /**
    * The newest committed lineage for `path`, or `undefined` when the path has no usable prior
    * lineage — the evidence the checksum-miss alignment pairs against. Optional: an IO without it
@@ -66,6 +77,8 @@ export function snapshotIOFor(store?: HashStore): HashSnapshotIO | undefined {
         return Promise.resolve();
       },
       statSnapshot: async (path, statKey) => store.statSnapshotFor(path, statKey),
+      statSnapshotRange: async (path, statKey, startLine, endLine) =>
+        store.statSnapshotRangeFor(path, statKey, startLine, endLine),
       latestLineage: async (path) => store.latestLineageFor(path),
     };
   }
@@ -82,6 +95,10 @@ export function snapshotIOFor(store?: HashStore): HashSnapshotIO | undefined {
       statSnapshot: async (path, statKey) => {
         const s = await loadHashStore();
         return s.statSnapshotFor(path, statKey);
+      },
+      statSnapshotRange: async (path, statKey, startLine, endLine) => {
+        const s = await loadHashStore();
+        return s.statSnapshotRangeFor(path, statKey, startLine, endLine);
       },
       latestLineage: async (path) => {
         const s = await loadHashStore();
@@ -265,6 +282,41 @@ function validateWarmStatWindow(
   }
 }
 
+function validateWarmStatRange(
+  range: SnapshotRange,
+  content: string,
+  warm: StatWarmWindow,
+  retiredHashes: ReadonlySet<string>,
+): boolean {
+  if (range.lineCount !== warm.lineCount) return false;
+  if (range.snapshotHash !== `${snapshotEpochPrefix()}${contentChecksum(content)}`) return false;
+  if (content.length === 0) return false;
+  const visibleCount = range.lineCount;
+  const startLine = warm.window.startLine;
+  const endLine = Math.min(warm.window.endLine, visibleCount);
+  if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine)) return false;
+  if (startLine < 1 || endLine < startLine || endLine > visibleCount) return false;
+  if (range.startLine !== startLine) return false;
+  const lines = sliceVisLines(content, startLine - 1, endLine);
+  if (lines.length !== endLine - startLine + 1) return false;
+  if (range.bytes.byteLength !== lines.length * SNAPSHOT_LINEAGE_BYTES_PER_LINE) return false;
+  try {
+    const records = decodeSnapshotLineageRange(range.bytes, 1, lines.length);
+    if (records.length !== lines.length) return false;
+    const seen = new Set<string>();
+    for (let offset = 0; offset < lines.length; offset++) {
+      const record = records[offset]!;
+      if (lineDigestsU32(lines[offset]!).canonHash !== record.canonHash) return false;
+      const anchor = record.anchor;
+      if (!HASH_RE.test(anchor) || retiredHashes.has(anchor) || seen.has(anchor)) return false;
+      seen.add(anchor);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function readStatSnapshot(
   io: HashSnapshotIO | undefined,
   path: string,
@@ -273,6 +325,40 @@ async function readStatSnapshot(
   retiredHashes: ReadonlySet<string>,
   warm?: StatWarmWindow,
 ): Promise<string[] | undefined> {
+  // Ref: https://github.com/Rianico/dsh-better-edit/issues/407 — range-only validation; full anchors still assemble for FileView.hashes.
+  if (warm !== undefined && io?.statSnapshotRange !== undefined) {
+    const visibleCount = warm.lineCount;
+    const startLine = warm.window.startLine;
+    const endLine = Math.min(warm.window.endLine, visibleCount);
+    if (startLine < 1 || endLine < startLine) return undefined;
+    let range: SnapshotRange | undefined;
+    try {
+      range = await io.statSnapshotRange(path, statKey, startLine, endLine);
+    } catch (error) {
+      console.error("Failed to read the stat-identity snapshot range:", error);
+      return undefined;
+    }
+    if (range === undefined) return undefined;
+    if (!validateWarmStatRange(range, content, warm, retiredHashes)) return undefined;
+    if (io.statSnapshot === undefined) return undefined;
+    let view: LoadedSnapshotView | undefined;
+    try {
+      view = await io.statSnapshot(path, statKey);
+    } catch (error) {
+      console.error("Failed to read the stat-identity snapshot:", error);
+      return undefined;
+    }
+    if (view === undefined) return undefined;
+    if (view.lineCount !== range.lineCount || view.snapshotHash !== range.snapshotHash) {
+      return undefined;
+    }
+    try {
+      const anchors = view.anchors();
+      return anchors.length === view.lineCount ? anchors : undefined;
+    } catch {
+      return undefined;
+    }
+  }
   if (io?.statSnapshot === undefined) return undefined;
   let view: LoadedSnapshotView | undefined;
   try {

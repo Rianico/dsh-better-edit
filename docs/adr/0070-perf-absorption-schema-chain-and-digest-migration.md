@@ -5,10 +5,11 @@ Date: 2026-12-30
 ## Status
 
 Accepted (plan record for the 2026-12-30 perf absorption, spec #402 / ticket #403); **v14
-implemented** (2026-12-30, #405 — `HASH_STORE_VERSION = 14`) and **v15 implemented**
-(2026-12-30, #406 — `HASH_STORE_VERSION = 15`, served mirror). The plan record was filed in
-T0/#403, where `HASH_STORE_VERSION` stayed 13; v16 (CoW lineage) remains future, a separate
-generation per decision 1. The decisions here bind the Phase 2–4 implementations
+implemented** (2026-12-30, #405 — `HASH_STORE_VERSION = 14`), **v15 implemented**
+(2026-12-30, #406 — `HASH_STORE_VERSION = 15`, served mirror) and **v16 implemented**
+(2026-12-30, #407 — `HASH_STORE_VERSION = 16`, chunked lineage). The plan record was filed in
+T0/#403, where `HASH_STORE_VERSION` stayed 13; v16 (CoW lineage) is the final schema in the
+chain — no v17 is planned. The decisions here bind the Phase 2–4 implementations
 (#441, #458b/c, #460, #446, ADR-0043, #464a/b, #465).
 
 Refines [ADR-0062](0062-versioned-store-files.md) (one generation file per
@@ -112,10 +113,10 @@ Three downstream-only conflicts sit in the same seam:
 
 - It does not bump `HASH_STORE_VERSION` in T0/#403 (`HASH_STORE_VERSION` stays 13 there), does not
   add any v14/v15/v16 table in T0, and does not move the upstream cursor (`0b1934c`).
-- It does not land v16 (`lineage_chunks`, `lineage_mode`): it stays a future separate generation
-  (see Implementation status).
-- It does not decide `#465`'s cache/ABA design beyond its schema slot; that stays in its own
-  ticket.
+- It does not add a v17 generation: v16 is the final schema in the chain (see Implementation
+  status).
+- It does not decide `#465`'s cache/ABA design beyond its schema slot; that landed with v16 in
+  #407 (see Implementation status).
 
 ## Implementation status (2026-12-30, #405)
 
@@ -206,3 +207,54 @@ Phase 3's read/served state (T3) landed alone as **v15**: `HASH_STORE_VERSION` m
 - Tests: `test/core/store-v15-migration.test.ts`, `test/core/served-mirror.test.ts`,
   `test/core/sparse-lease-grant.test.ts`, `test/core/read-warm-window.test.ts`, and the dense-pin
   and schema-pin updates across the existing suites. v16 remains future.
+
+## Implementation status (2026-12-30, #407)
+
+Phase 4's CoW lineage (T4) landed alone as **v16**: `HASH_STORE_VERSION` moved 15 → 16; v16 is
+the final schema in the chain (no v17 planned).
+
+- **Schema and chunk format:** `lineage_chunks (chunk_hash BLOB PRIMARY KEY, data BLOB NOT NULL)`
+  stores the same 16-byte packed records as v14 in 1024-line chunks (`SNAPSHOT_LINEAGE_CHUNK_LINES`);
+  a chunk key is 8 bytes — dual-seed XXH32 (seed 0 then seed `0x9e3779b1`, little-endian).
+  `file_snapshots.lineage` holds the manifest (8 bytes per chunk, concatenated keys) under
+  `lineage_mode = 'chunked'`; a legacy row keeps its packed v14 blob with `lineage_mode IS NULL`.
+- **Counter and caches:** `snapshot_chunk_bytes` (`id = 1`, `bytes`, `generation`) is maintained by
+  three `lineage_chunks` triggers (INSERT, DELETE, UPDATE) that re-price bytes and bump
+  `generation`; readiness re-creates missing or stale triggers and reconciles out-of-band
+  `INSERT OR REPLACE` drift against `SUM(length(data))`, bumping the generation when bytes were
+  re-priced. Two bounded per-database caches sit on top: validated chunks stamped with a generation
+  and an assembled-lineage cache keyed on `generation:lineCount:manifestHex`. ABA and rollback
+  discipline: a transaction rollback clears caches and stamps, a generation decrease resets the
+  high-water mark and forgets stamps, and a healed in-transaction chunk's stamp stays null until the
+  generation proves the transaction committed.
+- **Writes:** new snapshots persist chunked manifests; a dirty-chunk write rewrites only the changed
+  chunks and reuses unchanged predecessor chunks from the prior snapshot's manifest. A colliding or
+  corrupt own-hash row heals with DELETE then INSERT (never `INSERT OR REPLACE`), a self-consistent
+  stored row with different bytes throws, and `persistLineageChunks` rolls back its owned
+  transaction and clears the chunk cache on failure.
+- **Migration:** `migrateLineageToChunked` runs inside `migrateForward`'s `BEGIN IMMEDIATE` after
+  `migrateLineageToPackedColumns` and before the served-mirror steps. It is transactional and
+  idempotent (re-run issues zero writes); valid packed rows convert to chunked manifests, while
+  invalid legacy rows are skipped fail-closed and left packed and readable with `lineage_mode IS
+NULL`. Copy-forward leaves the v15 source untouched (ADR-0062); a stale chunked mode beside a
+  NULL lineage is cleared first so a downgraded-stamp store reconverts.
+- **Read seam and range fetch:** every read (`lineageFor`, snapshot views, stat views, anchor words,
+  positions, entries, mirror dense bindings, legacy mirror conversion) resolves through one
+  mode-aware resolver, `resolveSnapshotLineageBytes`; `resolveSnapshotLineageRangeBytes` backs the
+  store range seams `snapshotRangeFor`/`statSnapshotRangeFor`, which fetch only the chunks
+  overlapping the requested line range. Windowed warm validation compares the window's canon and
+  anchor records from those range bytes, but `FileView.hashes` still requires full anchor assembly
+  for the whole file — a documented deviation from a wholly range-local read contract, kept because
+  the hash array is a full-file response.
+- **Maintenance:** vacuum prices chunked rows at manifest bytes plus deduplicated chunk bytes (each
+  shared chunk counted once), reclaims unreferenced chunks after eviction, and computes
+  `pinnedBytes` post-eviction including chunks still shared with pinned survivors; a malformed
+  manifest is priced manifest-only with a notice and defers reclaim, and a missing chunk row is
+  priced as zero actual bytes. The janitor's `danglingSnapshots` family keeps the mode-aware SQL
+  predicate plus JS chunk-presence validation (`danglingChunklessSnapshotIds`) for chunked rows with
+  missing or corrupt chunks, reports reclaimed chunk bytes on the notice, and never exposes
+  `lineage_chunks` to the batched DELETE path.
+- Tests: `test/core/store-v16-migration.test.ts`, `test/core/snapshot-lineage-chunked.test.ts`,
+  `test/core/chunk-maintenance-407.test.ts`, `test/core/chunk-range-read-407.test.ts`, and the
+  schema/dangling pin updates in `test/core/lease-expiry-389.test.ts`,
+  `test/arch/ledger-links.test.ts`, and `test/core/janitor-lifecycle-392.test.ts`.

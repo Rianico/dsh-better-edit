@@ -27,7 +27,7 @@ import { hashStorePath } from "../../src/store-tenancy.js";
 import { splitLines } from "../../src/utils.js";
 import { withTempDir } from "../support/fixtures.js";
 import { packedLineageBlob } from "../support/packed-lineage.js";
-import { decodeSnapshotLineage } from "../../src/snapshot-lineage.js";
+import { decodeSnapshotLineage, resolveSnapshotLineageBytes } from "../../src/snapshot-lineage.js";
 
 const PATH = "/snapshot-epoch-221/a.ts";
 const SESSION = "session-221";
@@ -120,11 +120,20 @@ function materializeRewritten(store: InternalHashStore): number {
   const row = rawQuery(
     (db) =>
       db
-        .prepare("SELECT lineage FROM file_snapshots WHERE path = ? AND snapshot_hash = ?")
-        .get(PATH, snapshotHashFor(REWRITTEN)) as { lineage: Uint8Array | null } | undefined,
+        .prepare(
+          "SELECT lineage, lineage_mode, line_count FROM file_snapshots " +
+            "WHERE path = ? AND snapshot_hash = ?",
+        )
+        .get(PATH, snapshotHashFor(REWRITTEN)) as
+        | { lineage: Uint8Array | null; lineage_mode: string | null; line_count: number }
+        | undefined,
   );
   expect(row?.lineage).toBeDefined();
-  const entries = decodeSnapshotLineage(row!.lineage);
+  const resolved = rawQuery((db) =>
+    resolveSnapshotLineageBytes(db, row!.lineage_mode, row!.lineage, row!.line_count),
+  );
+  expect(resolved).not.toBeNull();
+  const entries = decodeSnapshotLineage(resolved!);
   expect(entries).toHaveLength(2);
   return entries[0]!.lineId;
 }

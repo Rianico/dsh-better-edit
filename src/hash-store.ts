@@ -58,6 +58,7 @@ import {
   type LineageRow,
   type LineageStore,
   type MaterializedSnapshot,
+  type SnapshotRange,
 } from "./snapshot-store/lineage-store.js";
 import {
   isCurrentSnapshotEpoch,
@@ -66,11 +67,15 @@ import {
 } from "./snapshot-store/epoch.js";
 import { ensureSnapshotCommittedBytesCounter } from "./snapshot-store/committed-bytes.js";
 export { SNAPSHOT_COMMITTED_BYTES_TABLE } from "./snapshot-store/committed-bytes.js";
+import { ensureSnapshotChunkBytesCounter } from "./snapshot-store/chunk-bytes.js";
 import {
+  clearValidatedLineageChunkCache,
   decodeSnapshotLineageAnchors,
+  migrateLineageToChunked,
   migrateLineageToPackedColumns,
+  reclaimUnreferencedLineageChunks,
+  resolveSnapshotLineageBytes,
   snapshotLineageDedupedMirrorEquals,
-  validateSnapshotLineageBlob,
   type LoadedSnapshotView,
 } from "./snapshot-lineage.js";
 import {
@@ -293,6 +298,20 @@ export interface HashStore {
   getSnapshot(path: string, content: string, deleteCorrupt?: boolean): string[] | undefined;
   getSnapshotView(path: string, content: string): LoadedSnapshotView | undefined;
   statSnapshotFor(path: string, statKey: string): LoadedSnapshotView | undefined;
+  /** Packed lineage bytes for one snapshot's inclusive line range, fetching only overlapping chunks. */
+  snapshotRangeFor(
+    path: string,
+    snapshotHash: string,
+    startLine: number,
+    endLine: number,
+  ): SnapshotRange | undefined;
+  /** Same range seam for the newest current-epoch snapshot stamped with `statKey`. */
+  statSnapshotRangeFor(
+    path: string,
+    statKey: string,
+    startLine: number,
+    endLine: number,
+  ): SnapshotRange | undefined;
   /**
    * Materialize the v7 snapshot family for a path. `content` is REQUIRED: the legacy `snapshots`
    * shell is a v6 shell and is never written by v7, so a contentless write has nothing to store.
@@ -392,6 +411,7 @@ interface MirrorSnapshotBindingRow {
   snapshot_hash: string;
   line_count: number;
   lineage: Uint8Array | null;
+  lineage_mode: string | null;
 }
 
 export interface ServedPersistence {
@@ -974,6 +994,7 @@ interface MirrorBindingCandidate {
   snapshot_hash: string;
   line_count: number;
   lineage: Uint8Array | null;
+  lineage_mode: string | null;
 }
 
 /**
@@ -1011,7 +1032,7 @@ function migrateLegacyServedMirrors(db: DatabaseSync): void {
         .all()
         .some((column) => (column as { name: string }).name === "lineage")
         ? db.prepare(
-            "SELECT snapshot_id, snapshot_hash, line_count, lineage FROM file_snapshots " +
+            "SELECT snapshot_id, snapshot_hash, line_count, lineage, lineage_mode FROM file_snapshots " +
               "WHERE path = ? AND committed = 1 AND snapshot_hash LIKE ? " +
               "ORDER BY created_at DESC, snapshot_id DESC",
           )
@@ -1028,7 +1049,12 @@ function migrateLegacyServedMirrors(db: DatabaseSync): void {
           ) as unknown as MirrorBindingCandidate[];
           for (const candidate of candidates) {
             if (candidate.line_count !== parsed.length) continue;
-            const bytes = validateSnapshotLineageBlob(candidate.lineage, candidate.line_count);
+            const bytes = resolveSnapshotLineageBytes(
+              db,
+              candidate.lineage_mode,
+              candidate.lineage,
+              candidate.line_count,
+            );
             if (bytes === null) continue;
             if (!snapshotLineageDedupedMirrorEquals(bytes, parsed)) continue;
             denseUpdate.run(
@@ -1080,7 +1106,20 @@ function migrateForward(db: DatabaseSync, storePath: string): void {
     db.exec("BEGIN IMMEDIATE");
     migrationOpen = true;
     assertNotNewer(storedVersion(db), storePath);
+    // Ref: docs/adr/0070-perf-absorption-schema-chain-and-digest-migration.md — a downgraded stamp can carry a chunked mode beside a NULL lineage while a legacy line_lineage family is present; clear the stale mode so the packed then chunked steps reconvert the row instead of validating packed bytes as a manifest.
+    if (
+      (
+        db.prepare("SELECT name FROM pragma_table_info('file_snapshots')").all() as {
+          name: string;
+        }[]
+      ).some((column) => column.name === "lineage_mode")
+    ) {
+      db.exec(
+        "UPDATE file_snapshots SET lineage_mode = NULL WHERE lineage IS NULL AND lineage_mode IS NOT NULL",
+      );
+    }
     migrateLineageToPackedColumns(db);
+    migrateLineageToChunked(db);
     ensureServedMetaV15Shape(db);
     copyServedShellIntoMeta(db);
     migrateLegacyServedMirrors(db);
@@ -1097,6 +1136,7 @@ function migrateForward(db: DatabaseSync, storePath: string): void {
       } catch (rollbackError) {
         emitPluginNotice(format(rollbackError));
       }
+      clearValidatedLineageChunkCache(db);
     }
     throw error;
   }
@@ -1141,6 +1181,7 @@ function sweepForeignAnchorGeneration(db: DatabaseSync): void {
     db.prepare(`DELETE FROM file_snapshots WHERE ${foreignSnapshots.sql}`).run(
       ...foreignSnapshots.params,
     );
+    reclaimUnreferencedLineageChunks(db);
     db.prepare(`DELETE FROM served_leases WHERE ${foreignLeases.sql}`).run(...foreignLeases.params);
     db.prepare("DELETE FROM served_session_meta").run();
     invalidateServedMirrorCache(db);
@@ -1160,6 +1201,7 @@ function sweepForeignAnchorGeneration(db: DatabaseSync): void {
       } catch (rollbackError) {
         emitPluginNotice(format(rollbackError));
       }
+      clearValidatedLineageChunkCache(db);
     }
     throw error;
   }
@@ -1181,6 +1223,7 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
   if (stored !== HASH_STORE_VERSION) migrateForward(db, storePath);
   sweepForeignAnchorGeneration(db);
   ensureSnapshotCommittedBytesCounter(db);
+  ensureSnapshotChunkBytesCounter(db);
   const allStmt = db.prepare(
     "SELECT path FROM file_undo UNION SELECT path FROM file_snapshots UNION SELECT path FROM line_id_counters UNION SELECT file_path FROM served_leases UNION SELECT file_path AS path FROM served_session_meta",
   );
@@ -1242,7 +1285,7 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
     "DELETE FROM served_leases WHERE session_id = ? AND file_path = ?",
   );
   const servedSnapshotBindingStmt = db.prepare(
-    "SELECT snapshot_id, path, snapshot_hash, line_count, lineage FROM file_snapshots " +
+    "SELECT snapshot_id, path, snapshot_hash, line_count, lineage, lineage_mode FROM file_snapshots " +
       "WHERE path = ? AND snapshot_hash = ? AND committed = 1 AND snapshot_hash LIKE ? LIMIT 1",
   );
   const servedMetaReportedUpsertStmt = db.prepare(
@@ -1715,7 +1758,12 @@ function makeDomainStore(
           invalidated: false,
         };
       }
-      const bytes = validateSnapshotLineageBlob(binding.lineage, binding.line_count);
+      const bytes = resolveSnapshotLineageBytes(
+        db,
+        binding.lineage_mode,
+        binding.lineage,
+        binding.line_count,
+      );
       if (bytes === null) return repairDetachedDenseMirror(sessionKey, path, updatedAt);
       const anchors = decodeSnapshotLineageAnchors(bytes);
       if (anchors.length !== binding.line_count) {
@@ -1806,7 +1854,12 @@ function makeDomainStore(
     ) {
       return null;
     }
-    const bytes = validateSnapshotLineageBlob(binding.lineage, binding.line_count);
+    const bytes = resolveSnapshotLineageBytes(
+      db,
+      binding.lineage_mode,
+      binding.lineage,
+      binding.line_count,
+    );
     if (bytes === null) return null;
     if (!snapshotLineageDedupedMirrorEquals(bytes, values)) return null;
     return { snapshotId: binding.snapshot_id, snapshotHash: binding.snapshot_hash };
@@ -1888,6 +1941,12 @@ function makeDomainStore(
     },
     statSnapshotFor(path, statKey) {
       return lineageStore.statSnapshotFor(path, statKey);
+    },
+    snapshotRangeFor(path, snapshotHash, startLine, endLine) {
+      return lineageStore.snapshotRangeFor(path, snapshotHash, startLine, endLine);
+    },
+    statSnapshotRangeFor(path, statKey, startLine, endLine) {
+      return lineageStore.statSnapshotRangeFor(path, statKey, startLine, endLine);
     },
     snapshotViewFor(path, snapshotHash) {
       return lineageStore.snapshotViewFor(path, snapshotHash);

@@ -358,7 +358,7 @@ describe("lineage-store — adopt refreshes anchors, never identity", () => {
     );
   });
 
-  it("identical adopt writes nothing (compare-then-update)", () => {
+  it("identical adopt writes nothing and a changed anchor writes one chunk plus the row", () => {
     const { db, lineage } = open();
     const content = "alpha\nbeta";
     lineage.commitSnapshot({ path: "/c.ts", content, hashes: ["AAAA", "AAAB"] });
@@ -367,7 +367,7 @@ describe("lineage-store — adopt refreshes anchors, never identity", () => {
     lineage.commitSnapshot({ path: "/c.ts", content, hashes: ["AAAA", "AAAB"] });
     expect(changes() - before).toBe(0);
     lineage.commitSnapshot({ path: "/c.ts", content, hashes: ["AAAA", "BBBB"] });
-    expect(changes() - before).toBe(1);
+    expect(changes() - before).toBe(2);
   });
 
   it("adopt with emptied lineage repairs it instead of silently no-oping", () => {

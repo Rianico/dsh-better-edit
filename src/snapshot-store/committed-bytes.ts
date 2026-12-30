@@ -3,9 +3,12 @@
  *
  * Why: vacuum's under-budget fast path reads one row instead of listing every committed
  * snapshot, and triggers keep that total exact for every writer path — including raw SQL from
- * another connection. It prices packed `length(lineage)` bytes, the same figure vacuum prices.
- * Leaf module: hash-store and snapshot-store both import it, and it imports neither, so the
- * shared constant and installer cannot create a dependency cycle.
+ * another connection. Pricing is lineage-mode-aware: chunked rows price their manifest bytes
+ * (`COALESCE(length(lineage), 0)`, zero for an empty manifest) and legacy rows price packed
+ * `length(lineage)` bytes with the per-line fallback. Leaf module: hash-store and snapshot-store
+ * both import it, and it imports neither, so the shared constant and installer cannot create a
+ * dependency cycle.
+ * Ref: docs/adr/0070-perf-absorption-schema-chain-and-digest-migration.md
  */
 import type { DatabaseSync } from "node:sqlite";
 import { SNAPSHOT_LINEAGE_BYTES_PER_LINE } from "../snapshot-lineage.js";
@@ -16,10 +19,12 @@ export const SNAPSHOT_COMMITTED_BYTES_TABLE = "snapshot_committed_bytes";
 export function snapshotCommittedBytesPriceSql(prefix = ""): string {
   const lineage = `${prefix}lineage`;
   const lineCount = `${prefix}line_count`;
+  const lineageMode = `${prefix}lineage_mode`;
   return (
     `CASE WHEN ${prefix}committed = 1 THEN ` +
-    `CASE WHEN length(${lineage}) > 0 THEN length(${lineage}) ` +
-    `ELSE ${SNAPSHOT_LINEAGE_BYTES_PER_LINE} * MAX(1, ${lineCount}) END ` +
+    `CASE WHEN ${lineageMode} = 'chunked' THEN COALESCE(length(${lineage}), 0) ` +
+    `ELSE CASE WHEN length(${lineage}) > 0 THEN length(${lineage}) ` +
+    `ELSE ${SNAPSHOT_LINEAGE_BYTES_PER_LINE} * MAX(1, ${lineCount}) END END ` +
     `ELSE 0 END`
   );
 }
@@ -58,7 +63,7 @@ const SNAPSHOT_COMMITTED_BYTES_TRIGGERS: readonly SnapshotCommittedBytesTrigger[
     name: "trg_snapshot_committed_bytes_update",
     sql:
       "CREATE TRIGGER trg_snapshot_committed_bytes_update " +
-      "AFTER UPDATE OF committed, lineage ON file_snapshots BEGIN " +
+      "AFTER UPDATE OF committed, lineage, lineage_mode ON file_snapshots BEGIN " +
       "UPDATE snapshot_committed_bytes SET bytes = bytes - " +
       `(${snapshotCommittedBytesPriceSql("OLD.")}) + ` +
       `(${snapshotCommittedBytesPriceSql("NEW.")}) ` +

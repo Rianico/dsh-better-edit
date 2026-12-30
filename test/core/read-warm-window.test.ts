@@ -2,7 +2,10 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { HASH_RE, initHasher, lineDigestsU32 } from "../../src/hashline/hash-assign.js";
 import { lineHashes, type HashSnapshotIO } from "../../src/hashline/hash.js";
-import type { LoadedSnapshotView } from "../../src/snapshot-lineage.js";
+import {
+  resolveSnapshotLineageBytes,
+  type LoadedSnapshotView,
+} from "../../src/snapshot-lineage.js";
 import { snapshotHashFor } from "../../src/snapshot-store/lineage-store.js";
 import { RAW_RETAIN_MAX_BYTES, decodeTextPassCounts } from "../../src/text-decode.js";
 import { sliceVisLines, splitLines, visLines, visibleLineCount } from "../../src/utils.js";
@@ -275,16 +278,28 @@ describe("stat-hit warm window reads (#463a)", () => {
     try {
       const row = raw
         .prepare(
-          "SELECT snapshot_id, lineage FROM file_snapshots WHERE path = ? AND stat_key = ? " +
-            "ORDER BY snapshot_id DESC LIMIT 1",
+          "SELECT snapshot_id, lineage, lineage_mode, line_count FROM file_snapshots " +
+            "WHERE path = ? AND stat_key = ? ORDER BY snapshot_id DESC LIMIT 1",
         )
-        .get(path, statKey) as { snapshot_id: number; lineage: Uint8Array };
-      const bytes = Uint8Array.from(row.lineage);
+        .get(path, statKey) as {
+        snapshot_id: number;
+        lineage: Uint8Array;
+        lineage_mode: string | null;
+        line_count: number;
+      };
+      const resolved = resolveSnapshotLineageBytes(
+        raw,
+        row.lineage_mode,
+        row.lineage,
+        row.line_count,
+      );
+      if (resolved === null) throw new Error("tamperSnapshotCanon: unreadable snapshot lineage");
+      const bytes = Uint8Array.from(resolved);
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       const offset = (lineNumber - 1) * 16 + 4;
       view.setUint32(offset, (view.getUint32(offset, true) ^ 0xffffffff) >>> 0, true);
       raw
-        .prepare("UPDATE file_snapshots SET lineage = ? WHERE snapshot_id = ?")
+        .prepare("UPDATE file_snapshots SET lineage = ?, lineage_mode = NULL WHERE snapshot_id = ?")
         .run(bytes, row.snapshot_id);
     } finally {
       raw.close();

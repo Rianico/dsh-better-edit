@@ -14,20 +14,24 @@ import { vacuumSnapshots } from "../../src/snapshot-store/vacuum.js";
 import { leaseSourceFrom } from "../../src/lease-source.js";
 import type { HashStore } from "../../src/hash-store.js";
 import { packedLineageBlob } from "../support/packed-lineage.js";
+import { chunkPackedLineageBytes } from "../../src/snapshot-lineage.js";
 import {
   LEASE_ACTIVE_TTL_MS,
   LEASE_RETIRED_GRACE_MS,
   activeLeaseCutoff,
+  danglingChunklessSnapshotIds,
   danglingLeaseDeletionPredicate,
   danglingSnapshotDeletionPredicate,
   expiredActiveLeaseDeletionPredicate,
   foreignGenerationLeaseDeletionPredicate,
   foreignGenerationSnapshotDeletionPredicate,
+  isDanglingSnapshotLineageRow,
   isExpiredActiveLease,
   isForeignGenerationSnapshotHash,
   isRetiredPastGraceLease,
   retiredGraceCutoff,
   retiredPastGraceLeaseDeletionPredicate,
+  type SqlDeletionPredicate,
 } from "../../src/lease-expiry.js";
 
 beforeAll(async () => {
@@ -87,6 +91,85 @@ function insertSnapshot(
   return Number(info.lastInsertRowid);
 }
 
+function insertChunkedSnapshot(
+  db: DatabaseSync,
+  path: string,
+  snapshotHash: string,
+  options: {
+    lineage: Uint8Array | null;
+    lineCount: number;
+    chunks?: readonly { hash: Uint8Array; data: Uint8Array }[];
+  },
+): number {
+  for (const chunk of options.chunks ?? []) {
+    db.prepare("INSERT OR IGNORE INTO lineage_chunks (chunk_hash, data) VALUES (?, ?)").run(
+      chunk.hash,
+      chunk.data,
+    );
+  }
+  const info = db
+    .prepare(
+      "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed, lineage, lineage_mode) " +
+        "VALUES (?, ?, ?, ?, 1, ?, 'chunked')",
+    )
+    .run(path, snapshotHash, options.lineCount, 1, options.lineage);
+  return Number(info.lastInsertRowid);
+}
+
+function packedTwoLines(): Uint8Array {
+  return packedLineageBlob(["AAAA", "AA01"], [1, 2], [0, 0], null);
+}
+
+/**
+ * Complete literal DELETE statements for every `lease-expiry` deletion predicate this file
+ * exercises. A table name is a SQL identifier (SQLite has no bind parameter for one), so each
+ * statement is a literal in this allowlist and the caller selects by key — no predicate fragment
+ * is ever interpolated into SQL. The pinned `where` text keeps the predicate output asserted.
+ */
+const DELETION_SQL = {
+  expiredActiveLease: {
+    where: "retired_at IS NULL AND updated_at < ?",
+    sql: "DELETE FROM served_leases WHERE retired_at IS NULL AND updated_at < ?",
+  },
+  retiredPastGraceLease: {
+    where: "retired_at IS NOT NULL AND retired_at < ?",
+    sql: "DELETE FROM served_leases WHERE retired_at IS NOT NULL AND retired_at < ?",
+  },
+  foreignGenerationLease: {
+    where: "served_snapshot_hash NOT LIKE ?",
+    sql: "DELETE FROM served_leases WHERE served_snapshot_hash NOT LIKE ?",
+  },
+  foreignGenerationSnapshot: {
+    where: "snapshot_hash NOT LIKE ?",
+    sql: "DELETE FROM file_snapshots WHERE snapshot_hash NOT LIKE ?",
+  },
+  danglingLease: {
+    where:
+      "NOT EXISTS (SELECT 1 FROM file_snapshots fs WHERE fs.path = served_leases.file_path AND fs.snapshot_hash = served_leases.served_snapshot_hash)",
+    sql:
+      "DELETE FROM served_leases WHERE NOT EXISTS (SELECT 1 FROM file_snapshots fs " +
+      "WHERE fs.path = served_leases.file_path AND fs.snapshot_hash = served_leases.served_snapshot_hash)",
+  },
+  danglingSnapshot: {
+    where:
+      "line_count > 0 AND (lineage IS NULL OR CASE WHEN lineage_mode = ? THEN length(lineage) != CAST((line_count + ?) / ? AS INTEGER) * ? ELSE length(lineage) != line_count * ? END)",
+    sql:
+      "DELETE FROM file_snapshots WHERE line_count > 0 AND (lineage IS NULL OR CASE WHEN lineage_mode = ? " +
+      "THEN length(lineage) != CAST((line_count + ?) / ? AS INTEGER) * ? ELSE length(lineage) != line_count * ? END)",
+  },
+} as const;
+
+type DeletionSql = (typeof DELETION_SQL)[keyof typeof DELETION_SQL];
+
+function deleteByPredicate(
+  db: DatabaseSync,
+  expected: DeletionSql,
+  predicate: SqlDeletionPredicate,
+): void {
+  expect(predicate.sql).toBe(expected.where);
+  db.prepare(expected.sql).run(...predicate.params);
+}
+
 describe("lease-expiry owner (#389)", () => {
   it("the active cutoff is the 7-day TTL and the retired grace is 1 hour", () => {
     expect(LEASE_ACTIVE_TTL_MS).toBe(7 * 24 * 60 * 60 * 1000);
@@ -136,9 +219,9 @@ describe("lease-expiry deletion predicates (#389)", () => {
     insertLease(db, "keep-fresh", current, NOW, null);
 
     const expired = expiredActiveLeaseDeletionPredicate(NOW);
-    db.prepare(`DELETE FROM served_leases WHERE ${expired.sql}`).run(...expired.params);
+    deleteByPredicate(db, DELETION_SQL.expiredActiveLease, expired);
     const retired = retiredPastGraceLeaseDeletionPredicate(NOW);
-    db.prepare(`DELETE FROM served_leases WHERE ${retired.sql}`).run(...retired.params);
+    deleteByPredicate(db, DELETION_SQL.retiredPastGraceLease, retired);
 
     expect(
       rows(db, "SELECT anchor FROM served_leases ORDER BY anchor").map((r) => r.anchor),
@@ -154,9 +237,9 @@ describe("lease-expiry deletion predicates (#389)", () => {
     insertSnapshot(db, "/drop.ts", "0:0:abc", 1, true);
 
     const lease = foreignGenerationLeaseDeletionPredicate();
-    db.prepare(`DELETE FROM served_leases WHERE ${lease.sql}`).run(...lease.params);
+    deleteByPredicate(db, DELETION_SQL.foreignGenerationLease, lease);
     const snap = foreignGenerationSnapshotDeletionPredicate();
-    db.prepare(`DELETE FROM file_snapshots WHERE ${snap.sql}`).run(...snap.params);
+    deleteByPredicate(db, DELETION_SQL.foreignGenerationSnapshot, snap);
 
     expect(rows(db, "SELECT anchor FROM served_leases").map((r) => r.anchor)).toEqual(["keep"]);
     expect(rows(db, "SELECT path FROM file_snapshots").map((r) => r.path)).toEqual(["/keep.ts"]);
@@ -172,15 +255,92 @@ describe("lease-expiry deletion predicates (#389)", () => {
     insertLease(db, "dangling", `${snapshotEpochPrefix()}missing`, NOW, null, "/kept.ts");
 
     const lease = danglingLeaseDeletionPredicate();
-    db.prepare(`DELETE FROM served_leases WHERE ${lease.sql}`).run(...lease.params);
+    deleteByPredicate(db, DELETION_SQL.danglingLease, lease);
     const snap = danglingSnapshotDeletionPredicate();
-    db.prepare(`DELETE FROM file_snapshots WHERE ${snap.sql}`).run(...snap.params);
+    deleteByPredicate(db, DELETION_SQL.danglingSnapshot, snap);
 
     expect(rows(db, "SELECT anchor FROM served_leases").map((r) => r.anchor)).toEqual(["kept"]);
     expect(rows(db, "SELECT path FROM file_snapshots ORDER BY path").map((r) => r.path)).toEqual([
       "/empty.ts",
       "/kept.ts",
     ]);
+  });
+
+  it("dangling snapshot predicate is mode-aware: healthy chunked rows and zero-line rows are kept, malformed chunked rows dropped", () => {
+    const { db } = open();
+    const { manifest, chunks } = chunkPackedLineageBytes(packedTwoLines());
+    insertChunkedSnapshot(db, "/chunked-ok.ts", `${snapshotEpochPrefix()}ok1`, {
+      lineage: manifest,
+      lineCount: 2,
+      chunks,
+    });
+    insertChunkedSnapshot(db, "/chunked-bad.ts", `${snapshotEpochPrefix()}bad1`, {
+      lineage: new Uint8Array(7),
+      lineCount: 2,
+    });
+    insertChunkedSnapshot(db, "/chunked-null.ts", `${snapshotEpochPrefix()}null1`, {
+      lineage: null,
+      lineCount: 2,
+    });
+    insertChunkedSnapshot(db, "/chunked-zero.ts", `${snapshotEpochPrefix()}zero1`, {
+      lineage: new Uint8Array(0),
+      lineCount: 0,
+    });
+    insertSnapshot(db, "/legacy-ok.ts", `${snapshotEpochPrefix()}leg1`, 2, true);
+
+    const snap = danglingSnapshotDeletionPredicate();
+    deleteByPredicate(db, DELETION_SQL.danglingSnapshot, snap);
+
+    expect(rows(db, "SELECT path FROM file_snapshots ORDER BY path").map((r) => r.path)).toEqual([
+      "/chunked-ok.ts",
+      "/chunked-zero.ts",
+      "/legacy-ok.ts",
+    ]);
+  });
+
+  it("chunk presence validation flags chunked rows with missing or corrupt chunks fail-closed", () => {
+    const { db } = open();
+    const { manifest, chunks } = chunkPackedLineageBytes(packedTwoLines());
+    const healthyId = insertChunkedSnapshot(db, "/chunk-healthy.ts", "h1", {
+      lineage: manifest,
+      lineCount: 2,
+      chunks,
+    });
+    const missingPacked = chunkPackedLineageBytes(
+      packedLineageBlob(["AAAA", "AA01"], [3, 4], [0, 0], null),
+    );
+    const missingId = insertChunkedSnapshot(db, "/chunk-missing.ts", "h2", {
+      lineage: missingPacked.manifest,
+      lineCount: 2,
+    });
+    const corruptPacked = chunkPackedLineageBytes(
+      packedLineageBlob(["AAAA", "AA01"], [5, 6], [0, 0], null),
+    );
+    const corruptId = insertChunkedSnapshot(db, "/chunk-corrupt.ts", "h3", {
+      lineage: corruptPacked.manifest,
+      lineCount: 2,
+      chunks: corruptPacked.chunks.map((chunk) => ({
+        hash: chunk.hash,
+        data: chunk.data.map((byte, index) => (index === 6 ? byte ^ 0xff : byte)),
+      })),
+    });
+
+    const dangling = danglingChunklessSnapshotIds(db, 10);
+    expect(dangling).not.toContain(healthyId);
+    expect(dangling).toEqual(expect.arrayContaining([missingId, corruptId]));
+    expect(
+      isDanglingSnapshotLineageRow({ line_count: 0, lineage: null, lineage_mode: "chunked" }),
+    ).toBe(false);
+    expect(
+      isDanglingSnapshotLineageRow({ line_count: 2, lineage: manifest, lineage_mode: "chunked" }),
+    ).toBe(false);
+    expect(
+      isDanglingSnapshotLineageRow({
+        line_count: 2,
+        lineage: new Uint8Array(7),
+        lineage_mode: "chunked",
+      }),
+    ).toBe(true);
   });
 });
 
