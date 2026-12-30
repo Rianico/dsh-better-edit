@@ -1,0 +1,113 @@
+# ADR-0070 — Perf-absorption schema chain and packed-lineage migration
+
+Date: 2026-12-30
+
+## Status
+
+Accepted (plan record for the 2026-12-30 perf absorption, spec #402 / ticket #403). No schema
+version bump lands in this ticket: `HASH_STORE_VERSION` stays 13 until Phase 2. The decisions here
+bind the Phase 2–4 implementations (#441, #458b/c, #460, #446, ADR-0043, #464a/b, #465).
+
+Refines [ADR-0062](0062-versioned-store-files.md) (one generation file per
+`HASH_STORE_VERSION`, copy-forward adoption, no in-place cross-name migration) and
+[ADR-0068](0068-retention-runs-only-on-fresh-snapshot-commits.md) (retention trigger). Relates to
+[ADR-0016](0016-store-version-flap-guard.md) (fail-closed newer store), the `line_lineage` DDL in
+`src/snapshot-store/lineage-store.ts` (`ensureLineageTables`), and the janitor's
+`danglingSnapshots` family in `src/lease-expiry.ts` / `src/store-janitor.ts`.
+
+Related: `src/constants.ts` (`HASH_STORE_VERSION`), `src/hash-store.ts` (`ensureSchema`,
+`migrateForward`, `buildStore`, `sweepForeignAnchorGeneration`), `src/snapshot-store/lineage-store.ts`,
+`src/snapshot-store/vacuum.ts`, `src/lease-expiry.ts`, `src/store-janitor.ts`.
+
+## Context
+
+Downstream v13 has one atomic, un-stepped `migrateForward(db, storePath)` that stamps the version
+after copying the served shell into `served_session_meta`. Three upstream perf commits add schema
+work that must be sequenced against it:
+
+- `#441` (`55e3c1c`) replaces row-per-line `line_lineage` with packed lineage records (line id,
+  canon u32, raw u32 with the high bit marking an absent raw digest, and 4 ASCII anchor bytes).
+  Downstream's `line_lineage` stores `canon_hash` / `raw_hash` as decimal `TEXT` (the `xxh32`
+  spellings), so v13 → v14 must parse those columns into uint32.
+- `#464a/b` (`c00d9c0`) adds a compact served mirror (`mirror_mode`).
+- `#465` (`e67d26d`) adds copy-on-write `lineage_chunks` with a manifest and `lineage_mode`.
+
+Three downstream-only conflicts sit in the same seam:
+
+1. `ensureSchema` calls `ensureV7Tables` → `ensureLineageTables` **before** `migrateForward`, so the
+   legacy `line_lineage` DDL runs unconditionally. Once v14 retires that table, every reopen would
+   recreate an empty legacy table beside the packed storage.
+2. `src/lease-expiry.ts:danglingSnapshotDeletionPredicate` is a downstream-only janitor predicate
+   that queries `line_lineage` directly; it has no upstream counterpart and must change with the
+   storage it inspects (`src/store-janitor.ts` consumes it as the `danglingSnapshots` family).
+3. `sweepForeignAnchorGeneration` (`src/hash-store.ts`), `src/snapshot-store/vacuum.ts` (lineage
+   delete/pricing), and the lineage tests (`lineage-store`, `lineage-raw-hash-migration`,
+   `checksum-miss-lineage-alignment`) name `line_lineage` directly.
+
+## Decision
+
+1. **Schema chain: v14 → v15 → v16 when released separately; one guarded `13 → 14` bump if one
+   release carries all three.** Under ADR-0062 each landed release gets one generation file:
+   - **v14 (Phase 2 storage foundation):** packed lineage (`#441`), fused digests and zero-copy
+     lineage (`#458b/c`), `LoadedSnapshotView`/splice digests/sparse occupancy (`#460`), the
+     trigger-maintained committed-byte counter and O(1) vacuum fast path (`#446`), ADR-0043's
+     `file_snapshots.stat_key` column + `idx_snapshots_path_stat` index, and `#464c` undo
+     word-membership.
+   - **v15 (Phase 3 read/served state):** compact served mirror (`#464a/b`, `mirror_mode`) with
+     `outline_folds` preserved.
+   - **v16 (Phase 4 CoW lineage):** `lineage_chunks`, manifest, `file_snapshots.lineage_mode`,
+     `snapshot_chunk_bytes` generation triggers.
+     If all three land in one release, they collapse into a single `13 → 14` bump whose internal
+     sub-steps are guarded independently (table/column existence, mode value), so a store already
+     carrying an intermediate shape still migrates without pointless generation churn or lost
+     rollback slots. Every data step is idempotent: re-running it after a partial or repeated open
+     changes nothing, and no step assumes the previous step ran in a different transaction.
+2. **Decimal `TEXT` → packed uint32 migration fails closed.** Every non-null `canon_hash` /
+   `raw_hash` is validated as a canonical decimal uint32 (`0..4294967295`) before conversion; a
+   malformed, out-of-range, or otherwise undecodable value aborts the whole migration inside its
+   `BEGIN IMMEDIATE` unit, rolls the transaction back, and surfaces as a corruption-class failure so
+   the existing open path quarantines/rebuilds the store. The migration never coerces a bad digest
+   to `0`, never truncates modulo `2^32`, and never drops the row silently. The packed record's
+   layout is: `line_id` u32, `canon` u32, `raw` u32 (high bit set = raw absent), and the 4 ASCII
+   anchor bytes; `anchor` remains validated against `HASH_RE`.
+3. **`line_lineage` DDL ordering is fixed, not patched around.** `ensureSchema` may create only the
+   DDL a pre-migration store needs to be read; the legacy `line_lineage` `CREATE TABLE` is gated so
+   it never runs when the stored stamp is ≥14 (or moves into the pre-v14 migration path), and the
+   packed/chunk lineage tables are created for the target version before their data copy. Child
+   lineage tables are always ensured after `file_snapshots`, and target-only columns (including
+   `outline_folds`) stay column-guarded. After a successful v14 copy the legacy `line_lineage` table
+   is removed or retained only as an inert pre-v14 artifact per the ticket's migration decision;
+   reopening a migrated store must leave no newly created empty legacy table.
+4. **`danglingSnapshotDeletionPredicate` is replaced with storage-native predicates.** For v14 the
+   predicate detects `file_snapshots` rows with `line_count > 0` whose packed lineage payload is
+   absent or fails packed decoding; for v16 it adds the chunk-aware form (manifest/chunk presence
+   and validity). The `danglingSnapshots` janitor family name and its SQL-predicate seam in
+   `src/lease-expiry.ts` stay, so `src/store-janitor.ts` keeps one deletion contract. The predicate
+   never queries `line_lineage` after v14. `sweepForeignAnchorGeneration`,
+   `src/snapshot-store/vacuum.ts` (delete and byte pricing), and the three lineage tests move in the
+   same ticket that moves the rows.
+5. **`migrateForward` stays the sole stamp writer.** Steps run inside its `BEGIN IMMEDIATE` beside
+   the `assertNotNewer` re-check and stamp write; `ensureSchema` runs first and must be safe for both
+   the stored and target versions. Each bump updates the pinned assertions in
+   `docs/divergence-from-upstream.md` (schema row), `test/arch/ledger-links.test.ts`,
+   `test/core/janitor-lifecycle-392.test.ts`, and the store migration/adoption/flap tests, and adds
+   v13 → v14 copy-forward, rollback (v14 file left byte-identical), and corrupt-digest refusal tests.
+
+## Consequences
+
+- Separate releases retain one rollback slot per schema generation under ADR-0062; a combined
+  release still has one clean generation bump with guarded replayable sub-steps.
+- A corrupt v13 digest cannot silently become a different anchor identity: the store quarantines
+  and rebuilds rather than serving coerced lineage.
+- The janitor, foreign-generation sweep, vacuum, and tests have one storage owner per version; no
+  caller reaches for a table whose shape changed underneath it.
+- Cost: the v14 migration must parse and validate every legacy digest row, and the corrupt-store
+  refusal can quarantine a store where a permissive parser would have opened with wrong anchors.
+  That is the intended fail-closed trade-off.
+
+## What this does not do
+
+- It does not bump `HASH_STORE_VERSION` in T0/#403 (`HASH_STORE_VERSION` stays 13), does not add
+  any v14/v15/v16 table now, and does not move the upstream cursor (`0b1934c`).
+- It does not decide `#464c`'s undo word-membership path or `#465`'s cache/ABA design beyond their
+  schema slots; those stay in their own tickets.

@@ -165,3 +165,26 @@ The benchmark drives verbatim reads end to end. Served and outline reads funnel 
 pages end to end — is covered by `test/tools/read-presentation-retention.test.ts`, which runs
 under `pnpm run verify` (no prior build: its child imports `src/` through tsx) and asserts a
 tighter 1.5× retention bound per mode.
+
+## Runtime baseline (separate check)
+
+`runtime.mjs` measures the runtime hot paths rather than model-side token counts or retained heap:
+warm served read, a 100-line edit on a 1200-line file, pairing (one changed line in a 20k-line
+corpus, default vs `trim: false`), pure line hashing (20k lines), and a snapshot vacuum pass
+evicting 16 of 56 seeded versions. Each run isolates `HOME`/`DSH_HOME` under a temp directory and
+reports wall-clock samples/medians, process RSS, SQLite page bytes and store file bytes. It needs a
+prior build because it imports `lib/`:
+
+```sh
+pnpm run build
+pnpm run benchmark:runtime [-- --out result.json]
+# BENCH_ITERATIONS=7 overrides the default 5 timed samples
+```
+
+The baseline captured for the 2026-12-30 perf absorption (spec #402 / ticket #403) is
+`benchmark/baselines/55711340-darwin-arm64-node26.json`. **How it was captured:** `55711340` was
+extracted with `git archive 55711340` into a temp directory, this script was copied in, `pnpm run
+build` built `lib/` from that commit's source, and `node benchmark/runtime.mjs --out ...` ran on
+macOS arm64 with Node 26.14.0 (the baseline commit has the same source as the T0 branch parent
+`355e7149`, which only adds `docs/absorption-plan.md`). Timings are single-host measurements; treat
+the JSON as a before/after reference for the same machine, not an absolute budget.

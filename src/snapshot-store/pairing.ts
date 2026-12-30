@@ -19,6 +19,11 @@ export interface AnchorPin {
 
 export interface PairingOptions {
   scanBudget?: number;
+  /**
+   * Zip the provably forced unique common prefix/suffix before the engine (default
+   * `true`). `false` is the differential reference to the pre-trim full scan.
+   */
+  trim?: boolean;
 }
 
 interface LcsAlignment {
@@ -36,6 +41,43 @@ const MAXIMAL_PAIRING_CAP = 2;
 /** Dynamic scan budget: `MAX(100000, 4 * (prevLines + currLines))` (spec §5.1/§5.2). */
 export function pairingScanBudget(prevCount: number, currCount: number): number {
   return Math.max(MIN_SCAN_BUDGET, BUDGET_LINES_FACTOR * (prevCount + currCount));
+}
+
+/**
+ * The unchanged common boundary runs whose pairs are forced: each canon is unique in
+ * both whole snapshots, so every maximum alignment must pair it positionally.
+ *
+ * Ref: docs/adr/0071-pairing-skips-forced-unchanged-boundary.md
+ */
+function forcedBoundaryRun(
+  prevLines: LineDescriptor[],
+  currLines: LineDescriptor[],
+): { prefix: number; suffix: number } {
+  const limit = Math.min(prevLines.length, currLines.length);
+  if (limit === 0) return { prefix: 0, suffix: 0 };
+  const prevCounts = new Map<string, number>();
+  for (const line of prevLines) {
+    prevCounts.set(line.canonHash, (prevCounts.get(line.canonHash) ?? 0) + 1);
+  }
+  const currCounts = new Map<string, number>();
+  for (const line of currLines) {
+    currCounts.set(line.canonHash, (currCounts.get(line.canonHash) ?? 0) + 1);
+  }
+  let prefix = 0;
+  while (prefix < limit) {
+    const canonHash = prevLines[prefix]!.canonHash;
+    if (canonHash !== currLines[prefix]!.canonHash) break;
+    if (prevCounts.get(canonHash) !== 1 || currCounts.get(canonHash) !== 1) break;
+    prefix++;
+  }
+  let suffix = 0;
+  while (suffix < limit - prefix) {
+    const canonHash = prevLines[prevLines.length - 1 - suffix]!.canonHash;
+    if (canonHash !== currLines[currLines.length - 1 - suffix]!.canonHash) break;
+    if (prevCounts.get(canonHash) !== 1 || currCounts.get(canonHash) !== 1) break;
+    suffix++;
+  }
+  return { prefix, suffix };
 }
 
 /** First index whose value is `>= target` in an ascending array. */
@@ -417,7 +459,24 @@ export function pairSnapshots(
     }
   }
 
-  alignRecursive(1, prevLines.length, 1, currLines.length);
+  const boundaries =
+    options?.trim === false ? { prefix: 0, suffix: 0 } : forcedBoundaryRun(prevLines, currLines);
+  if (boundaries.prefix === 0 && boundaries.suffix === 0) {
+    alignRecursive(1, prevLines.length, 1, currLines.length);
+  } else {
+    // Ref: docs/adr/0071-pairing-skips-forced-unchanged-boundary.md
+    const fullLength = prevLines.length + currLines.length;
+    if (scanBudget >= fullLength) {
+      scanBudget -= fullLength;
+      for (let line = 1; line <= boundaries.prefix; line++) pairing.set(line, line);
+      const pEnd = prevLines.length - boundaries.suffix;
+      const cEnd = currLines.length - boundaries.suffix;
+      alignRecursive(boundaries.prefix + 1, pEnd, boundaries.prefix + 1, cEnd);
+      for (let offset = 1; offset <= boundaries.suffix; offset++) {
+        pairing.set(pEnd + offset, cEnd + offset);
+      }
+    }
+  }
   assertMonotonicPairing(pairing);
   return pairing;
 }

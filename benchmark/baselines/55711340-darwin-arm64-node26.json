@@ -1,0 +1,67 @@
+{
+  "meta": {
+    "node": "v26.14.0",
+    "platform": "darwin",
+    "arch": "arm64",
+    "iterations": 5,
+    "heapStoreVersion": 13
+  },
+  "scenarios": {
+    "warmRead": {
+      "lines": 1000,
+      "contentBytes": 34890,
+      "coldMs": 33.936,
+      "warmMsSamples": [20.812, 15.537, 14.002, 16.767, 13.563],
+      "warmMsMedian": 15.537,
+      "rssMiB": 56.8
+    },
+    "largeEdit": {
+      "fileLines": 1200,
+      "replacedLines": 100,
+      "editMsSamples": [87.471, 57.349, 48.022, 52.401, 51.423],
+      "editMsMedian": 52.401,
+      "rssMiB": 89.1
+    },
+    "pairing": {
+      "lines": 20000,
+      "changedLines": 1,
+      "defaultMsSamples": [30.503, 37.944, 24.398, 30.032, 33.715],
+      "defaultMsMedian": 30.503,
+      "trimOffMsSamples": [25.428, 24.605, 25.84, 19.118, 22.066],
+      "trimOffMsMedian": 24.605,
+      "identical": true,
+      "rssMiB": 258.6
+    },
+    "hashing": {
+      "lines": 20000,
+      "contentBytes": 648890,
+      "pureMsSamples": [12.103, 3.564, 3.528, 4.165, 4.433],
+      "pureMsMedian": 4.165,
+      "lineHashesMs": 7.318,
+      "rssMiB": 272.6
+    },
+    "vacuum": {
+      "paths": 4,
+      "versionsPerPath": 14,
+      "snapshotsSeeded": 56,
+      "evicted": 16,
+      "ms": 2.338,
+      "totalBytesAfter": 416000,
+      "pinnedBytes": 0,
+      "pageBytesBefore": 901120,
+      "pageBytesAfter": 901120,
+      "fileBytesBefore": 1067088,
+      "fileBytesAfter": 1322528,
+      "rssMiB": 273.1
+    }
+  },
+  "store": {
+    "path": "/var/folders/xc/3kv3plm91bs8vnt31q4zyb7c0000gn/T/dsh-better-edit-runtime-bench-zItVdK/.dsh/plugins/dsh-better-edit/runtime/workspace-28764733/hash-store-v13.sqlite",
+    "pageCount": 2381,
+    "pageSize": 4096,
+    "pageBytes": 9752576,
+    "mainBytes": 9703424,
+    "walBytes": 5475512,
+    "fileBytes": 15178936
+  }
+}
