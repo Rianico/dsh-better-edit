@@ -18,9 +18,9 @@ import {
 } from "../../src/snapshot-store/lineage-store.js";
 import { VACUUM_MAX_SNAPSHOTS_PER_PATH, vacuumSnapshots } from "../../src/snapshot-store/index.js";
 import { saveUndo, type UndoEntry } from "../../src/undo-edit.js";
-import { splitLines } from "../../src/utils.js";
 import { getWritableTempRoot } from "../support/fixtures.js";
 import { hashStorePath } from "../../src/store-tenancy.js";
+import { validAnchorsFor } from "../support/packed-lineage.js";
 
 const SESSION = "test-session-257";
 
@@ -103,7 +103,7 @@ function open(): { db: DatabaseSync; lineage: LineageStore } {
 }
 
 function hashesFor(content: string, tag: string): string[] {
-  return splitLines(content).map((_, index) => `${tag}${index}`);
+  return validAnchorsFor(content, tag);
 }
 
 function commit(lineage: LineageStore, path: string, content: string, tag: string): string[] {

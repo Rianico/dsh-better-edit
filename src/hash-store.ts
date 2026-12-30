@@ -60,6 +60,9 @@ import {
   type MaterializedSnapshot,
 } from "./snapshot-store/lineage-store.js";
 import { snapshotEpochKey } from "./snapshot-store/epoch.js";
+import { ensureSnapshotCommittedBytesCounter } from "./snapshot-store/committed-bytes.js";
+export { SNAPSHOT_COMMITTED_BYTES_TABLE } from "./snapshot-store/committed-bytes.js";
+import { migrateLineageToPackedColumns, type LoadedSnapshotView } from "./snapshot-lineage.js";
 import {
   foreignGenerationLeaseDeletionPredicate,
   foreignGenerationSnapshotDeletionPredicate,
@@ -265,6 +268,8 @@ export interface HashStore {
    * historical call shape and no longer changes this method.
    */
   getSnapshot(path: string, content: string, deleteCorrupt?: boolean): string[] | undefined;
+  getSnapshotView(path: string, content: string): LoadedSnapshotView | undefined;
+  statSnapshotFor(path: string, statKey: string): LoadedSnapshotView | undefined;
   /**
    * Materialize the v7 snapshot family for a path. `content` is REQUIRED: the legacy `snapshots`
    * shell is a v6 shell and is never written by v7, so a contentless write has nothing to store.
@@ -277,6 +282,7 @@ export interface HashStore {
     lineCount: number,
     hashes: string[],
     content?: string,
+    statKey?: string,
   ): void;
   /**
    * The newest committed lineage for a path, in line order — the evidence a checksum-miss read
@@ -763,6 +769,7 @@ function migrateForward(db: DatabaseSync, storePath: string): void {
     db.exec("BEGIN IMMEDIATE");
     migrationOpen = true;
     assertNotNewer(storedVersion(db), storePath);
+    migrateLineageToPackedColumns(db);
     copyServedShellIntoMeta(db);
     db.prepare(
       "INSERT INTO meta (key, value) VALUES ('version', ?) " +
@@ -821,9 +828,6 @@ function sweepForeignAnchorGeneration(db: DatabaseSync): void {
     db.prepare(`DELETE FROM file_snapshots WHERE ${foreignSnapshots.sql}`).run(
       ...foreignSnapshots.params,
     );
-    db.prepare(
-      "DELETE FROM line_lineage WHERE snapshot_id NOT IN (SELECT snapshot_id FROM file_snapshots)",
-    ).run();
     db.prepare(`DELETE FROM served_leases WHERE ${foreignLeases.sql}`).run(...foreignLeases.params);
     db.prepare("DELETE FROM served_session_meta").run();
     db.prepare(`DELETE FROM file_undo WHERE snapshot_hash IS NULL OR ${foreignSnapshots.sql}`).run(
@@ -862,6 +866,7 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
   }
   if (stored !== HASH_STORE_VERSION) migrateForward(db, storePath);
   sweepForeignAnchorGeneration(db);
+  ensureSnapshotCommittedBytesCounter(db);
   const allStmt = db.prepare(
     "SELECT path FROM file_undo UNION SELECT path FROM file_snapshots UNION SELECT path FROM line_id_counters UNION SELECT file_path FROM served_leases UNION SELECT file_path AS path FROM served_session_meta",
   );
@@ -1178,22 +1183,35 @@ function makeDomainStore(
     engine: "node:sqlite",
 
     getSnapshot(path, content) {
-      const lineage = lineageStore.lineageFor(path, snapshotHashFor(content));
-      if (
-        lineage.length === splitLines(content).length &&
-        lineage.every((row, index) => row.lineNumber === index + 1 && HASH_RE.test(row.anchor))
-      ) {
-        return lineage.map((row) => row.anchor);
-      }
-      return undefined;
+      const view = lineageStore.snapshotViewFor(path, snapshotHashFor(content));
+      if (view === undefined || view.lineCount !== splitLines(content).length) return undefined;
+      const anchors = view.anchors();
+      return anchors.every((anchor) => HASH_RE.test(anchor)) ? anchors : undefined;
     },
-    upsertSnapshot(path, _checksum, _lineCount, hashes, content) {
+    getSnapshotView(path, content) {
+      return lineageStore.snapshotViewFor(path, snapshotHashFor(content));
+    },
+    statSnapshotFor(path, statKey) {
+      return lineageStore.statSnapshotFor(path, statKey);
+    },
+    snapshotViewFor(path, snapshotHash) {
+      return lineageStore.snapshotViewFor(path, snapshotHash);
+    },
+    anchorWordsFor(path, snapshotHash) {
+      return lineageStore.anchorWordsFor(path, snapshotHash);
+    },
+    upsertSnapshot(path, _checksum, _lineCount, hashes, content, statKey) {
       if (content === undefined) {
         throw new Error(
           "upsertSnapshot requires content: the legacy snapshots shell is not written by v7",
         );
       }
-      const materialized = lineageStore.commitSnapshot({ path, content, hashes });
+      const materialized = lineageStore.commitSnapshot({
+        path,
+        content,
+        hashes,
+        ...(statKey === undefined ? {} : { statKey }),
+      });
       vacuumAfterMaterialization(path, materialized);
     },
     commitSnapshot(input) {
@@ -1923,7 +1941,8 @@ export async function upsertSnapshotFor(
   lineCount: number,
   hashes: string[],
   content?: string,
+  statKey?: string,
 ): Promise<void> {
   const store = await loadHashStore();
-  store.upsertSnapshot(path, checksum, lineCount, hashes, content);
+  store.upsertSnapshot(path, checksum, lineCount, hashes, content, statKey);
 }

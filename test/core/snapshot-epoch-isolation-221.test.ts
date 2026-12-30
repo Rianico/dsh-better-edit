@@ -24,14 +24,17 @@ import {
 import { canonDigest, rawDigest } from "../../src/hashline/hash-assign.js";
 import { snapshotHashFor } from "../../src/snapshot-store/lineage-store.js";
 import { hashStorePath } from "../../src/store-tenancy.js";
+import { splitLines } from "../../src/utils.js";
 import { withTempDir } from "../support/fixtures.js";
+import { packedLineageBlob } from "../support/packed-lineage.js";
+import { decodeSnapshotLineage } from "../../src/snapshot-lineage.js";
 
 const PATH = "/snapshot-epoch-221/a.ts";
 const SESSION = "session-221";
 const SERVED = 'value="a b"\nconst plain=1;\n';
 const REWRITTEN_LINE = 'value="ab"';
 const REWRITTEN = `${REWRITTEN_LINE}\nconst plain=1;\n`;
-const SERVED_LINES = SERVED.split("\n");
+const SERVED_LINES = splitLines(SERVED);
 const REWRITTEN_HASHES = ["CCCC", "DDDD"];
 const PLANTED_LINE_ID = 7;
 const PLANTED_ANCHOR = "AAAA";
@@ -72,33 +75,18 @@ function plantSnapshot(canonVersion: number): Planted {
   const now = Date.now();
   const raw = new DatabaseSync(hashStorePath());
   try {
-    const inserted = raw
+    const lineage = packedLineageBlob(
+      [PLANTED_ANCHOR, PLANTED_ANCHOR_2],
+      [PLANTED_LINE_ID, PLANTED_LINE_ID + 1],
+      [Number(canonDigest(REWRITTEN_LINE)), Number(canonDigest(SERVED_LINES[1]!))],
+      [Number(rawDigest(SERVED_LINES[0]!)), Number(rawDigest(SERVED_LINES[1]!))],
+    );
+    raw
       .prepare(
-        "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) " +
-          "VALUES (?, ?, ?, ?, 1)",
+        "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed, lineage) " +
+          "VALUES (?, ?, ?, ?, 1, ?)",
       )
-      .run(PATH, snapshotHash, SERVED_LINES.length, now);
-    const snapshotId = Number(inserted.lastInsertRowid);
-    const insertLine = raw.prepare(
-      "INSERT INTO line_lineage (snapshot_id, line_number, line_id, canon_hash, raw_hash, anchor) " +
-        "VALUES (?, ?, ?, ?, ?, ?)",
-    );
-    insertLine.run(
-      snapshotId,
-      1,
-      PLANTED_LINE_ID,
-      canonDigest(REWRITTEN_LINE),
-      rawDigest(SERVED_LINES[0]!),
-      PLANTED_ANCHOR,
-    );
-    insertLine.run(
-      snapshotId,
-      2,
-      PLANTED_LINE_ID + 1,
-      canonDigest(SERVED_LINES[1]!),
-      rawDigest(SERVED_LINES[1]!),
-      PLANTED_ANCHOR_2,
-    );
+      .run(PATH, snapshotHash, SERVED_LINES.length, now, lineage);
     raw
       .prepare(
         "INSERT INTO served_leases (session_id, file_path, anchor, line_id, canon_hash, " +
@@ -132,15 +120,13 @@ function materializeRewritten(store: InternalHashStore): number {
   const row = rawQuery(
     (db) =>
       db
-        .prepare(
-          "SELECT ll.line_id FROM file_snapshots fs " +
-            "JOIN line_lineage ll ON ll.snapshot_id = fs.snapshot_id " +
-            "WHERE fs.path = ? AND fs.snapshot_hash = ? AND ll.line_number = 1",
-        )
-        .get(PATH, snapshotHashFor(REWRITTEN)) as { line_id: number } | undefined,
+        .prepare("SELECT lineage FROM file_snapshots WHERE path = ? AND snapshot_hash = ?")
+        .get(PATH, snapshotHashFor(REWRITTEN)) as { lineage: Uint8Array | null } | undefined,
   );
-  expect(row).toBeDefined();
-  return row!.line_id;
+  expect(row?.lineage).toBeDefined();
+  const entries = decodeSnapshotLineage(row!.lineage);
+  expect(entries).toHaveLength(2);
+  return entries[0]!.lineId;
 }
 
 describe("issue #221 — prior-canon evidence is fenced at every reuse seam", () => {

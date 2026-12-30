@@ -4,9 +4,11 @@ Date: 2026-12-30
 
 ## Status
 
-Accepted (plan record for the 2026-12-30 perf absorption, spec #402 / ticket #403). No schema
-version bump lands in this ticket: `HASH_STORE_VERSION` stays 13 until Phase 2. The decisions here
-bind the Phase 2–4 implementations (#441, #458b/c, #460, #446, ADR-0043, #464a/b, #465).
+Accepted (plan record for the 2026-12-30 perf absorption, spec #402 / ticket #403); **v14
+implemented** (2026-12-30, #405 — `HASH_STORE_VERSION = 14`). The plan record was filed in T0/#403,
+where `HASH_STORE_VERSION` stayed 13; v15 (served mirror) and v16 (CoW lineage) remain future,
+separate generations per decision 1. The decisions here bind the Phase 2–4 implementations
+(#441, #458b/c, #460, #446, ADR-0043, #464a/b, #465).
 
 Refines [ADR-0062](0062-versioned-store-files.md) (one generation file per
 `HASH_STORE_VERSION`, copy-forward adoption, no in-place cross-name migration) and
@@ -107,7 +109,44 @@ Three downstream-only conflicts sit in the same seam:
 
 ## What this does not do
 
-- It does not bump `HASH_STORE_VERSION` in T0/#403 (`HASH_STORE_VERSION` stays 13), does not add
-  any v14/v15/v16 table now, and does not move the upstream cursor (`0b1934c`).
-- It does not decide `#464c`'s undo word-membership path or `#465`'s cache/ABA design beyond their
-  schema slots; those stay in their own tickets.
+- It does not bump `HASH_STORE_VERSION` in T0/#403 (`HASH_STORE_VERSION` stays 13 there), does not
+  add any v14/v15/v16 table in T0, and does not move the upstream cursor (`0b1934c`).
+- It does not land v15 (`mirror_mode`) or v16 (`lineage_chunks`, `lineage_mode`): both stay future,
+  separate generations (see Implementation status).
+- It does not decide `#465`'s cache/ABA design beyond its schema slot; that stays in its own
+  ticket.
+
+## Implementation status (2026-12-30, #405)
+
+Phase 2's storage foundation landed alone as **v14**: `HASH_STORE_VERSION` moved 13 → 14, and v15
+(served mirror) and v16 (CoW lineage) remain future, separate generations (decision 1).
+
+- **Schema objects:** `file_snapshots.lineage BLOB` holds one 16-byte record per line — `line_id`
+  u32, `canon` u32, `raw` u32 (the high bit of anchor byte 0 marks an absent raw digest), and the 4
+  ASCII anchor bytes validated against the production anchor alphabet. `file_snapshots.stat_key`
+  (`TEXT`) with `idx_snapshots_path_stat` carries ADR-0043 stat identity (upstream's ADR-0043; local
+  ADR-0043 is the rejection-serve record). `snapshot_committed_bytes` (`id = 1`) plus three
+  `file_snapshots` triggers (`insert`/`delete`/`update`) holds the committed-byte total, pricing
+  packed `length(lineage)` and falling back to `16 * max(1, line_count)` exactly as vacuum does.
+- **Retirements:** the `line_lineage` DDL is gone from `ensureSchema` (via `ensureLineageTables`),
+  so fresh and ≥14 reopens never recreate the legacy table; a successful v13 → v14 migration drops
+  it. `danglingSnapshotDeletionPredicate` now tests packed presence only:
+  `line_count > 0 AND (lineage IS NULL OR length(lineage) != line_count * 16)`.
+- **Migration (`migrateLineageToPackedColumns`, `src/snapshot-lineage.ts`):** runs inside
+  `migrateForward`'s `BEGIN IMMEDIATE` beside the stamp write; table/column-guarded, transactional,
+  and idempotent. It validates `line_id`, `line_count`, row order and anchor and converts canonical
+  decimal uint32 `TEXT` digests into packed uint32. It **fails closed**: any malformed,
+  out-of-range (> 4294967295), or non-canonical (leading zero, negative, non-string) digest aborts
+  the **whole** migration, rolls back, and surfaces as corruption so the open path quarantines and
+  rebuilds the store empty — the deliberate tightening of upstream's per-snapshot row quarantine
+  chosen in decision 2, because a coerced digest would silently change anchor identity.
+  Copy-forward leaves the v13 source byte-identical (ADR-0062); a later corrupt v14 open
+  quarantines and rebuilds.
+- **Consumers (same ticket):** `LoadedSnapshotView`/`loadedSnapshotViewFromBlob` row-bound
+  provenance, sparse open-addressed anchor occupancy (dense bitset promoted near saturation), fused
+  `lineDigestsU32`/`fillLineDigests` over the pure-JS ASCII XXH32 fast path, packed splice and
+  anchor-word helpers, the O(1) under-budget vacuum fast path with `protectSnapshotIds` and the pin
+  probe deferred until eviction is possible, undo membership via `anchorWordSetOf`/
+  `anchorWordOrNull`/`undoAnchorDelta`, and stat identity: `stat_key` is stamped only by
+  authoritative reads, a stat hit selects the row then re-validates every per-line canon, and any
+  mismatch or miss falls back to the content-hash path rather than serving stale anchors.

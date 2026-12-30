@@ -86,12 +86,10 @@ export function danglingLeaseDeletionPredicate(): SqlDeletionPredicate {
   };
 }
 
-/** `file_snapshots` rows with lines but no lineage — the family unusable on adopt. */
+/** `file_snapshots` rows whose packed lineage is absent or length-mismatched — unusable on adopt. */
 export function danglingSnapshotDeletionPredicate(): SqlDeletionPredicate {
   return {
-    sql:
-      "line_count > 0 AND NOT EXISTS (SELECT 1 FROM line_lineage ll " +
-      "WHERE ll.snapshot_id = file_snapshots.snapshot_id)",
+    sql: "line_count > 0 AND (lineage IS NULL OR length(lineage) != line_count * 16)",
     params: [],
   };
 }

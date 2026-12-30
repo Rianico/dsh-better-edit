@@ -181,7 +181,7 @@ describe("hash store open error handling", () => {
     const store = await loadHashStore();
     state.busyOnce = busyError("database is locked");
     expect(() => {
-      store.upsertSnapshot("/p.ts", "checksum", 1, ["AAA"], "a\n");
+      store.upsertSnapshot("/p.ts", "checksum", 1, ["AAAA"], "a\n");
     }).not.toThrow();
     expect(state.runCalls).toBeGreaterThan(1);
   });
@@ -194,7 +194,7 @@ describe("hash store open error handling", () => {
     state.persistentBusy = true;
     const callsBefore = state.runCalls;
     expect(() => {
-      store.upsertSnapshot("/p.ts", "checksum", 1, ["AAA"], "a\n");
+      store.upsertSnapshot("/p.ts", "checksum", 1, ["AAAA"], "a\n");
     }).toThrow(/locked/);
     expect(state.runCalls - callsBefore).toBe(4);
   });
@@ -207,7 +207,7 @@ describe("hash store open error handling", () => {
     };
     state.busyOnce = busyError("database is locked");
     expect(() => {
-      internal.commitSnapshot({ path: "/lin.ts", content: "a\n", hashes: ["AAA"] });
+      internal.commitSnapshot({ path: "/lin.ts", content: "a\n", hashes: ["AAAA"] });
     }).not.toThrow();
     expect(state.runCalls).toBeGreaterThan(1);
   });

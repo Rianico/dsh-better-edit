@@ -1,43 +1,40 @@
 /**
- * v7 identity substrate: the single owner of `file_snapshots`, `line_lineage`,
- * `line_id_counters` and the `served_leases` write path. Co-location is
- * deliberate: a snapshot, its lineage and the leases bound to it commit as one
- * unit, so a crash can never leave leases pointing at a snapshot that was
- * never recorded (or lineage without its snapshot row).
- *
- * Transaction semantics: `commitSnapshot` runs adopt-or-insert plus the lease
- * grant inside the store's single re-entrant transaction owner
- * (`snapshot-store/txn.ts`). Outermost it opens ONE `BEGIN IMMEDIATE`; nested it
- * joins the caller's unit, so a failure rolls the whole unit back and propagates.
+ * v14 identity substrate: the single owner of `file_snapshots`, its packed `lineage` column,
+ * `line_id_counters` and the `served_leases` write path. A snapshot, its packed lineage and the
+ * leases bound to it commit as one unit inside the store's re-entrant transaction owner
+ * (`snapshot-store/txn.ts`). Ref: docs/adr/0070-perf-absorption-schema-chain-and-digest-migration.md
  */
 import { DatabaseSync } from "node:sqlite";
-import { canonDigest, rawDigest, contentChecksum, HASH_RE } from "../hashline/hash-assign.js";
+import {
+  canonDigestU32,
+  contentChecksum,
+  fillLineDigests,
+  HASH_RE,
+} from "../hashline/hash-assign.js";
 import { snapshotEpochPrefix } from "./epoch.js";
 import { splitLines } from "../utils.js";
 import { withBusyRetry } from "../store-retry.js";
-import { pairLineage } from "./pairing.js";
+import { pairLineage, type LineageLine } from "./pairing.js";
 import { withTransaction } from "./txn.js";
 import { emitPluginNotice } from "../notice-channel.js";
 import { isExpiredActiveLease } from "../lease-expiry.js";
+import {
+  anchorWordOf,
+  decodeSnapshotLineage,
+  encodeCheckedSnapshotLineageColumns,
+  encodeAndBindCheckedSnapshotLineageColumns,
+  makeLoadedSnapshotViewFromRow,
+  snapshotLineageAnchorWords,
+  snapshotLineageAnchorsMatch,
+  validateSnapshotLineageBlob,
+  type DecodedSnapshotLineageLine,
+  type LoadedSnapshotView,
+} from "../snapshot-lineage.js";
 
-/**
- * The snapshot key `(path, snapshotHash)`: the current epoch's prefix plus the content checksum —
- * the same shape `snapshot-store`'s legacy `snapshots.checksum` row carries. The shape itself is
- * owned by `./epoch.js`, so the key and its two predicates can never drift apart.
- *
- * The epoch carries BOTH axes: a canon-only change misses the exact key (a plain cache miss for
- * raw anchors), while the stored canon evidence is fenced by the full epoch at every reuse seam
- * (ADR-0054).
- */
 export function snapshotHashFor(content: string): string {
   return snapshotEpochPrefix() + contentChecksum(content);
 }
 
-/**
- * A snapshot row whose lineage is missing or malformed. The adopt arm *diagnoses* with this
- * (CP2): an unusable family is discarded and re-materialized fresh, observably, instead of
- * throwing — a permanent throw is what pinned a path into a lease-less state.
- */
 export class LineageCorruptError extends Error {
   constructor(message: string) {
     super(message);
@@ -57,6 +54,8 @@ export interface CommitSnapshotInput {
   /** Anchors, parallel to splitLines(content). */
   hashes: string[];
   leases?: CommitLeases;
+  /** Observed file-version identity; stamped only by authoritative reads (ADR-0043). */
+  statKey?: string;
 }
 
 /**
@@ -87,68 +86,36 @@ export interface LeaseRow {
 }
 
 export interface LineageStore {
-  /**
-   * Create-or-adopt (path, snapshotHash) and grant leases in ONE BEGIN IMMEDIATE. `inserted` is true
-   * only when this call wrote the row — a fresh path, or a repair that discarded an unusable family
-   * first — and false when an already-committed usable row was adopted (ADR-0068).
-   */
   commitSnapshot(input: CommitSnapshotInput): MaterializedSnapshot;
   lineageFor(path: string, snapshotHash: string): LineageRow[];
-  /**
-   * The newest committed lineage for `path`, in line order — the evidence a checksum-miss alignment
-   * pairs drifted content against. `undefined` when the path has no committed snapshot, its lineage
-   * is empty, or the rows are unusable (non-contiguous numbering, an anchor outside the hash
-   * alphabet, or a repeated anchor): alignment then loses its evidence and the caller falls back to
-   * fresh allocation, never to damaged coordinates. READ-ONLY.
-   */
   latestLineageFor(path: string): LineageRow[] | undefined;
-  /**
-   * `line_id` -> current line number for `content` — the identity map the edit path resolves a
-   * leased line through (CP2-r1). Prefers the committed lineage of `content`; otherwise pairs the
-   * latest committed snapshot against `content` with the pairing engine, in memory. READ-ONLY: no
-   * snapshot row, no `served_leases` write, no retirement stamp — retirement belongs to
-   * materialization, never to resolution.
-   */
   positionsByIdentity(path: string, content: string): Map<number, number>;
+  /** The packed byte-backed view of one committed snapshot (zero re-decodes up the stack). */
+  snapshotViewFor(path: string, snapshotHash: string): LoadedSnapshotView | undefined;
+  /** The newest current-epoch snapshot stamped with an observed file stat identity (ADR-0043). */
+  statSnapshotFor(path: string, statKey: string): LoadedSnapshotView | undefined;
+  /** Restored anchors plus their packed anchor words, for word-membership undo checks (#464c). */
+  anchorWordsFor(
+    path: string,
+    snapshotHash: string,
+  ): { anchors: string[]; words: Set<number> } | undefined;
   leaseFor(sessionKey: string, path: string, anchor: string): LeaseRow | undefined;
-  /**
-   * Other files this session has served one anchor for, excluding `excludePath` (the file being
-   * edited) — the `(session_id, anchor)` lookup behind `E_FOREIGN_ANCHOR`. Failure-path only:
-   * the edit path calls it exactly when a boundary lease misses. READ-ONLY.
-   */
   leaseHomes(sessionKey: string, excludePath: string, anchor: string): string[];
-  /**
-   * The committed `file_snapshots.snapshot_id` for `(path, snapshotHash)`, or undefined when no
-   * such row exists. The vacuum trigger resolves its in-flight protection id through this, since
-   * the materialization path never learns the inserted id itself.
-   */
   snapshotIdFor(path: string, snapshotHash: string): number | undefined;
-  /** Delete a path's whole lineage family (snapshots, lineage, counters, leases). */
   deleteByPath(path: string): void;
 }
 
 interface SnapshotRow {
   snapshot_id: number;
+  path: string;
   snapshot_hash: string;
-}
-
-interface PrevLine {
-  lineNumber: number;
-  lineId: number;
-  canonHash: string;
-  rawHash?: string | undefined;
+  line_count: number;
+  lineage: Uint8Array | null;
+  stat_key: string | null;
 }
 
 interface CounterRow {
   next_id: number;
-}
-
-interface LineageRecord {
-  line_number: number;
-  line_id: number;
-  canon_hash: string;
-  raw_hash: string | null;
-  anchor: string;
 }
 
 interface LeaseRecord {
@@ -160,7 +127,7 @@ interface LeaseRecord {
   updated_at: number;
 }
 
-/** Canonical DDL for the four lineage-owned tables (IF NOT EXISTS, additive). */
+/** Canonical target DDL for the lineage-owned tables (IF NOT EXISTS, additive). */
 export function ensureLineageTables(db: DatabaseSync): void {
   db.exec(
     "CREATE TABLE IF NOT EXISTS file_snapshots (" +
@@ -170,37 +137,25 @@ export function ensureLineageTables(db: DatabaseSync): void {
       "line_count INTEGER NOT NULL, " +
       "created_at INTEGER NOT NULL, " +
       "committed INTEGER NOT NULL DEFAULT 1, " +
+      "lineage BLOB, " +
+      "stat_key TEXT, " +
       "UNIQUE (path, snapshot_hash)" +
       ")",
   );
   db.exec("CREATE INDEX IF NOT EXISTS idx_snapshots_created ON file_snapshots (created_at)");
+  const snapshotColumns = db.prepare("PRAGMA table_info(file_snapshots)").all() as {
+    name: string;
+  }[];
+  if (snapshotColumns.some((column) => column.name === "stat_key")) {
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS idx_snapshots_path_stat ON file_snapshots (path, stat_key)",
+    );
+  }
   db.exec(
     "CREATE TABLE IF NOT EXISTS line_id_counters (" +
       "path TEXT PRIMARY KEY, " +
       "next_id INTEGER NOT NULL" +
       ")",
-  );
-  db.exec(
-    "CREATE TABLE IF NOT EXISTS line_lineage (" +
-      "snapshot_id INTEGER NOT NULL, " +
-      "line_number INTEGER NOT NULL, " +
-      "line_id INTEGER NOT NULL, " +
-      "canon_hash TEXT NOT NULL, " +
-      "raw_hash TEXT, " +
-      "anchor TEXT NOT NULL, " +
-      "PRIMARY KEY (snapshot_id, line_number), " +
-      "FOREIGN KEY (snapshot_id) REFERENCES file_snapshots(snapshot_id) ON DELETE CASCADE" +
-      ")",
-  );
-  const lineageColumns = db
-    .prepare("SELECT name FROM pragma_table_info(?)")
-    .all("line_lineage") as { name: string }[];
-  if (!lineageColumns.some((column) => column.name === "raw_hash")) {
-    db.exec("ALTER TABLE line_lineage ADD COLUMN raw_hash TEXT");
-  }
-  db.exec(
-    "CREATE UNIQUE INDEX IF NOT EXISTS idx_lineage_snapshot_line_id " +
-      "ON line_lineage (snapshot_id, line_id)",
   );
   db.exec(
     "CREATE TABLE IF NOT EXISTS served_leases (" +
@@ -239,110 +194,111 @@ export function ensureLineageTables(db: DatabaseSync): void {
   );
 }
 
-/**
- * Adapter: the ONE pairing owner (`pairLineage` — the pin-bounded engine plus the homogeneous-run
- * carry) in the shape `commitSnapshot` needs. Returns the inherited `line_id` per current line, or
- * null for a fresh id. A current line the pairing left unpaired takes a fresh id, which is what
- * retires the identity of a line it could not prove moved — the fail-closed direction.
- *
- * WHY the same owner as the read path: a `line_id` and the anchor served for the same line must
- * never be decided by different rules, or one line keeps its anchor while its identity retires.
- */
-function pairLineIds(prev: PrevLine[], curLines: string[]): (number | null)[] {
+function pairLineIds(
+  prev: readonly DecodedSnapshotLineageLine[],
+  currCanons: Uint32Array,
+  currRaws: Uint32Array,
+): (number | null)[] {
   const prevById = new Map<number, number>();
-  for (const line of prev) prevById.set(line.lineNumber, line.lineId);
-  const pairing = pairLineage(
-    prev.map((line) => ({
+  const prevLines: LineageLine[] = prev.map((line) => {
+    prevById.set(line.lineNumber, line.lineId);
+    return {
       lineNumber: line.lineNumber,
       canonHash: line.canonHash,
-      rawHash: line.rawHash,
-    })),
-    curLines.map((line, index) => ({
-      lineNumber: index + 1,
-      canonHash: canonDigest(line),
-      rawHash: rawDigest(line),
-    })),
-  );
+      rawHash: line.rawHash ?? undefined,
+    };
+  });
+  const currLines: LineageLine[] = Array.from({ length: currCanons.length }, (_, index) => ({
+    lineNumber: index + 1,
+    canonHash: currCanons[index]!,
+    rawHash: currRaws[index]!,
+  }));
+  const pairing = pairLineage(prevLines, currLines);
   const prevByCurr = new Map<number, number>();
   for (const [prevLine, currLine] of pairing) prevByCurr.set(currLine, prevLine);
-  return curLines.map((_, index) => {
+  return Array.from({ length: currCanons.length }, (_, index) => {
     const prevLine = prevByCurr.get(index + 1);
     if (prevLine === undefined) return null;
     return prevById.get(prevLine) ?? null;
   });
 }
 
-/**
- * Classify a stored lineage family before adoption: it must be non-empty, match the hash count,
- * number rows contiguously from line 1, and carry decimal uint32 canon digests. The cache-hit
- * adopt path checks this shape only — the snapshot key already binds the content checksum —
- * and the fresh-insert path re-derives canons from the content.
- */
-function isStoredCanonDigest(value: string): boolean {
-  if (!/^\d+$/.test(value)) return false;
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed <= 0xffffffff;
-}
-
 function diagnoseUnusableLineage(
-  stored: readonly LineageRecord[],
+  row: SnapshotRow,
   lineCount: number,
   path: string,
 ): LineageCorruptError | undefined {
-  if (stored.length === 0) {
-    return new LineageCorruptError(`commitSnapshot(${path}): snapshot row has no lineage`);
-  }
-  if (stored.length !== lineCount) {
+  if (row.line_count !== lineCount) {
     return new LineageCorruptError(
-      `commitSnapshot(${path}): stored lineage has ${stored.length} rows for ${lineCount} lines`,
+      `commitSnapshot(${path}): stored lineage has ${row.line_count} lines for ${lineCount} lines`,
     );
   }
-  for (let index = 0; index < lineCount; index++) {
-    const row = stored[index];
-    if (row === undefined || row.line_number !== index + 1) {
-      return new LineageCorruptError(
-        `commitSnapshot(${path}): lineage row out of order at index ${index}`,
-      );
-    }
-    if (!isStoredCanonDigest(row.canon_hash)) {
-      return new LineageCorruptError(
-        `commitSnapshot(${path}): canon mismatch at line ${index + 1}: ` +
-          `stored ${row.canon_hash} is not a packed digest`,
-      );
-    }
+  if (validateSnapshotLineageBlob(row.lineage, row.line_count) === null) {
+    return new LineageCorruptError(
+      `commitSnapshot(${path}): snapshot row has invalid packed lineage`,
+    );
   }
   return undefined;
+}
+
+function rowView(row: SnapshotRow): LoadedSnapshotView | undefined {
+  return (
+    makeLoadedSnapshotViewFromRow({
+      path: row.path,
+      snapshotId: row.snapshot_id,
+      snapshotHash: row.snapshot_hash,
+      lineCount: row.line_count,
+      lineage: row.lineage,
+    }) ?? undefined
+  );
+}
+
+function sqlBlob(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  // SAFETY: every packed encoding allocates a plain ArrayBuffer-backed Uint8Array.
+  return bytes as Uint8Array<ArrayBuffer>;
+}
+
+function rowsOf(entries: readonly DecodedSnapshotLineageLine[]): LineageRow[] {
+  return entries.map((entry) => ({
+    lineNumber: entry.lineNumber,
+    lineId: entry.lineId,
+    canonHash: String(entry.canonHash),
+    rawHash: entry.rawHash === null ? undefined : String(entry.rawHash),
+    anchor: entry.anchor,
+  }));
 }
 
 export function createLineageStore(db: DatabaseSync): LineageStore {
   ensureLineageTables(db);
   const getSnapshotStmt = db.prepare(
-    "SELECT snapshot_id FROM file_snapshots WHERE path = ? AND snapshot_hash = ?",
+    "SELECT snapshot_id, path, snapshot_hash, line_count, lineage, stat_key " +
+      "FROM file_snapshots WHERE path = ? AND snapshot_hash = ?",
   );
   const latestSnapshotStmt = db.prepare(
-    "SELECT snapshot_id, snapshot_hash FROM file_snapshots WHERE path = ? AND snapshot_hash LIKE ? " +
+    "SELECT snapshot_id, path, snapshot_hash, line_count, lineage, stat_key " +
+      "FROM file_snapshots WHERE path = ? AND snapshot_hash LIKE ? " +
       "ORDER BY snapshot_id DESC LIMIT 1",
   );
-  const currentEpochLike = `${snapshotEpochPrefix()}%`;
-  const prevLineageStmt = db.prepare(
-    "SELECT line_number, line_id, canon_hash, raw_hash FROM line_lineage WHERE snapshot_id = ? ORDER BY line_number ASC",
+  const statSnapshotStmt = db.prepare(
+    "SELECT snapshot_id, path, snapshot_hash, line_count, lineage, stat_key " +
+      "FROM file_snapshots WHERE path = ? AND stat_key = ? AND committed = 1 " +
+      "AND snapshot_hash LIKE ? ORDER BY created_at DESC, snapshot_id DESC LIMIT 1",
   );
+  const currentEpochLike = `${snapshotEpochPrefix()}%`;
   const getCounterStmt = db.prepare("SELECT next_id FROM line_id_counters WHERE path = ?");
   const upsertCounterStmt = db.prepare(
     "INSERT INTO line_id_counters (path, next_id) VALUES (?, ?) " +
       "ON CONFLICT(path) DO UPDATE SET next_id = excluded.next_id",
   );
   const insertSnapshotStmt = db.prepare(
-    "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) " +
-      "VALUES (?, ?, ?, ?, 1)",
+    "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed, lineage, stat_key) " +
+      "VALUES (?, ?, ?, ?, 1, ?, ?)",
   );
-  const insertLineageStmt = db.prepare(
-    "INSERT INTO line_lineage (snapshot_id, line_number, line_id, canon_hash, raw_hash, anchor) " +
-      "VALUES (?, ?, ?, ?, ?, ?)",
+  const updateSnapshotLineageStmt = db.prepare(
+    "UPDATE file_snapshots SET lineage = ? WHERE snapshot_id = ?",
   );
-  const snapshotLineageStmt = db.prepare(
-    "SELECT line_number, line_id, canon_hash, raw_hash, anchor FROM line_lineage " +
-      "WHERE snapshot_id = ? ORDER BY line_number ASC",
+  const updateSnapshotStatKeyStmt = db.prepare(
+    "UPDATE file_snapshots SET stat_key = ? WHERE snapshot_id = ?",
   );
   const upsertLeaseStmt = db.prepare(
     "INSERT INTO served_leases (session_id, file_path, anchor, line_id, canon_hash, " +
@@ -360,41 +316,51 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
   const getLeaseHomesStmt = db.prepare(
     "SELECT file_path, updated_at, retired_at FROM served_leases WHERE session_id = ? AND anchor = ? AND file_path != ?",
   );
-  const updateLineageAnchorStmt = db.prepare(
-    "UPDATE line_lineage SET anchor = ? WHERE snapshot_id = ? AND line_number = ?",
+  const activeLeaseRowsStmt = db.prepare(
+    "SELECT rowid AS lease_rowid, line_id FROM served_leases WHERE file_path = ? AND retired_at IS NULL",
   );
-
-  const retireAbsentLeasesStmt = db.prepare(
-    "UPDATE served_leases SET retired_at = ? WHERE file_path = ? AND retired_at IS NULL " +
-      "AND line_id NOT IN (SELECT line_id FROM line_lineage WHERE snapshot_id = ?)",
-  );
+  const retireLeaseRowStmt = db.prepare("UPDATE served_leases SET retired_at = ? WHERE rowid = ?");
   const deleteSnapshotsByPathStmt = db.prepare("DELETE FROM file_snapshots WHERE path = ?");
-  const deleteLineageByPathStmt = db.prepare(
-    "DELETE FROM line_lineage WHERE snapshot_id IN (SELECT snapshot_id FROM file_snapshots WHERE path = ?)",
-  );
   const deleteCountersByPathStmt = db.prepare("DELETE FROM line_id_counters WHERE path = ?");
   const deleteLeasesByPathStmt = db.prepare("DELETE FROM served_leases WHERE file_path = ?");
-  const deleteLineageBySnapshotStmt = db.prepare("DELETE FROM line_lineage WHERE snapshot_id = ?");
   const deleteSnapshotByIdStmt = db.prepare("DELETE FROM file_snapshots WHERE snapshot_id = ?");
-  function retireAbsentLeases(snapshotId: number, path: string, now: number): void {
+
+  function retireAbsentLeases(
+    snapshotId: number,
+    path: string,
+    now: number,
+    lineIds: ReadonlySet<number>,
+  ): void {
+    // SAFETY: the SELECT list names these two columns; node:sqlite rows are untyped.
+    const rows = activeLeaseRowsStmt.all(path) as unknown as {
+      lease_rowid: number;
+      line_id: number;
+    }[];
+    const absent = rows.filter((row) => !lineIds.has(row.line_id));
+    if (absent.length === 0) return;
     withBusyRetry(() => {
-      retireAbsentLeasesStmt.run(now, path, snapshotId);
+      for (const row of absent) retireLeaseRowStmt.run(now, row.lease_rowid);
     });
+    void snapshotId;
   }
 
   function grantLeases(
-    snapshotId: number,
     snapshotHash: string,
     path: string,
     leases: CommitLeases,
     now: number,
+    anchors: readonly string[],
+    lineIds: ArrayLike<number>,
+    canonHashes: ArrayLike<number>,
   ): void {
-    // SAFETY: SELECT list (line_number, line_id, canon_hash, anchor) matches LineageRecord
-    const records = snapshotLineageStmt.all(snapshotId) as unknown as LineageRecord[];
     const byAnchor = new Map<string, { lineId: number; canonHash: string }>();
-    for (const record of records) {
-      if (!byAnchor.has(record.anchor)) {
-        byAnchor.set(record.anchor, { lineId: record.line_id, canonHash: record.canon_hash });
+    for (let index = 0; index < anchors.length; index++) {
+      const anchor = anchors[index]!;
+      if (!byAnchor.has(anchor)) {
+        byAnchor.set(anchor, {
+          lineId: lineIds[index]!,
+          canonHash: String(canonHashes[index]!),
+        });
       }
     }
     for (const row of leases.rows) {
@@ -416,33 +382,57 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
     }
   }
 
+  function latestEntries(path: string): DecodedSnapshotLineageLine[] {
+    const latest = latestSnapshotStmt.get(path, currentEpochLike) as SnapshotRow | undefined;
+    if (latest === undefined) return [];
+    if (validateSnapshotLineageBlob(latest.lineage, latest.line_count) === null) return [];
+    return decodeSnapshotLineage(latest.lineage);
+  }
+
   return {
     commitSnapshot(input) {
       const snapshotHash = snapshotHashFor(input.content);
       const now = Date.now();
       let committed: MaterializedSnapshot | undefined;
       withTransaction(db, () => {
-        const existing = getSnapshotStmt.get(input.path, snapshotHash) as
-          | { snapshot_id: number }
+        const existingRow = getSnapshotStmt.get(input.path, snapshotHash) as
+          | SnapshotRow
           | undefined;
         let snapshotId: number | undefined;
         let inserted = false;
-        if (existing !== undefined) {
-          // SAFETY: SELECT list matches LineageRecord field-for-field (same statement shape
-          const stored = snapshotLineageStmt.all(
-            existing.snapshot_id,
-          ) as unknown as LineageRecord[];
-          const unusable = diagnoseUnusableLineage(stored, input.hashes.length, input.path);
+        let anchors: readonly string[] = input.hashes;
+        let lineIds: number[] = [];
+        let canonHashes: number[] = [];
+        if (existingRow !== undefined) {
+          const unusable = diagnoseUnusableLineage(existingRow, input.hashes.length, input.path);
           if (unusable === undefined) {
-            const adoptedId = existing.snapshot_id;
-            snapshotId = adoptedId;
-            for (let index = 0; index < stored.length; index++) {
-              if (stored[index]!.anchor !== input.hashes[index]) {
-                withBusyRetry(() => {
-                  updateLineageAnchorStmt.run(input.hashes[index], adoptedId, index + 1);
-                });
-              }
+            snapshotId = existingRow.snapshot_id;
+            const storedBytes = existingRow.lineage as Uint8Array;
+            let blob = storedBytes;
+            if (!snapshotLineageAnchorsMatch(blob, input.hashes)) {
+              const records = decodeSnapshotLineage(blob);
+              const nextBlob = encodeCheckedSnapshotLineageColumns(
+                input.hashes,
+                records.map((record) => record.lineId),
+                records.map((record) => record.canonHash),
+                records.map((record) => record.rawHash),
+              );
+              const adoptedId = snapshotId;
+              withBusyRetry(() => {
+                updateSnapshotLineageStmt.run(sqlBlob(nextBlob), adoptedId);
+              });
+              blob = nextBlob;
             }
+            const statKey = input.statKey;
+            if (statKey !== undefined && existingRow.stat_key !== statKey) {
+              const adoptedId = snapshotId;
+              withBusyRetry(() => {
+                updateSnapshotStatKeyStmt.run(statKey, adoptedId);
+              });
+            }
+            const records = decodeSnapshotLineage(blob);
+            lineIds = records.map((record) => record.lineId);
+            canonHashes = records.map((record) => record.canonHash);
           } else {
             emitPluginNotice(
               `dsh-better-edit: repairing corrupt lineage for ${input.path} ` +
@@ -450,10 +440,7 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
                 `family and re-materialized it fresh; leases on discarded identities retire.`,
             );
             withBusyRetry(() => {
-              deleteLineageBySnapshotStmt.run(existing.snapshot_id);
-            });
-            withBusyRetry(() => {
-              deleteSnapshotByIdStmt.run(existing.snapshot_id);
+              deleteSnapshotByIdStmt.run(existingRow.snapshot_id);
             });
           }
         }
@@ -464,145 +451,129 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
               `commitSnapshot(${input.path}): ${input.hashes.length} hashes for ${lines.length} lines`,
             );
           }
-          const curCanons = lines.map((line) => canonDigest(line));
-          const latest = latestSnapshotStmt.get(input.path, currentEpochLike) as
-            | SnapshotRow
-            | undefined;
-          const prev: PrevLine[] = [];
-          if (latest !== undefined) {
-            // SAFETY: prevLineageStmt's SELECT list (line_number, line_id, canon_hash, raw_hash)
-            const stored = prevLineageStmt.all(latest.snapshot_id) as unknown as {
-              line_number: number;
-              line_id: number;
-              canon_hash: string;
-              raw_hash: string | null;
-            }[];
-            for (const row of stored) {
-              prev.push({
-                lineNumber: row.line_number,
-                lineId: row.line_id,
-                canonHash: row.canon_hash,
-                rawHash: row.raw_hash ?? undefined,
-              });
-            }
-          }
-          const inherited = pairLineIds(prev, lines);
+          const canonU32 = new Uint32Array(lines.length);
+          const rawU32 = new Uint32Array(lines.length);
+          fillLineDigests(lines, canonU32, rawU32);
+          const prev = latestEntries(input.path);
+          const inherited = pairLineIds(prev, canonU32, rawU32);
           const counter = getCounterStmt.get(input.path) as CounterRow | undefined;
           let fresh = counter === undefined ? 1 : counter.next_id;
           const freshCount = inherited.filter((id) => id === null).length;
           withBusyRetry(() => {
             upsertCounterStmt.run(input.path, fresh + freshCount);
           });
-          const info = withBusyRetry(() =>
-            insertSnapshotStmt.run(input.path, snapshotHash, lines.length, now),
-          );
-          const insertedId = Number(info.lastInsertRowid);
-          snapshotId = insertedId;
-          inserted = true;
+          lineIds = new Array<number>(lines.length);
           for (let index = 0; index < lines.length; index++) {
             let lineId = inherited[index];
-            if (lineId === null) {
+            if (lineId === null || lineId === undefined) {
               lineId = fresh;
               fresh += 1;
             }
-            withBusyRetry(() => {
-              insertLineageStmt.run(
-                insertedId,
-                index + 1,
-                lineId,
-                curCanons[index]!,
-                rawDigest(lines[index]!),
-                input.hashes[index]!,
-              );
-            });
+            lineIds[index] = lineId;
           }
+          canonHashes = Array.from(canonU32);
+          const bound = encodeAndBindCheckedSnapshotLineageColumns(
+            input.hashes,
+            lineIds,
+            canonU32,
+            rawU32,
+            (bytes) => {
+              const info = withBusyRetry(() =>
+                insertSnapshotStmt.run(
+                  input.path,
+                  snapshotHash,
+                  lines.length,
+                  now,
+                  sqlBlob(bytes),
+                  input.statKey ?? null,
+                ),
+              );
+              return { snapshotId: Number(info.lastInsertRowid), snapshotHash };
+            },
+          );
+          if (bound === null) throw new Error("commitSnapshot: insert did not bind lineage");
+          snapshotId = bound.snapshotId;
+          inserted = true;
         }
+        const lineIdSet = new Set(lineIds);
         if (input.leases !== undefined) {
-          grantLeases(snapshotId, snapshotHash, input.path, input.leases, now);
+          grantLeases(snapshotHash, input.path, input.leases, now, anchors, lineIds, canonHashes);
         }
-        retireAbsentLeases(snapshotId, input.path, now);
+        retireAbsentLeases(snapshotId, input.path, now, lineIdSet);
         committed = { snapshotId, inserted };
       });
       // SAFETY: withTransaction runs its callback exactly once and rethrows any failure (txn.ts).
       return committed!;
     },
 
-    lineageFor(path, snapshotHash) {
-      const existing = getSnapshotStmt.get(path, snapshotHash) as
-        | { snapshot_id: number }
-        | undefined;
-      if (existing === undefined) return [];
-      // SAFETY: SELECT list matches LineageRecord field-for-field (same statement as grantLeases).
-      return (snapshotLineageStmt.all(existing.snapshot_id) as unknown as LineageRecord[]).map(
-        (row) => ({
-          lineNumber: row.line_number,
-          lineId: row.line_id,
-          canonHash: row.canon_hash,
-          rawHash: row.raw_hash ?? undefined,
-          anchor: row.anchor,
-        }),
-      );
+    snapshotViewFor(path, snapshotHash) {
+      const row = getSnapshotStmt.get(path, snapshotHash) as SnapshotRow | undefined;
+      if (row === undefined) return undefined;
+      return rowView(row);
     },
+
+    statSnapshotFor(path, statKey) {
+      const row = statSnapshotStmt.get(path, statKey, currentEpochLike) as SnapshotRow | undefined;
+      if (row === undefined) return undefined;
+      return rowView(row);
+    },
+
+    anchorWordsFor(path, snapshotHash) {
+      const row = getSnapshotStmt.get(path, snapshotHash) as SnapshotRow | undefined;
+      if (row === undefined) return undefined;
+      const bytes = validateSnapshotLineageBlob(row.lineage, row.line_count);
+      if (bytes === null) return undefined;
+      const words = snapshotLineageAnchorWords(bytes);
+      if (words === null) return undefined;
+      const anchors = decodeSnapshotLineage(bytes).map((entry) => entry.anchor);
+      return { anchors, words };
+    },
+
+    lineageFor(path, snapshotHash) {
+      const row = getSnapshotStmt.get(path, snapshotHash) as SnapshotRow | undefined;
+      if (row === undefined) return [];
+      if (validateSnapshotLineageBlob(row.lineage, row.line_count) === null) return [];
+      return rowsOf(decodeSnapshotLineage(row.lineage));
+    },
+
     latestLineageFor(path) {
       const latest = latestSnapshotStmt.get(path, currentEpochLike) as SnapshotRow | undefined;
       if (latest === undefined) return undefined;
-      // SAFETY: SELECT list matches LineageRecord field-for-field (same statement as grantLeases).
-      const records = snapshotLineageStmt.all(latest.snapshot_id) as unknown as LineageRecord[];
+      if (validateSnapshotLineageBlob(latest.lineage, latest.line_count) === null) return undefined;
+      const records = decodeSnapshotLineage(latest.lineage);
       if (records.length === 0) return undefined;
-      const rows: LineageRow[] = [];
       const anchors = new Set<string>();
-      for (let index = 0; index < records.length; index++) {
-        const row = records[index]!;
-        if (row.line_number !== index + 1) return undefined;
-        if (!HASH_RE.test(row.anchor) || anchors.has(row.anchor)) return undefined;
-        anchors.add(row.anchor);
-        rows.push({
-          lineNumber: row.line_number,
-          lineId: row.line_id,
-          canonHash: row.canon_hash,
-          rawHash: row.raw_hash ?? undefined,
-          anchor: row.anchor,
-        });
+      for (const record of records) {
+        if (!HASH_RE.test(record.anchor) || anchors.has(record.anchor)) return undefined;
+        anchors.add(record.anchor);
       }
-      return rows;
+      return rowsOf(records);
     },
 
     positionsByIdentity(path, content) {
       const current = getSnapshotStmt.get(path, snapshotHashFor(content)) as
-        | { snapshot_id: number }
+        | SnapshotRow
         | undefined;
       if (current !== undefined) {
         const map = new Map<number, number>();
-        // SAFETY: SELECT list matches LineageRecord field-for-field (same statement as grantLeases).
-        const records = snapshotLineageStmt.all(current.snapshot_id) as unknown as LineageRecord[];
-        for (const row of records) {
-          map.set(row.line_id, row.line_number);
+        if (validateSnapshotLineageBlob(current.lineage, current.line_count) !== null) {
+          for (const row of decodeSnapshotLineage(current.lineage)) {
+            map.set(row.lineId, row.lineNumber);
+          }
         }
         return map;
       }
-      const latest = latestSnapshotStmt.get(path, currentEpochLike) as SnapshotRow | undefined;
-      if (latest === undefined) return new Map();
-      // SAFETY: prevLineageStmt's SELECT list (line_number, line_id, canon_hash, raw_hash) matches
-      const previous = (
-        prevLineageStmt.all(latest.snapshot_id) as unknown as {
-          line_number: number;
-          line_id: number;
-          canon_hash: string;
-          raw_hash: string | null;
-        }[]
-      ).map((row) => ({
-        lineNumber: row.line_number,
-        lineId: row.line_id,
-        canonHash: row.canon_hash,
-        rawHash: row.raw_hash ?? undefined,
-      }));
+      const previous = latestEntries(path);
       if (previous.length === 0) return new Map();
       const currentLines = splitLines(content);
-      const inherited = pairLineIds(previous, currentLines);
+      const canonU32 = new Uint32Array(currentLines.length);
+      const rawU32 = new Uint32Array(currentLines.length);
+      fillLineDigests(currentLines, canonU32, rawU32);
+      const inherited = pairLineIds(previous, canonU32, rawU32);
       const map = new Map<number, number>();
       for (let index = 0; index < currentLines.length; index++) {
         const lineId = inherited[index];
-        if (lineId !== null) map.set(lineId, index + 1);
+        if (lineId !== null && lineId !== undefined) map.set(lineId, index + 1);
       }
       return map;
     },
@@ -619,6 +590,7 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
         updatedAt: row.updated_at,
       };
     },
+
     leaseHomes(sessionKey, excludePath, anchor) {
       const rows = getLeaseHomesStmt.all(sessionKey, anchor, excludePath) as {
         file_path: string;
@@ -640,15 +612,14 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
         ),
       ];
     },
+
     snapshotIdFor(path, snapshotHash) {
       return (getSnapshotStmt.get(path, snapshotHash) as { snapshot_id: number } | undefined)
         ?.snapshot_id;
     },
+
     deleteByPath(path) {
       withTransaction(db, () => {
-        withBusyRetry(() => {
-          deleteLineageByPathStmt.run(path);
-        });
         withBusyRetry(() => {
           deleteSnapshotsByPathStmt.run(path);
         });
@@ -662,3 +633,5 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
     },
   };
 }
+
+export { canonDigestU32, anchorWordOf };

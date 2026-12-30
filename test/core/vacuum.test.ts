@@ -1,6 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { splitLines } from "../../src/utils.js";
 import { initHasher } from "../../src/hashline/hash-assign.js";
 import {
   createLineageStore,
@@ -22,6 +21,7 @@ import {
   type VacuumResult,
 } from "../../src/snapshot-store/index.js";
 import { SERVED_TTL_MS } from "../../src/constants.js";
+import { validAnchorsFor } from "../support/packed-lineage.js";
 
 beforeAll(async () => {
   await initHasher();
@@ -42,7 +42,7 @@ function open(): { db: DatabaseSync; lineage: LineageStore } {
 }
 
 function hashesFor(content: string, tag: string): string[] {
-  return splitLines(content).map((_, index) => `${tag}${index}`);
+  return validAnchorsFor(content, tag);
 }
 
 function commit(lineage: LineageStore, path: string, content: string, tag: string): string[] {
@@ -68,7 +68,7 @@ function snapshotHashes(db: DatabaseSync, path: string): string[] {
   ).map((row) => row.snapshot_hash);
 }
 
-/** Synthetic rows for the budget arms: the sweep prices `40 × line_count`, so a big count is enough. */
+/** Synthetic rows for the budget arms: the sweep prices `16 × max(1, line_count)`, so a big count is enough. */
 function insertSnapshot(
   db: DatabaseSync,
   path: string,
@@ -107,27 +107,36 @@ function ageLease(db: DatabaseSync, path: string, anchor: string, updatedAt: num
 }
 
 /**
- * The pair-invariant ledger for a store: `lineageLessSnapshots` counts retained snapshots whose
- * lineage is gone, `orphanLineage` the reverse (a lineage row whose snapshot row is gone).
+ * The pair-invariant ledger for a store: `lineage` is packed records retained (`length/16`),
+ * `lineageLessSnapshots` counts rows whose packed lineage is absent or length-mismatched, and
+ * `orphanLineage` / `legacyLineageTable` assert the retired child table never reappears.
  */
 function storeCounts(db: DatabaseSync): {
   snapshots: number;
   lineage: number;
   orphanLineage: number;
   lineageLessSnapshots: number;
+  legacyLineageTable: number;
 } {
   const one = (sql: string): number => (db.prepare(sql).get() as { count: number }).count;
+  const legacyLineageTable = one(
+    "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'line_lineage'",
+  );
+  const lineageBytes = one("SELECT COALESCE(SUM(length(lineage)), 0) AS count FROM file_snapshots");
   return {
     snapshots: one("SELECT COUNT(*) AS count FROM file_snapshots"),
-    lineage: one("SELECT COUNT(*) AS count FROM line_lineage"),
-    orphanLineage: one(
-      "SELECT COUNT(*) AS count FROM line_lineage ll WHERE ll.snapshot_id NOT IN " +
-        "(SELECT snapshot_id FROM file_snapshots)",
-    ),
+    lineage: Math.floor(Number(lineageBytes) / 16),
+    orphanLineage: legacyLineageTable
+      ? one(
+          "SELECT COUNT(*) AS count FROM line_lineage ll WHERE ll.snapshot_id NOT IN " +
+            "(SELECT snapshot_id FROM file_snapshots)",
+        )
+      : 0,
     lineageLessSnapshots: one(
-      "SELECT COUNT(*) AS count FROM file_snapshots fs WHERE NOT EXISTS " +
-        "(SELECT 1 FROM line_lineage ll WHERE ll.snapshot_id = fs.snapshot_id)",
+      "SELECT COUNT(*) AS count FROM file_snapshots fs " +
+        "WHERE fs.lineage IS NULL OR length(fs.lineage) != fs.line_count * 16",
     ),
+    legacyLineageTable,
   };
 }
 
@@ -143,12 +152,12 @@ function rowSet(db: DatabaseSync): string[] {
   ).map((row) => `${row.snapshot_id}:${row.path}:${row.snapshot_hash}`);
 }
 
-/** `count` snapshots of 1M-line scale (40 MB each), each pinned by an active lease. */
+/** `count` snapshots of 2M-line scale (32 MB each), each pinned by an active lease. */
 function insertPinnedBulk(
   db: DatabaseSync,
   tag: string,
   count: number,
-  lineCount = 1_000_000,
+  lineCount = 2_000_000,
 ): void {
   for (let index = 0; index < count; index++) {
     const path = `/defer-${tag}-${index}.ts`;
@@ -223,16 +232,22 @@ describe("vacuum — per-path and global budgets", () => {
     }
     const orphans = db
       .prepare(
-        "SELECT COUNT(*) AS count FROM line_lineage WHERE snapshot_id NOT IN " +
-          "(SELECT snapshot_id FROM file_snapshots)",
+        "SELECT COUNT(*) AS count FROM file_snapshots " +
+          "WHERE lineage IS NULL OR length(lineage) != line_count * 16",
       )
       .get() as { count: number };
     expect(orphans.count).toBe(0);
+    const legacyTable = db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'line_lineage'",
+      )
+      .get() as { count: number };
+    expect(legacyTable.count).toBe(0);
   });
 
   it("cell 02 global budget: oldest-created_at rows are evicted until the total holds", () => {
     const { db } = open();
-    const linesPerRow = 300_000;
+    const linesPerRow = 1_000_000;
     const perRow = VACUUM_LINEAGE_BYTES_PER_LINE * linesPerRow;
     const hashA = "2:bulk-a";
     const hashB = "2:bulk-b";
@@ -358,7 +373,7 @@ describe("vacuum — pins", () => {
     for (let index = 2; index <= 12; index++) {
       commit(lineage, path, `one\ntwo\nthree\nversion ${index}`, `V${index}`);
     }
-    insertSnapshot(db, "/bulk.ts", "6:bulk", 2_000_000, Date.now() + 60_000);
+    insertSnapshot(db, "/bulk.ts", "6:bulk", 4_000_000, Date.now() + 60_000);
     db.prepare(
       "INSERT INTO file_undo (path, content, bom, ending, hashes, result_content, snapshot_hash, " +
         "updated_at) VALUES (?, 'x', '', '\\n', '[]', 'x', ?, ?)",
@@ -378,7 +393,7 @@ describe("vacuum — pins", () => {
   it("cell 07 protectSnapshotIds: the in-flight id survives an over-budget sweep", () => {
     const { db } = open();
     const paths = ["/protect-0.ts", "/protect-1.ts", "/protect-2.ts", "/protect-3.ts"];
-    const linesPerRow = 300_000;
+    const linesPerRow = 1_000_000;
     const perRow = VACUUM_LINEAGE_BYTES_PER_LINE * linesPerRow;
     const oldestId = insertSnapshot(db, paths[0]!, "7:oldest", linesPerRow, 2_000);
     insertSnapshot(db, paths[1]!, "7:second", linesPerRow, 2_100);
@@ -416,7 +431,7 @@ describe("vacuum — pins", () => {
       leases: { sessionKey: "s", rows: h1.map((hash, position) => ({ position, hash })) },
     });
     ageAllLeases(db, path, Date.now() - SERVED_TTL_MS - 60_000);
-    insertSnapshot(db, "/bulk.ts", "8:bulk", 2_000_000, Date.now() + 60_000);
+    insertSnapshot(db, "/bulk.ts", "8:bulk", 4_000_000, Date.now() + 60_000);
 
     const counterBefore = db
       .prepare("SELECT next_id FROM line_id_counters WHERE path = ?")
@@ -446,7 +461,7 @@ describe("vacuum — pins", () => {
       for (let index = 0; index < 3; index++) {
         const path = `/defer-${index}.ts`;
         const hash = `9:defer-${index}`;
-        insertSnapshot(db, path, hash, 1_000_000, 3_000 + index);
+        insertSnapshot(db, path, hash, 3_000_000, 3_000 + index);
         insertLease(db, path, hash, `D${index}`, Date.now(), null);
       }
 

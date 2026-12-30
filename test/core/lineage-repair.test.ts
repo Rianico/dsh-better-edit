@@ -15,11 +15,11 @@ import { codeOf, splitLines } from "../../src/utils.js";
 /**
  * CP2 — a corrupt lineage must not trap the file.
  *
- * The corrupt state is the `:338` arm of `commitSnapshot`'s adopt-if-exists path: a
- * `file_snapshots` row exists for `(path, snapshot_hash)` but its `line_lineage` family is
- * empty. `LineageCorruptError` is not a `DomainError` and matches none of
- * `isCorruptionError`'s regexes, so nothing quarantines it — once such a row exists for
- * content the file still has, `commitSnapshot` throws for that content forever.
+ * The corrupt state is the adopt-if-exists arm of `commitSnapshot`'s path: a `file_snapshots`
+ * row exists for `(path, snapshot_hash)` whose packed lineage is absent or malformed.
+ * `LineageCorruptError` is not a `DomainError` and matches none of `isCorruptionError`'s
+ * regexes, so nothing quarantines it — once such a row exists for content the file still has,
+ * `commitSnapshot` throws for that content forever.
  */
 
 type Harness = ReturnType<typeof setupIntegrationTest>;
@@ -89,17 +89,10 @@ async function attemptEdit(
   }
 }
 
-/** Create the `:338` arm for `abs`'s current content, directly. See the generator cell. */
+/** Create the corrupt-lineage arm for `abs`'s current content, directly. See the generator cell. */
 function corruptLineage(cwd: string, abs: string): number {
   return withRawStore(cwd, (db) =>
-    Number(
-      db
-        .prepare(
-          "DELETE FROM line_lineage WHERE snapshot_id IN " +
-            "(SELECT snapshot_id FROM file_snapshots WHERE path = ?)",
-        )
-        .run(abs).changes,
-    ),
+    Number(db.prepare("UPDATE file_snapshots SET lineage = NULL WHERE path = ?").run(abs).changes),
   );
 }
 
@@ -118,7 +111,7 @@ describe("CP2 — corrupt lineage", () => {
       getText(await harness.readTool.execute("read", { path: "t.txt" }));
       expect(lineageRows(store, abs, content)).toBe(3);
 
-      expect(corruptLineage(cwd, abs)).toBe(3);
+      expect(corruptLineage(cwd, abs)).toBe(1);
       expect(lineageRows(store, abs, content)).toBe(0);
 
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -189,12 +182,12 @@ describe("CP2 — corrupt lineage", () => {
     lineage.commitSnapshot({
       path: "t.txt",
       content,
-      hashes: ["aaa", "bbb", "ccc"],
+      hashes: ["AAAA", "AAAB", "AAAC"],
       leases: {
         sessionKey: "cp3",
         rows: [
-          { position: 0, hash: "aaa" },
-          { position: 1, hash: "bbb" },
+          { position: 0, hash: "AAAA" },
+          { position: 1, hash: "AAAB" },
         ],
       },
     });
@@ -230,22 +223,22 @@ describe("CP2 — corrupt lineage", () => {
       successful: { snapshotRows: 0, lineageRows: 0, counterRows: 0, leaseRows: 0 },
     });
   });
-  it("repairs a canon-inconsistent lineage instead of reusing its ids", () => {
+  it("repairs a structurally-corrupt packed lineage instead of reusing its ids", () => {
     const db = new DatabaseSync(":memory:");
     const lineage: LineageStore = createLineageStore(db);
     const content = "alpha\nbeta";
     const hash = snapshotHashFor(content);
     const trueCanons = splitLines(content).map((line) => canonDigest(line));
 
-    lineage.commitSnapshot({ path: "/k.ts", content, hashes: ["A0", "A1"] });
+    lineage.commitSnapshot({ path: "/k.ts", content, hashes: ["AAAA", "AAAB"] });
     const before = lineage.lineageFor("/k.ts", hash);
     expect(before.map((row) => row.lineId)).toEqual([1, 2]);
     expect(before.map((row) => row.canonHash)).toEqual(trueCanons);
 
-    db.exec("UPDATE line_lineage SET canon_hash = 'deadbeef'");
+    db.exec("UPDATE file_snapshots SET lineage = zeroblob(length(lineage)) WHERE path = '/k.ts'");
 
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    lineage.commitSnapshot({ path: "/k.ts", content, hashes: ["A0", "A1"] });
+    lineage.commitSnapshot({ path: "/k.ts", content, hashes: ["AAAA", "AAAB"] });
     const warnCalls = warn.mock.calls.length;
     const warned = warn.mock.calls.map((call) => String(call[0])).join(" ");
     warn.mockRestore();
@@ -254,7 +247,7 @@ describe("CP2 — corrupt lineage", () => {
     expect({
       warnCalls,
       warnFired: /repairing corrupt lineage/.test(warned),
-      namesCanonArm: /canon mismatch at line 1/.test(warned),
+      namesCorruptArm: /invalid packed lineage/.test(warned),
       canons: after.map((row) => row.canonHash),
       numbering: after.map((row) => row.lineNumber),
       ids: after.map((row) => row.lineId),
@@ -267,7 +260,7 @@ describe("CP2 — corrupt lineage", () => {
     }).toEqual({
       warnCalls: 1,
       warnFired: true,
-      namesCanonArm: true,
+      namesCorruptArm: true,
       canons: trueCanons,
       numbering: [1, 2],
       idsAreFresh: true,
@@ -275,22 +268,22 @@ describe("CP2 — corrupt lineage", () => {
       snapshotRows: 1,
     });
   });
-  it("keeps the canon repair one-shot: the next two adopts are no-ops", () => {
+  it("keeps the packed-lineage repair one-shot: the next two adopts are no-ops", () => {
     const db = new DatabaseSync(":memory:");
     const lineage: LineageStore = createLineageStore(db);
     const content = "alpha\nbeta";
     const hash = snapshotHashFor(content);
     const trueCanons = splitLines(content).map((line) => canonDigest(line));
 
-    lineage.commitSnapshot({ path: "/i.ts", content, hashes: ["A0", "A1"] });
-    db.exec("UPDATE line_lineage SET canon_hash = 'deadbeef'");
+    lineage.commitSnapshot({ path: "/i.ts", content, hashes: ["AAAA", "AAAB"] });
+    db.exec("UPDATE file_snapshots SET lineage = zeroblob(length(lineage)) WHERE path = '/i.ts'");
 
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    lineage.commitSnapshot({ path: "/i.ts", content, hashes: ["A0", "A1"] });
+    lineage.commitSnapshot({ path: "/i.ts", content, hashes: ["AAAA", "AAAB"] });
     const firstAdoptWarns = warn.mock.calls.length;
-    lineage.commitSnapshot({ path: "/i.ts", content, hashes: ["A0", "A1"] });
+    lineage.commitSnapshot({ path: "/i.ts", content, hashes: ["AAAA", "AAAB"] });
     const secondAdoptWarns = warn.mock.calls.length - firstAdoptWarns;
-    lineage.commitSnapshot({ path: "/i.ts", content, hashes: ["A0", "A1"] });
+    lineage.commitSnapshot({ path: "/i.ts", content, hashes: ["AAAA", "AAAB"] });
     const thirdAdoptWarns = warn.mock.calls.length - firstAdoptWarns - secondAdoptWarns;
     warn.mockRestore();
 

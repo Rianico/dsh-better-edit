@@ -15,6 +15,7 @@ import { pairSnapshots } from "../lib/snapshot-store/pairing.js";
 import { hashStorePath } from "../lib/store-tenancy.js";
 import { HASH_STORE_VERSION } from "../lib/constants.js";
 import { openDatabaseAtPath, loadHashStore, shutdownHashStore } from "../lib/hash-store.js";
+import { encodeSnapshotLineageColumns } from "../lib/snapshot-lineage.js";
 
 const iterations = Number(process.env.BENCH_ITERATIONS ?? 5);
 const outArgIndex = process.argv.indexOf("--out");
@@ -226,33 +227,29 @@ await mkdir(vacCwd, { recursive: true });
 const vacStore = await loadHashStore(vacCwd);
 const vacDb = openDatabaseAtPath(hashStorePath(vacCwd));
 const insertSnapshot = vacDb.prepare(
-  "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) VALUES (?, ?, ?, ?, 1)",
+  "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed, lineage) VALUES (?, ?, ?, ?, 1, ?)",
 );
-const insertLine = vacDb.prepare(
-  "INSERT INTO line_lineage (snapshot_id, line_number, line_id, canon_hash, raw_hash, anchor) VALUES (?, ?, ?, ?, ?, ?)",
-);
-const lastRowId = vacDb.prepare("SELECT last_insert_rowid() AS id");
 const vacBaseTime = Date.now();
+const vacAnchors = Array.from({ length: 200 }, () => "AAAA");
 vacDb.exec("BEGIN");
 for (let pathIndex = 0; pathIndex < 4; pathIndex++) {
   for (let version = 0; version < 14; version++) {
+    const lineIds = [];
+    const canonHashes = [];
+    const rawHashes = [];
+    for (let line = 1; line <= 200; line++) {
+      lineIds.push(pathIndex * 1_000_000 + version * 1000 + line);
+      canonHashes.push((line * 2654435761) >>> 0);
+      rawHashes.push((line * 40503) >>> 0);
+    }
+    const lineage = encodeSnapshotLineageColumns(vacAnchors, lineIds, canonHashes, rawHashes);
     insertSnapshot.run(
       `/bench/vacuum-${pathIndex}.txt`,
       `vac-${pathIndex}-${version}`,
       200,
       vacBaseTime + version,
+      lineage,
     );
-    const snapshotId = Number(lastRowId.get().id);
-    for (let line = 1; line <= 200; line++) {
-      insertLine.run(
-        snapshotId,
-        line,
-        pathIndex * 1_000_000 + version * 1000 + line,
-        String(line * 2654435761),
-        String(line * 40503),
-        "AAAA",
-      );
-    }
   }
 }
 vacDb.exec("COMMIT");

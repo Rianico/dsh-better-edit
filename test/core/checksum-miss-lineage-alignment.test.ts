@@ -15,6 +15,7 @@ import { normFromText } from "../../src/file-view.js";
 import type { LineageRow } from "../../src/snapshot-store/lineage-store.js";
 import { useTestHome } from "../support/fixtures.js";
 import { seededHashes } from "../support/anchors.js";
+import { clearPackedRawHashes } from "../support/packed-lineage.js";
 import { hashStorePath } from "../../src/store-tenancy.js";
 import { snapshotEpochKey } from "../../src/snapshot-store/epoch.js";
 import { pairLineage } from "../../src/snapshot-store/pairing.js";
@@ -279,9 +280,9 @@ describe("checksum miss aligns against the latest committed lineage", () => {
     shutdownHashStore();
     const db = new DatabaseSync(sqlitePath(), { defensive: false } as any);
     db.prepare(
-      "UPDATE line_lineage SET anchor = ? WHERE snapshot_id = " +
+      "UPDATE file_snapshots SET lineage = zeroblob(line_count * 16) WHERE snapshot_id = " +
         "(SELECT MAX(snapshot_id) FROM file_snapshots WHERE path = ?)",
-    ).run("zz", path);
+    ).run(path);
     db.close();
 
     const control = await seededHashes("a\nb\nd\n", path);
@@ -374,10 +375,7 @@ describe("checksum miss aligns against the latest committed lineage", () => {
     const prior = await lineHashes("x\na\na\ny\n", path);
     shutdownHashStore();
     const db = new DatabaseSync(sqlitePath(), { defensive: false } as any);
-    db.prepare(
-      "UPDATE line_lineage SET raw_hash = NULL WHERE snapshot_id = " +
-        "(SELECT MAX(snapshot_id) FROM file_snapshots WHERE path = ?)",
-    ).run(path);
+    expect(clearPackedRawHashes(db, { path })).toBe(1);
     db.close();
 
     const drifted = await lineHashes(

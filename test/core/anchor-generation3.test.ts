@@ -15,6 +15,7 @@ import { snapshotEpochKey, snapshotEpochPrefix } from "../../src/snapshot-store/
 import { snapshotHashFor } from "../../src/snapshot-store/lineage-store.js";
 import { hashStorePath } from "../../src/store-tenancy.js";
 import { withTempDir } from "../support/fixtures.js";
+import { packedLineageBlob } from "../support/packed-lineage.js";
 
 const SESSION = "test-session";
 
@@ -46,33 +47,26 @@ describe("anchor generation 3", () => {
       try {
         raw.prepare("DELETE FROM meta WHERE key = 'anchor_generation'").run();
         raw.exec("PRAGMA foreign_keys = OFF");
-        const snapshotId = Number(
-          raw
-            .prepare(
-              "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) VALUES (?, ?, 1, ?, 1)",
-            )
-            .run("/foreign.ts", foreign, now).lastInsertRowid,
-        );
         raw
           .prepare(
-            "INSERT INTO line_lineage (snapshot_id, line_number, line_id, canon_hash, anchor) VALUES (?, 1, 1, '11', 'AAA')",
+            "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed, lineage) VALUES (?, ?, 1, ?, 1, ?)",
           )
-          .run(snapshotId);
+          .run("/foreign.ts", foreign, now, packedLineageBlob(["AAAA"], [1], [11], [null]));
         raw
           .prepare(
-            "INSERT INTO served_leases (session_id, file_path, anchor, line_id, canon_hash, served_snapshot_hash, served_line_number, updated_at) VALUES ('s1', '/foreign.ts', 'AAA', 1, '11', ?, 1, ?)",
+            "INSERT INTO served_leases (session_id, file_path, anchor, line_id, canon_hash, served_snapshot_hash, served_line_number, updated_at) VALUES ('s1', '/foreign.ts', 'AAAA', 1, '11', ?, 1, ?)",
           )
           .run(foreign, now);
         raw
           .prepare(
             "INSERT INTO served_session_meta (session_id, file_path, hashes, updated_at) VALUES ('s1', '/foreign.ts', ?, ?)",
           )
-          .run(JSON.stringify(["AAA"]), now);
+          .run(JSON.stringify(["AAAA"]), now);
         raw
           .prepare(
             "INSERT INTO file_undo (path, content, bom, ending, hashes, result_content, snapshot_hash, updated_at) VALUES (?, ?, '', '\\n', ?, 'beta\\n', ?, ?)",
           )
-          .run("/foreign.ts", CONTENT, JSON.stringify(["AAA"]), foreign, now);
+          .run("/foreign.ts", CONTENT, JSON.stringify(["AAAA"]), foreign, now);
       } finally {
         raw.close();
       }
@@ -86,7 +80,12 @@ describe("anchor generation 3", () => {
           Number((after.prepare(sql).get() as { n: number }).n);
 
         expect(count("SELECT COUNT(*) AS n FROM file_snapshots")).toBe(0);
-        expect(count("SELECT COUNT(*) AS n FROM line_lineage")).toBe(0);
+        expect(count("SELECT COUNT(*) AS n FROM file_snapshots WHERE lineage IS NOT NULL")).toBe(0);
+        expect(
+          count(
+            "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'line_lineage'",
+          ),
+        ).toBe(0);
         expect(count("SELECT COUNT(*) AS n FROM served_leases")).toBe(0);
         expect(count("SELECT COUNT(*) AS n FROM served_session_meta")).toBe(0);
         expect(count("SELECT COUNT(*) AS n FROM file_undo")).toBe(0);
@@ -108,7 +107,9 @@ describe("anchor generation 3", () => {
       const path = join(dir, "file.txt");
       try {
         const store = await loadHashStore();
-        store.upsertSnapshot(path, contentChecksum(CONTENT), 1, ["AAA"], CONTENT);
+        expect(() =>
+          store.upsertSnapshot(path, contentChecksum(CONTENT), 1, ["AAA"], CONTENT),
+        ).toThrow(/anchor must be 4 ASCII characters/);
         expect(store.getSnapshot(path, CONTENT, false)).toBeUndefined();
       } finally {
         shutdownHashStore();

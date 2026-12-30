@@ -24,6 +24,7 @@ import {
 } from "../../src/snapshot-store/epoch.js";
 import { hashStorePath } from "../../src/store-tenancy.js";
 import { withTempDir } from "../support/fixtures.js";
+import { packedLineageBlob } from "../support/packed-lineage.js";
 
 const SESSION = "test-session";
 
@@ -163,20 +164,24 @@ describe("open-time sweep — key-prefix reclaim of anchor-bearing rows", () => 
       insertSnapshot.run("/foreign.ts", foreign, 1, JSON.stringify(["AAAA"]), now);
       insertSnapshot.run("/current.ts", current, 1, JSON.stringify(["BBBB"]), now);
       const insertFileSnapshot = raw.prepare(
-        "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) VALUES (?, ?, ?, ?, 1)",
+        "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed, lineage) VALUES (?, ?, ?, ?, 1, ?)",
       );
-      const foreignId = Number(
-        insertFileSnapshot.run("/foreign.ts", foreign, 1, now).lastInsertRowid,
+      insertFileSnapshot.run(
+        "/foreign.ts",
+        foreign,
+        1,
+        now,
+        packedLineageBlob(["AAAA"], [1], [11], [null]),
       );
       const currentId = Number(
-        insertFileSnapshot.run("/current.ts", current, 1, now).lastInsertRowid,
+        insertFileSnapshot.run(
+          "/current.ts",
+          current,
+          1,
+          now,
+          packedLineageBlob(["BBBB"], [2], [22], [null]),
+        ).lastInsertRowid,
       );
-      const insertLineage = raw.prepare(
-        "INSERT INTO line_lineage (snapshot_id, line_number, line_id, canon_hash, anchor) VALUES (?, ?, ?, ?, ?)",
-      );
-      insertLineage.run(foreignId, 1, 1, "11", "AAAA");
-      insertLineage.run(currentId, 1, 2, "22", "BBBB");
-      insertLineage.run(999_999, 1, 3, "33", "CCCC");
       const insertFileUndo = raw.prepare(
         "INSERT INTO file_undo (path, content, bom, ending, hashes, result_content, snapshot_hash, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       );
@@ -235,12 +240,21 @@ describe("open-time sweep — key-prefix reclaim of anchor-bearing rows", () => 
       expect(count("SELECT COUNT(*) AS n FROM file_snapshots WHERE path = '/foreign.ts'")).toBe(0);
       expect(count("SELECT COUNT(*) AS n FROM file_snapshots WHERE path = '/current.ts'")).toBe(1);
       expect(
-        count("SELECT COUNT(*) AS n FROM line_lineage WHERE snapshot_id = ?", String(foreignId)),
+        count(
+          "SELECT COUNT(*) AS n FROM file_snapshots WHERE path = '/foreign.ts' AND lineage IS NOT NULL",
+        ),
       ).toBe(0);
       expect(
-        count("SELECT COUNT(*) AS n FROM line_lineage WHERE snapshot_id = ?", String(currentId)),
+        count(
+          "SELECT COUNT(*) AS n FROM file_snapshots WHERE snapshot_id = ? AND length(lineage) = 16",
+          String(currentId),
+        ),
       ).toBe(1);
-      expect(count("SELECT COUNT(*) AS n FROM line_lineage WHERE snapshot_id = 999999")).toBe(0);
+      expect(
+        count(
+          "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'line_lineage'",
+        ),
+      ).toBe(0);
       expect(count("SELECT COUNT(*) AS n FROM file_undo WHERE path = '/foreign.ts'")).toBe(0);
       expect(count("SELECT COUNT(*) AS n FROM file_undo WHERE path = '/current.ts'")).toBe(1);
       expect(
@@ -273,18 +287,11 @@ describe("open-time sweep — key-prefix reclaim of anchor-bearing rows", () => 
 
       const priorCanon = `${CANON_VERSION - 1}:${ANCHOR_GENERATION}:${contentChecksum("prior\n")}`;
       const raw = new DatabaseSync(storePath);
-      const priorId = Number(
-        raw
-          .prepare(
-            "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) VALUES (?, ?, 1, ?, 1)",
-          )
-          .run("/prior.ts", priorCanon, Date.now()).lastInsertRowid,
-      );
       raw
         .prepare(
-          "INSERT INTO line_lineage (snapshot_id, line_number, line_id, canon_hash, anchor) VALUES (?, 1, 1, '11', 'AAAA')",
+          "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed, lineage) VALUES (?, ?, 1, ?, 1, ?)",
         )
-        .run(priorId);
+        .run("/prior.ts", priorCanon, Date.now(), packedLineageBlob(["AAAA"], [1], [11], [null]));
       raw
         .prepare(
           "INSERT INTO served_leases (session_id, file_path, anchor, line_id, canon_hash, served_snapshot_hash, served_line_number, updated_at) VALUES ('s1', '/prior.ts', 'AAAA', 1, '11', ?, 1, ?)",

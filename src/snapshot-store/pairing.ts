@@ -1,6 +1,8 @@
+type LineDigest = string | number;
+
 export interface LineDescriptor {
   lineNumber: number;
-  canonHash: string;
+  canonHash: LineDigest;
 }
 
 /**
@@ -9,7 +11,7 @@ export interface LineDescriptor {
  * run's one spelling — the carry then fails closed instead of inferring.
  */
 export interface LineageLine extends LineDescriptor {
-  rawHash?: string | undefined;
+  rawHash?: LineDigest | undefined;
 }
 
 export interface AnchorPin {
@@ -50,8 +52,8 @@ export function pairingScanBudget(prevCount: number, currCount: number): number 
  * Ref: docs/adr/0071-pairing-skips-forced-unchanged-boundary.md
  */
 type CanonCounts = {
-  prevCounts: Map<string, number>;
-  currCounts: Map<string, number>;
+  prevCounts: Map<LineDigest, number>;
+  currCounts: Map<LineDigest, number>;
 };
 
 /** Full-side canon frequencies, built once and reused by the boundary trim and whole-side pins. */
@@ -59,11 +61,11 @@ function canonCountsOf(
   prevLines: readonly LineDescriptor[],
   currLines: readonly LineDescriptor[],
 ): CanonCounts {
-  const prevCounts = new Map<string, number>();
+  const prevCounts = new Map<LineDigest, number>();
   for (const line of prevLines) {
     prevCounts.set(line.canonHash, (prevCounts.get(line.canonHash) ?? 0) + 1);
   }
-  const currCounts = new Map<string, number>();
+  const currCounts = new Map<LineDigest, number>();
   for (const line of currLines) {
     currCounts.set(line.canonHash, (currCounts.get(line.canonHash) ?? 0) + 1);
   }
@@ -78,7 +80,7 @@ function forcedBoundaryRun(
   const limit = Math.min(prevLines.length, currLines.length);
   if (limit === 0) return { prefix: 0, suffix: 0 };
   const { prevCounts, currCounts } = counts;
-  const forced = (canonHash: string): boolean =>
+  const forced = (canonHash: LineDigest): boolean =>
     prevCounts.get(canonHash) === 1 && currCounts.get(canonHash) === 1;
   let prefix = 0;
   while (prefix < limit) {
@@ -207,15 +209,15 @@ export function findUniquePins(
   cEnd: number,
   precomputed?: CanonCounts,
 ): AnchorPin[] {
-  const prevCounts = precomputed?.prevCounts ?? new Map<string, number>();
+  const prevCounts = precomputed?.prevCounts ?? new Map<LineDigest, number>();
   if (precomputed === undefined) {
     for (let p = pStart; p <= pEnd; p++) {
       const key = prevLines[p - 1]!.canonHash;
       prevCounts.set(key, (prevCounts.get(key) ?? 0) + 1);
     }
   }
-  const currCounts = precomputed?.currCounts ?? new Map<string, number>();
-  const currPositions = new Map<string, number>();
+  const currCounts = precomputed?.currCounts ?? new Map<LineDigest, number>();
+  const currPositions = new Map<LineDigest, number>();
   for (let c = cStart; c <= cEnd; c++) {
     const key = currLines[c - 1]!.canonHash;
     if (precomputed === undefined) currCounts.set(key, (currCounts.get(key) ?? 0) + 1);
