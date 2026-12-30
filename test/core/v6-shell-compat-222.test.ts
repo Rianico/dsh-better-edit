@@ -109,6 +109,9 @@ describe("v6 shells — exact shapes after a v9 open", () => {
           "canons",
           "cards",
           "outline_folds",
+          "mirror_mode",
+          "mirror_snapshot_id",
+          "mirror_snapshot_hash",
           "updated_at",
         ]);
       } finally {

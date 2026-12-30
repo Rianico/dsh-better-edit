@@ -229,7 +229,7 @@ describe("issue #142 — a rejection's echoed rows are recorded as served", () =
       await writeFile(path, "left\nexternal\nright\n", "utf-8");
 
       const store = (await loadHashStore(cwd)) as InternalHashStore;
-      const upsert = vi.spyOn(store, "upsertServed").mockImplementation(() => {
+      const upsert = vi.spyOn(store, "writeServedMirror").mockImplementation(() => {
         throw new Error("injected: rejection serve fault");
       });
       let rejection: { applied: boolean; message: string };

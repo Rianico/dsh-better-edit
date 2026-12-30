@@ -270,7 +270,7 @@ describe("undo atomicity — the snapshot adopt and the undo-pair clear", () => 
       expect(await readFile(path, "utf-8")).toBe("a\nB\nc\n");
       const p = await probe(cwd, harness);
 
-      const serve = vi.spyOn(p.store, "upsertServed").mockImplementation(() => {
+      const serve = vi.spyOn(p.store, "writeServedMirror").mockImplementation(() => {
         throw new Error("injected: post-unit serve fault");
       });
       let returned: string | undefined;

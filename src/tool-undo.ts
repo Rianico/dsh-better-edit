@@ -272,6 +272,7 @@ async function restoreCorrelatedMember(args: {
   }
   let serveLanded = true;
   if (undoDenseRows.length > 0) {
+    // Ref: docs/absorption-plan.md — mirror stays dense; leases take the restored diff rows (plus horizon refresh).
     serveLanded = await recordServedTruncated(
       sessionKey,
       absolutePath,
@@ -279,7 +280,12 @@ async function restoreCorrelatedMember(args: {
       splitLines(member.content).length,
       restoredRange?.firstChangedLine ?? undoDiffResult.firstChangedLine ?? 0,
       splitLines(member.content).map((l) => canon(l)),
-      { content: member.content, hashes: restoredHashes },
+      {
+        content: member.content,
+        hashes: restoredHashes,
+        leaseRows: undoDiffResult.servedRows,
+        refreshRemaining: true,
+      },
     );
   }
   return {
@@ -711,6 +717,7 @@ export function buildUndoTool(io: FileIO, sandbox: FsSandboxController) {
         }
         let serveLanded = true;
         if (undoDenseRows.length > 0) {
+          // Ref: docs/absorption-plan.md — mirror stays dense; leases take the restored diff rows (plus horizon refresh).
           serveLanded = await recordServedTruncated(
             sessionKey,
             absolutePath,
@@ -718,7 +725,12 @@ export function buildUndoTool(io: FileIO, sandbox: FsSandboxController) {
             splitLines(undo.content).length,
             restoredRange?.firstChangedLine ?? undoDiffResult.firstChangedLine ?? 0,
             splitLines(undo.content).map((l) => canon(l)),
-            { content: undo.content, hashes: restoredHashes },
+            {
+              content: undo.content,
+              hashes: restoredHashes,
+              leaseRows: undoDiffResult.servedRows,
+              refreshRemaining: true,
+            },
           );
         }
 

@@ -43,6 +43,8 @@ const PURE_SUBJECT_TESTS: Readonly<Record<string, string>> = {
     "the allocator is the 200k-line capacity sample; the read cells derive their own anchors",
   "tools/edit.unserved-warning.test.ts":
     "the allocator supplies BatchSection fixtures for the batch builder; seam cells read",
+  "core/sparse-lease-grant.test.ts":
+    "the allocator supplies BatchSection fixtures for the batch builder; seam cells read",
 };
 
 interface TestFacts {

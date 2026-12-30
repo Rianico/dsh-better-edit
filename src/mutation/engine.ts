@@ -164,6 +164,8 @@ export interface FileEditResult {
   totalAddedLines: number;
   totalRemovedLines: number;
   driftNotice: string | undefined;
+  /** Rows the drift notice showed this edit; the commit leases them alongside the diff rows. */
+  driftServedRows: ServedRow[];
   /**
    * The pre-batch served mirror in ORIGINAL coordinates, present only in hint mode. The diff uses
    * it to blank anchors for rows the session never read; strict refuses those rows before a diff.
@@ -1325,11 +1327,12 @@ export async function runFileEdits(
   }
 
   let driftNotice: string | undefined;
+  let driftServedRows: ServedRow[] = [];
   if (opts.dryRun !== true && appliedCount > 0 && unionStartLine !== Infinity) {
     const resultLines = splitLines(result);
     const originalLines = splitLines(originalNormalized);
     try {
-      driftNotice = await scanDrift({
+      const drift = await scanDrift({
         sessionKey: opts.sessionKey,
         served,
         resultHashes,
@@ -1343,6 +1346,10 @@ export async function runFileEdits(
         },
         path: absolutePath,
       });
+      if (drift !== undefined) {
+        driftNotice = drift.text;
+        driftServedRows = drift.rows;
+      }
     } catch (error) {
       console.error("Failed to compute drift notice:", error);
     }
@@ -1367,6 +1374,7 @@ export async function runFileEdits(
     totalAddedLines,
     totalRemovedLines,
     driftNotice,
+    driftServedRows,
     ...(spanMode === "hint" ? { served } : {}),
     newlyRetired: [...newlyRetired],
     range: {

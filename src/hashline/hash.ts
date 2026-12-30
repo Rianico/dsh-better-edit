@@ -7,8 +7,9 @@
  * is the only place that touches the DB — hash-assign stays pure.
  * @module dsh-better-edit/hashline/hash
  */
-import { splitLines } from "../utils.js";
+import { sliceVisLines, splitLines } from "../utils.js";
 import { loadHashStore, type HashStore } from "../hash-store.js";
+import { snapshotEpochPrefix } from "../snapshot-store/epoch.js";
 import { anchorSeedForPath, contentChecksum, initHasher, HASH_RE } from "./hash-assign.js";
 import {
   canonDigest,
@@ -22,6 +23,8 @@ import { canonicalAsync } from "../canonical-path.js";
 import { pairLineage, type LineageLine } from "../snapshot-store/pairing.js";
 import type { LineageRow } from "../snapshot-store/lineage-store.js";
 import type { LoadedSnapshotView } from "../snapshot-lineage.js";
+
+export { RAW_RETAIN_MAX_BYTES } from "../text-decode.js";
 
 export interface HashSnapshotIO {
   get(path: string, content: string, deleteCorrupt: boolean): Promise<string[] | undefined>;
@@ -208,6 +211,58 @@ export interface HashAlignmentOptions {
   retired?: Set<string>;
   /** Observed file version of an authoritative read; absent on edit and undo re-derivations. */
   statKey?: string;
+  /** Split-compatible line count from the decode pass; warm windows compare it to the snapshot row. */
+  lineCount?: number;
+  /** 1-based inclusive visible line range a stat-hit page read must validate (#463a). */
+  warmWindow?: { startLine: number; endLine: number };
+  /** False gates off the warm window (BOM/CR/over-budget content falls back to full validation). */
+  canWarmStatWindow?: boolean;
+}
+
+interface StatWarmWindow {
+  window: { startLine: number; endLine: number };
+  lineCount: number;
+}
+
+function validateWarmStatWindow(
+  view: LoadedSnapshotView,
+  content: string,
+  warm: StatWarmWindow,
+  retiredHashes: ReadonlySet<string>,
+): string[] | undefined {
+  if (view.lineCount !== warm.lineCount) return undefined;
+  // Ref: docs/absorption-plan.md — content-bound snapshot key: any byte change falls closed.
+  if (view.snapshotHash !== `${snapshotEpochPrefix()}${contentChecksum(content)}`) return undefined;
+  if (content.length === 0) return undefined;
+  const visibleCount = view.lineCount;
+  const startLine = warm.window.startLine;
+  const endLine = Math.min(warm.window.endLine, visibleCount);
+  if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine)) return undefined;
+  if (startLine < 1 || endLine < startLine || endLine > visibleCount) return undefined;
+  const lines = sliceVisLines(content, startLine - 1, endLine);
+  if (lines.length !== endLine - startLine + 1) return undefined;
+  try {
+    const anchors = view.anchors();
+    if (anchors.length !== view.lineCount) return undefined;
+    const seen = new Set<string>();
+    for (let offset = 0; offset < lines.length; offset++) {
+      const index = startLine - 1 + offset;
+      if (lineDigestsU32(lines[offset]!).canonHash !== view.canonHashAt(index)) return undefined;
+      const anchor = anchors[index];
+      if (
+        anchor === undefined ||
+        !HASH_RE.test(anchor) ||
+        retiredHashes.has(anchor) ||
+        seen.has(anchor)
+      ) {
+        return undefined;
+      }
+      seen.add(anchor);
+    }
+    return anchors;
+  } catch {
+    return undefined;
+  }
 }
 
 async function readStatSnapshot(
@@ -216,6 +271,7 @@ async function readStatSnapshot(
   content: string,
   statKey: string,
   retiredHashes: ReadonlySet<string>,
+  warm?: StatWarmWindow,
 ): Promise<string[] | undefined> {
   if (io?.statSnapshot === undefined) return undefined;
   let view: LoadedSnapshotView | undefined;
@@ -226,6 +282,9 @@ async function readStatSnapshot(
     return undefined;
   }
   if (view === undefined) return undefined;
+  if (warm !== undefined) {
+    return validateWarmStatWindow(view, content, warm, retiredHashes);
+  }
   const lines = splitLines(content);
   if (view.lineCount !== lines.length) return undefined;
   try {
@@ -294,7 +353,20 @@ export async function lineHashes(
     return newHashes;
   }
   if (alignment?.enabled === true && alignment.statKey !== undefined) {
-    const adopted = await readStatSnapshot(io, path, content, alignment.statKey, retiredHashes);
+    const warm =
+      alignment.warmWindow !== undefined &&
+      alignment.lineCount !== undefined &&
+      alignment.canWarmStatWindow !== false
+        ? { window: alignment.warmWindow, lineCount: alignment.lineCount }
+        : undefined;
+    const adopted = await readStatSnapshot(
+      io,
+      path,
+      content,
+      alignment.statKey,
+      retiredHashes,
+      warm,
+    );
     if (adopted !== undefined) return adopted;
   }
   let cached: string[] | undefined;

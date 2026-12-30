@@ -51,8 +51,13 @@ async function seedVersions(cwd: string, path: string, count: number, tag: strin
 
 /** Retire-and-age every lease for a path so no anchor of the served snapshot still pins it. */
 function ageLeases(db: DatabaseSync, path: string): void {
+  const expired = Date.now() - SERVED_TTL_MS - 60_000;
   db.prepare("UPDATE served_leases SET retired_at = NULL, updated_at = ? WHERE file_path = ?").run(
-    Date.now() - SERVED_TTL_MS - 60_000,
+    expired,
+    path,
+  );
+  db.prepare("UPDATE served_session_meta SET updated_at = ? WHERE file_path = ?").run(
+    expired,
     path,
   );
 }
@@ -196,7 +201,7 @@ describe("vacuum — interaction with lineage, leases and the tools", () => {
     });
   });
 
-  it("cell 11 an evicted lease target fails loudly and writes nothing", async () => {
+  it("cell 11 an evicted dense-mirror target fails closed as unknown anchor and writes nothing", async () => {
     await withTempFile("cell11.txt", DISK_CONTENT, async ({ cwd, path }) => {
       const it = setupIntegrationTest(cwd);
       const read = await it.readTool.execute("c", { path });
@@ -227,8 +232,7 @@ describe("vacuum — interaction with lineage, leases and the tools", () => {
         } catch (error) {
           failure = `${codeOf(error) ?? ""} :: ${error instanceof Error ? error.message : String(error)}`;
         }
-        expect(failure).toContain("[E_TARGET_LOST]");
-        expect(failure).toContain("no longer resolves to the line identity it was served with");
+        expect(failure).toContain("[E_UNKNOWN_ANCHOR]");
         expect(failure).not.toContain("[E_STALE_RANGE]");
         expect(await readFile(path, "utf-8")).toBe(bytesBefore);
       } finally {

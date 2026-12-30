@@ -47,7 +47,7 @@ function rawConn(): DatabaseSync {
 const SESSION = "session-v13";
 const CONTENT = "alpha\nbravo\ncharlie";
 
-describe("store v14 — packed lineage migration and covering lease pin index", () => {
+describe("store v15 — packed lineage migration and covering lease pin index", () => {
   it("rebuilds the index on a stamp-12 store and keeps the snapshot and lease rows", async () => {
     await withTempHome(async (home) => {
       const file = join(home, "v13-check.ts");
@@ -90,7 +90,7 @@ describe("store v14 — packed lineage migration and covering lease pin index", 
 
       expect(indexNames).toContain("idx_leases_file_snapshot");
       expect(stamp.value).toBe(String(HASH_STORE_VERSION));
-      expect(HASH_STORE_VERSION).toBe(14);
+      expect(HASH_STORE_VERSION).toBe(15);
       expect(lease).toBeDefined();
       expect(lease?.retiredAt).toBeNull();
       expect(lineage.map((row) => row.anchor)).toEqual(hashes);

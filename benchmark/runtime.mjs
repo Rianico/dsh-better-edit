@@ -136,6 +136,40 @@ results.scenarios.warmRead = {
   rssMiB: rssMiB(),
 };
 
+// 1b. Warm page read: materialize a 20k-line file in one session, then page reads in a fresh
+// session so each page rides the stat-identity window path (#463a).
+const windowLines = Array.from({ length: 20_000 }, (_, i) => `window line ${i} ${"w".repeat(16)}`);
+const windowContent = `${windowLines.join("\n")}\n`;
+await writeFile(join(cwd, "warm-window.txt"), windowContent, "utf-8");
+const pageExec = {
+  signal: new AbortController().signal,
+  agent: {
+    id: "runtime-bench-page",
+    session: { id: "runtime-bench-page", header: { cwd } },
+  },
+};
+const runPageRead = (params) => readTool.execute(params, pageExec);
+const windowCold = await timedAsync(() => runRead({ path: "warm-window.txt" }));
+if (!resultText(windowCold.value).includes("window line 0"))
+  throw new Error("page seed read failed");
+const pageRequest = { path: "warm-window.txt", offset: 10_000, limit: 200 };
+const windowReadSamples = [];
+for (let i = 0; i < iterations; i++) {
+  const { value, ms } = await timedAsync(() => runPageRead(pageRequest));
+  if (!resultText(value).includes("window line 9999")) throw new Error("page read failed");
+  windowReadSamples.push(ms);
+}
+results.scenarios.warmWindowRead = {
+  lines: windowLines.length,
+  contentBytes: Buffer.byteLength(windowContent),
+  pageOffset: pageRequest.offset,
+  pageLimit: pageRequest.limit,
+  coldMs: Number(windowCold.ms.toFixed(3)),
+  warmMsSamples: windowReadSamples.map((ms) => Number(ms.toFixed(3))),
+  warmMsMedian: Number(median(windowReadSamples).toFixed(3)),
+  rssMiB: rssMiB(),
+};
+
 // 2. Large edit: replace a 100-line middle block of a ~1200-line file using served anchors.
 const editSamples = [];
 for (let round = 0; round < iterations; round++) {

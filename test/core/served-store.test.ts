@@ -29,6 +29,7 @@ import { HASH_SPACE, idxToHash, lineHashesPure } from "../../src/hashline/hash-a
 import { getWritableTempRoot } from "../support/fixtures.js";
 import { saveUndo } from "../../src/undo-edit.js";
 import { hashStorePath } from "../../src/store-tenancy.js";
+import { decodeMirrorPayload } from "../../src/served-mirror-codec.js";
 
 const SESSION = "test-session";
 
@@ -702,7 +703,7 @@ describe("served state — schema versioning", () => {
       const servedRow = check
         .prepare("SELECT hashes FROM served_session_meta WHERE session_id = ? AND file_path = ?")
         .get("sessionA", "/p.ts") as { hashes: string };
-      expect(JSON.parse(servedRow.hashes)).toEqual(["XYZA"]);
+      expect(decodeMirrorPayload(servedRow.hashes)).toEqual(["XYZA"]);
       expect(
         (check.prepare("SELECT COUNT(*) AS n FROM file_snapshots").get() as { n: number }).n,
       ).toBe(1);

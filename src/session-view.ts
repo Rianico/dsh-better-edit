@@ -26,6 +26,7 @@ import { fmtServedRows, moreRowsHint, servedPositionsOf } from "./hashline/serve
 import type { ResolvedRange } from "./hashline/served-evidence.js";
 import { emitPluginNotice } from "./notice-channel.js";
 import { splitLines } from "./utils.js";
+import { snapshotHashFor } from "./snapshot-store/lineage-store.js";
 
 export { servedPositionsOf };
 
@@ -259,6 +260,15 @@ export interface ServeContext {
   outlineFolds?: readonly OutlineFoldRange[] | null;
   /** Observed file version of the authoritative read; the serve snapshot stamps it. */
   statKey?: string;
+  /**
+   * True when the caller already materialized and granted leases for this serve: the mirror and
+   * metadata still write first, but the lease grant is skipped unless the mirror read invalidated.
+   */
+  mirrorOnly?: boolean;
+  /** Rows the lease grant covers; absent means the served `rows` themselves. */
+  leaseRows?: readonly ServedEntry[];
+  /** Re-stamp active leases older than the refresh horizon after granting. */
+  refreshRemaining?: boolean;
 }
 
 /**
@@ -288,6 +298,10 @@ function warnOnNonDenseFullReadMirror(
 export interface ServeSnapshot {
   content: string;
   hashes: readonly string[];
+  /** Rows the lease grant covers; absent means the served `rows` themselves. */
+  leaseRows?: readonly ServedEntry[];
+  /** Re-stamp active leases older than the refresh horizon after granting. */
+  refreshRemaining?: boolean;
 }
 
 /**
@@ -306,6 +320,8 @@ function grantServeLeases(
   hashes: readonly string[] | undefined,
   content: string | undefined,
   statKey?: string,
+  leaseRows?: readonly ServedEntry[],
+  refreshRemaining?: boolean,
 ): void {
   if (content === undefined || hashes === undefined) return;
   if (splitLines(content).length !== hashes.length) return;
@@ -315,7 +331,11 @@ function grantServeLeases(
     path,
     content,
     hashes: [...hashes],
-    leases: { sessionKey, rows },
+    leases: {
+      sessionKey,
+      rows: leaseRows ?? rows,
+      ...(refreshRemaining === true ? { refreshRemaining: true } : {}),
+    },
     ...(statKey === undefined ? {} : { statKey }),
   });
 }
@@ -374,16 +394,22 @@ export async function recordServed(
     const store = await loadServedStore();
     const isFullRead = full?.fullRead === true;
     if (isFullRead && full !== undefined) warnOnNonDenseFullReadMirror(path, rows, full);
+    const snapshotHash = full?.content === undefined ? undefined : snapshotHashFor(full.content);
     withStore(() => {
       writeOutlineFolds(store, sessionKey, path, full);
-      const current = store.getServed(sessionKey, path);
+      const mirrorState = store.getServedMirrorState(sessionKey, path);
+      const current = mirrorState.values;
       const updated = _mergeServedRows(
         current,
         rows,
         lineCount === undefined ? undefined : { truncateTo: lineCount },
       );
-      if (current.length !== updated.length || current.some((v, i) => v !== updated[i])) {
-        store.upsertServed(sessionKey, path, JSON.stringify(updated));
+      const changed = current.length !== updated.length || current.some((v, i) => v !== updated[i]);
+      if (changed || mirrorState.invalidated || snapshotHash !== undefined) {
+        store.writeServedMirror(sessionKey, path, {
+          values: updated,
+          ...(snapshotHash === undefined ? {} : { snapshotHash }),
+        });
       }
       if (isFullRead) {
         store.clearRetiredAnchors(sessionKey, path);
@@ -411,9 +437,20 @@ export async function recordServed(
         }
         sweepAndRetire(store, sessionKey, path, current, updated, rows);
       }
-      //
-      grantServeLeases(store, sessionKey, path, rows, full?.hashes, full?.content, full?.statKey);
       addRetiredAnchors(store, sessionKey, path, full?.retiredHashes ?? []);
+      if (full?.mirrorOnly !== true || mirrorState.invalidated) {
+        grantServeLeases(
+          store,
+          sessionKey,
+          path,
+          rows,
+          full?.hashes,
+          full?.content,
+          full?.statKey,
+          full?.leaseRows,
+          full?.refreshRemaining,
+        );
+      }
     });
     return true;
   } catch (error) {
@@ -443,11 +480,18 @@ export async function recordServedTruncated(
   if (rows.length === 0) return true;
   try {
     const store = await loadServedStore();
+    const snapshotHash =
+      serveSnapshot?.content === undefined ? undefined : snapshotHashFor(serveSnapshot.content);
     withStore(() => {
-      const current = store.getServed(sessionKey, path);
+      const mirrorState = store.getServedMirrorState(sessionKey, path);
+      const current = mirrorState.values;
       const updated = _mergeServedRows(current, rows, { truncateTo: lineCount, clearFrom });
-      if (current.length !== updated.length || current.some((v, i) => v !== updated[i])) {
-        store.upsertServed(sessionKey, path, JSON.stringify(updated));
+      const changed = current.length !== updated.length || current.some((v, i) => v !== updated[i]);
+      if (changed || mirrorState.invalidated || snapshotHash !== undefined) {
+        store.writeServedMirror(sessionKey, path, {
+          values: updated,
+          ...(snapshotHash === undefined ? {} : { snapshotHash }),
+        });
       }
       if (fullCanons) {
         const currentCanons = store.getServedCanons(sessionKey, path);
@@ -473,6 +517,9 @@ export async function recordServedTruncated(
         rows,
         serveSnapshot?.hashes,
         serveSnapshot?.content,
+        undefined,
+        serveSnapshot?.leaseRows,
+        serveSnapshot?.refreshRemaining,
       );
     });
     return true;
@@ -745,6 +792,12 @@ export function computeDrift(input: ComputeDriftInput): DriftNoticeResult | unde
   };
 }
 
+export interface DriftScan {
+  text: string;
+  /** The rows this notice showed; the edit commit leases them so they stay editable. */
+  rows: ServedRow[];
+}
+
 export async function scanDrift(input: {
   sessionKey: string;
   served: (string | null)[];
@@ -752,21 +805,18 @@ export async function scanDrift(input: {
   resultLines: string[];
   range: ResolvedRange;
   path: string;
-}): Promise<string | undefined> {
+}): Promise<DriftScan | undefined> {
   const reported = await driftReported(input.sessionKey, input.path);
   const servedCanons = await loadServedCanons(input.sessionKey, input.path);
   const result = computeDrift({ ...input, reported, servedCanons });
-  if (!result || result.allAlreadyReported) return result?.text;
-  await recordServed(
-    input.sessionKey,
-    input.path,
-    result.rows.map((row) => ({ position: row.position, hash: row.hash })),
-    input.resultLines.length,
-  );
+  if (!result) return undefined;
+  if (result.allAlreadyReported) return { text: result.text, rows: [] };
+  const rows: ServedRow[] = result.rows.map((row) => ({ position: row.position, hash: row.hash }));
+  await recordServed(input.sessionKey, input.path, rows, input.resultLines.length);
   await markDriftReported(
     input.sessionKey,
     input.path,
     result.rows.filter((row) => row.drifted).map((row) => driftEpisodeKey(row.position)),
   );
-  return result.text;
+  return { text: result.text, rows };
 }
