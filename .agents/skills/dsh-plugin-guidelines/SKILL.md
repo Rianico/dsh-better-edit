@@ -275,6 +275,7 @@ Events communicate across plugins. Cordis supports four execution modes on `ctx`
 - **Agent:** `Agent.runMaintenance(task)` runs a non-turn task from true idle; status stays `idle`, `whenIdle()` waits for it, nested/busy calls throw synchronously, and cancel/disposal aborts its signal.
 - **Lifecycle truth:** `ctx.effect` cleanup runs before `agent/disposed`; `agent/disposed`/`session/disposed` are fire-and-forget notifications, not pre-detach seams. Sequence teardown work inside the effect before detach. `session/event` and `agent/status` are `emit` too.
 - **HMR:** `dsh-hmr` serializes unload → load → apply; old listeners/effects are removed before the new `apply`, so in-memory throttles reset across reloads — persist them or guard single-flight.
+- **FS writes:** `ctx.fs.writeText`/`writeBytes` take a required `FsWriteOptions` third argument (`{ createMode, expected? }`, integer `0o000`–`0o777`); a bare `FsWriteIntent` fails with `FS_INVALID_ARGUMENT`. Pre-0.4.1 hosts take the bare intent, so keep both shapes.
 
 ---
 

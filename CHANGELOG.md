@@ -11,6 +11,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Bug Fixes
+
+* **fs:** write through dsh 0.4.1's required `FsWriteOptions` (`createMode: 0o644` with the legacy intent in `expected`), retrying the write once only on the host's createMode refusal so pre-0.4.1 hosts keep their bare-intent write guards.
+
 ### Performance Improvements
 
 * **pairing:** trim the provably forced unique common prefix/suffix before the patience engine in `pairSnapshots`/`pairLineage`, keeping `trim?: false` as the differential reference, preserving scan-budget accounting, and pinning identical output over randomized and adversarial corpora (ADR-0071; port of upstream `80bc8d2` ADR-0044). No schema change. (#409)
