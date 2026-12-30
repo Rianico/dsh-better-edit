@@ -4,13 +4,14 @@ Date: 2026-12-30
 
 ## Status
 
-Accepted (plan record for the 2026-12-30 perf absorption, spec #402 / ticket #403); **v14
-implemented** (2026-12-30, #405 — `HASH_STORE_VERSION = 14`), **v15 implemented**
-(2026-12-30, #406 — `HASH_STORE_VERSION = 15`, served mirror) and **v16 implemented**
-(2026-12-30, #407 — `HASH_STORE_VERSION = 16`, chunked lineage). The plan record was filed in
-T0/#403, where `HASH_STORE_VERSION` stayed 13; v16 (CoW lineage) is the final schema in the
-chain — no v17 is planned. The decisions here bind the Phase 2–4 implementations
-(#441, #458b/c, #460, #446, ADR-0043, #464a/b, #465).
+Accepted / Implemented (plan record for the 2026-12-30 perf absorption, spec #402 / ticket #403).
+All three generations landed as separate releases: **v14 implemented** (2026-12-30, #405 —
+`HASH_STORE_VERSION = 14`), **v15 implemented** (2026-12-30, #406 — `HASH_STORE_VERSION = 15`,
+served mirror) and **v16 implemented** (2026-12-30, #407 — `HASH_STORE_VERSION = 16`, chunked
+lineage). The plan record was filed in T0/#403, where `HASH_STORE_VERSION` stayed 13; v16 (CoW
+lineage) is the final schema in the chain — no v17 is planned. The decisions here bind the
+Phase 2–4 implementations (#441, #458b/c, #460, #446, ADR-0043, #464a/b, #465), all landed;
+final verdict and benchmark summary are in `docs/absorption-plan.md` §Absorption plan 2026-12-30.
 
 Refines [ADR-0062](0062-versioned-store-files.md) (one generation file per
 `HASH_STORE_VERSION`, copy-forward adoption, no in-place cross-name migration) and
@@ -108,6 +109,9 @@ Three downstream-only conflicts sit in the same seam:
 - Cost: the v14 migration must parse and validate every legacy digest row, and the corrupt-store
   refusal can quarantine a store where a permissive parser would have opened with wrong anchors.
   That is the intended fail-closed trade-off.
+- Final state (2026-12-30, #408): T0–T4 are complete; v14, v15 and v16 landed as three separate
+  guarded generations, v16 is the final schema in the chain (no v17 planned), and the upstream
+  cursor stays `0b1934c`.
 
 ## What this does not do
 
@@ -121,7 +125,8 @@ Three downstream-only conflicts sit in the same seam:
 ## Implementation status (2026-12-30, #405)
 
 Phase 2's storage foundation landed alone as **v14**: `HASH_STORE_VERSION` moved 13 → 14, and v15
-(served mirror) and v16 (CoW lineage) remain future, separate generations (decision 1).
+(served mirror) and v16 (CoW lineage) remained future, separate generations at this boundary
+(decision 1); both landed later (#406, #407).
 
 - **Schema objects:** `file_snapshots.lineage BLOB` holds one 16-byte record per line — `line_id`
   u32, `canon` u32, `raw` u32 (the high bit of anchor byte 0 marks an absent raw digest), and the 4
@@ -156,7 +161,7 @@ Phase 2's storage foundation landed alone as **v14**: `HASH_STORE_VERSION` moved
 ## Implementation status (2026-12-30, #406)
 
 Phase 3's read/served state (T3) landed alone as **v15**: `HASH_STORE_VERSION` moved 14 → 15;
-**v16 (CoW lineage) remains future** (decision 1).
+**v16 (CoW lineage) was still future at this boundary** (decision 1) and landed later in #407.
 
 - **Schema and migration:** `served_session_meta.hashes` is nullable and gains `mirror_mode`
   (`dense` | `spans` | NULL legacy), `mirror_snapshot_id`, `mirror_snapshot_hash`; every existing
@@ -206,7 +211,7 @@ Phase 3's read/served state (T3) landed alone as **v15**: `HASH_STORE_VERSION` m
   has its own runtime/retention harness; only `warmWindowRead` was adapted).
 - Tests: `test/core/store-v15-migration.test.ts`, `test/core/served-mirror.test.ts`,
   `test/core/sparse-lease-grant.test.ts`, `test/core/read-warm-window.test.ts`, and the dense-pin
-  and schema-pin updates across the existing suites. v16 remains future.
+  and schema-pin updates across the existing suites. v16 landed later in #407.
 
 ## Implementation status (2026-12-30, #407)
 

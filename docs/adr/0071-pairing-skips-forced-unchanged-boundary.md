@@ -4,7 +4,9 @@ Date: 2026-12-30
 
 ## Status
 
-Accepted (targeted port of upstream `pi-better-edit@80bc8d2` ADR-0044, spec #402 / ticket #403).
+Accepted / Implemented (targeted port of upstream `pi-better-edit@80bc8d2` ADR-0044, spec #402 /
+ticket #403; implemented in `src/snapshot-store/pairing.ts` with the differential corpus
+`test/core/pairing-trim.test.ts`).
 Upstream's ADR-0044 number is already taken downstream by
 [ADR-0044](0044-windows-smoke-gate-on-ci.md) (Windows smoke gate), so this decision is recorded as
 ADR-0071 with the same decision and the downstream adaptation. No schema, identity or payload
@@ -56,7 +58,8 @@ after the lineage-store rewrite, so the evaluation-order shortcut ports directly
    aligned as a sub-interval. An injected tiny budget therefore keeps its pre-trim meaning: a
    budget too small for the whole interval pairs nothing.
 5. **No other surface moves.** The pairing result, fail-closed rules, anchors, store schema
-   (`HASH_STORE_VERSION` stays 13), load/retention semantics, and caller contracts are unchanged.
+   (unchanged by this port; `HASH_STORE_VERSION` was 13 at filing), load/retention semantics, and
+   caller contracts are unchanged.
    `alignToLatestLineage` and `src/snapshot-store/lineage-store.ts`'s re-pairing inherit the shortcut
    without call-site changes.
 
