@@ -611,6 +611,60 @@ Cursor UNCHANGED (`0b1934c`).
 
 Cursor UNCHANGED (`0b1934c`).
 
+## Absorption plan 2026-12-30 — recent upstream perf optimizations (pending execution, corrected after review)
+
+**Basis:** downstream `dsh-better-edit@1.10.1` @ `55711340` (`HASH_STORE_VERSION = 13`, cursor `0b1934c`); upstream `pi-better-edit` `origin/main` @ `b66226f` (`0b1934c..origin/main` is 239 commits covering perf and non-perf work). `#471` is on `origin/main` as squash `5e278f5` (feature-branch equivalent `83a130c`). Pin every port by exact pre-`#472` commit SHA, never the moving branch/tag — `#472` adds structural refactors (splitting `hash-identity`, deepening `store-kernel`, unifying schema DDL ownership, refactoring `mutation-engine`/`undo`/`read-expansion`) that would drift paths. This is a **targeted performance port outside the absorbed cursor**: the cursor stays `0b1934c`.
+
+### Triage table (corrected after review)
+
+| Upstream item | Commit    | Verdict                          | Phase | Key note                                                                                                                                                              |
+| ------------- | --------- | -------------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `#385`        | `b1c89c8` | PORT (no schema)                 | 1     | char-code anchor materialization, drop `hashCache` spelling memo in `src/hashline/hash-assign.ts`                                                                     |
+| `#393`        | `1dd7655` | PORT (no schema)                 | 1     | hash-space exhaustion from occupancy count in `anchor-space.ts` + `hash-assign.ts`                                                                                    |
+| `#394`        | `43f3d2d` | ABSORBED-BY `#441` (conditional) | —     | batch lineage write; re-enable as cheap Phase 1 win if `#441` slips                                                                                                   |
+| `#400`        | `586c658` | ADAPT (no schema)                | 3     | grant leases only for committed diff rows; pair with `#447a` in `lineage-store.ts:grantLeases`                                                                        |
+| `#411`        | `eaaa638` | PER-HUNK triage                  | 3     | only after `#441`/`#460` so duplicate work is not ported twice                                                                                                        |
+| `#413`        | `adbf45c` | DEFER                            | —     | prompt-token budget, not runtime perf; needs own prompt parity audit                                                                                                  |
+| `#441`        | `55e3c1c` | ADAPT (schema, rescope)          | 2     | packed lineage; must update downstream sites listed below                                                                                                             |
+| `#444`        | `5e43d24` | ALREADY COVERED / DIVERGENT      | —     | model-facing diff cap covered by D-37 (`DIFF_REMOVED_CAP`); ledger note only                                                                                          |
+| `#445`        | `12f9989` | ADAPT (no schema)                | 1     | defer `splitLines`/canon hashing until after adopt-existing; fail closed on fresh snapshot mismatch                                                                   |
+| `#446`        | `9f55a43` | ADAPT (schema)                   | 2     | trigger-maintained committed-byte counter; prices packed `length(lineage)`                                                                                            |
+| `#447`        | `e3947ab` | ADAPT, split into 3 tickets      | 1/3   | `#447a` lease-refresh horizon (`lineage-store.ts:grantLeases`), paired with `#400`; `#447b` pure `decodeTextPassCounts` and `#447c` alignment-without-copy in Phase 1 |
+| `#457`        | `9b3e763` | DECLINE                          | —     | no downstream target: no `Proxy`/`guardDatabaseHandle` wrapper layer; `store-retry.ts` has no budget allocation                                                       |
+| `#458`        | `fc8b55f` | ADAPT, split                     | 1/2   | `#458a` pure-JS ASCII `xxh32` in Phase 1; `#458b/c` fused digests + zero-copy lineage in Phase 2 after `#441`                                                         |
+| `#460`        | `5db176a` | ADAPT (schema/with `#441`)       | 2     | LoadedSnapshotView, splice digests, sparse occupancy                                                                                                                  |
+| `#463`        | `6d26c1f` | ADAPT, split                     | 1/3   | `#463b` single-sort pairing + `#463c` zero-split `genDiff` in Phase 1; `#463a` O(window) stat-hit warm read in Phase 3 after ADR-0043                                 |
+| `#464`        | `c00d9c0` | ADAPT (schema)                   | 2/3   | `#464a/b` compact served mirror + migration (`outline_folds` preserved); `#464c` undo word-membership after `#441` packed anchor words (Phase 2/3)                    |
+| `#465`        | `e67d26d` | ADAPT (schema)                   | 4     | CoW `lineage_chunks` + manifest + generation cache/ABA + janitor/vacuum/lease-expiry updates                                                                          |
+| `#468`        | `1d4096d` | DECLINE/DEFER                    | —     | no downstream carrier (no outline chain-level headers)                                                                                                                |
+| `#471`        | `5e278f5` | PORT (no schema)                 | 1     | fuse ASCII check into XXH32 lane reads; squash on `origin/main` (feature-branch equivalent `83a130c`)                                                                 |
+
+### Blockers and resolved decisions
+
+1. **ADR-0043 vs Phase order.** ADR-0043 (stat-identity adoption) adds `file_snapshots.stat_key` + `idx_snapshots_path_stat`, so it belongs to Phase 2's schema bump (folded into v14, no extra copy-forward). ADR-0044 (pure pairing boundary trim, no schema) is Phase 0/1. Do not split ADR-0043 from its schema change.
+2. **`#441` downstream conflicts (must be handled in its ticket).**
+   - `src/hash-store.ts` calls `ensureSchema` -> `ensureLineageTables` before `migrateForward`; remove/gate `line_lineage` DDL or it is recreated empty on every reopen.
+   - Replace downstream-only `danglingSnapshotDeletionPredicate` (`src/lease-expiry.ts`) which queries `line_lineage`; use packed-lineage presence/validity, then chunk-aware form after Phase 4.
+   - Update direct `line_lineage` users: `src/hash-store.ts:825` (`sweepForeignAnchorGeneration`), `src/snapshot-store/vacuum.ts` delete/pricing, and the three lineage tests (`lineage-store`, `lineage-raw-hash-migration`, `checksum-miss-lineage-alignment`).
+   - v13 stores `canon_hash`/`raw_hash` as decimal `TEXT`; v14 migration parses into packed uint32 records (line_id u32 + canon u32 + raw u32 + 4 ASCII anchor bytes, high bit marks absent raw), failing closed on corrupt digests.
+3. **`migrateForward` and schema packaging.** `migrateForward(db, storePath)` is un-stepped and runs all data steps unconditionally; every v14/v15/v16 step must be idempotent and table/column-guarded (`outline_folds` included). Under ADR-0062, use **v14 -> v15 -> v16** for separate releases; if all land in one release, collapse to one `13 -> 14` bump with guarded internal sub-steps to avoid pointless generation churn and lost rollback slots.
+   - Update pinned assertions on every bump: `docs/divergence-from-upstream.md` schema row + `test/arch/ledger-links.test.ts`, `test/core/janitor-lifecycle-392.test.ts`, store migration/adoption/flap tests.
+   - File **ADR-0070** (0069 is taken; historical duplicates exist) covering the schema chain, `TEXT -> uint32` digest migration, and `danglingSnapshotDeletionPredicate` replacement.
+4. **`#464c` dependency.** Undo word-membership relies on `#441` packed anchor words (`anchorWordOf`, `anchorsAndAnchorWordsForSnapshotHash`); downstream `tool-undo.ts` only has one `restoredSet` today. Move out of Phase 1 to Phase 2/3.
+5. **`#463a` trade-off.** Upstream notes a warm-read `+15%` instruction trade-off for per-byte UTF-8 validation and a 1 MiB `RAW_RETAIN_MAX_BYTES` ceiling; benchmark against downstream `benchmark/read-retention.mjs` and `src/file-view.ts` before accepting.
+6. **`#465` downstream coupling.** Adds `lineage_chunks`, `file_snapshots.lineage_mode`, `snapshot_chunk_bytes` generation triggers; must update `src/store-janitor.ts` (`JANITOR_TABLES`, chunk reclaim), `vacuum.ts` chunk/manifest pricing, and `lease-expiry.ts` predicates.
+7. **Verification harness.** Existing `benchmark/run.mjs` measures model-side tokens and `benchmark/read-retention.mjs` measures post-GC heap retention, not runtime CPU/SQLite latency. Add a macOS-runnable runtime perf script (wall time / RSS / SQLite page bytes / statement counts) and capture the `55711340` baseline before Phase 1.
+8. **Cursor.** Keep the targeted-port model; cursor unchanged at `0b1934c`. Pin upstream commits by SHA; `#471` is `5e278f5` on `origin/main`.
+
+### Phases
+
+- **Phase 0 — unblock and record:** file ADR-0070; benchmark baseline on `55711340`; add `#445`/`#444` entries to the ledger; land ADR-0044 pairing boundary trim (`src/snapshot-store/pairing.ts`, differential corpus vs untrimmed).
+- **Phase 1 — no-schema hot-path wins:** `#458a+#471` pure-JS ASCII `xxh32` with xxhash-wasm parity tests; `#385` char-code anchors + drop `hashCache`; `#393` occupancy-count exhaustion; `#445` reuse materialized lines/fail-closed fresh mismatch; `#447b` count-only decode helper; `#447c` alignment without copying prior rows; `#463b` single-sort `pairLineage`; `#463c` zero-split `genDiff` (`src/edit-diff.ts` + `tool-undo.ts` + `edit-response.ts`). Gate: `pnpm run verify && pnpm run build`, ported parity/differential tests, runtime benchmark before/after.
+- **Phase 2 — storage foundation (schema v14):** `#441` packed lineage (line-table, migration from `line_lineage`, all conflict fixes above, lazy drift/identity gating adapted to SessionView/Mutation); `#458b/c` fused digests + zero-copy checked lineage; `#460` LoadedSnapshotView/splice digests/sparse occupancy; `#446` byte counter + O(1) vacuum fast path; ADR-0043 stat-key column/index + adoption; `#464c` undo word-membership. Gate: v13->v14 migration + rollback tests, packed-lineage parity, vacuum behavior unchanged.
+- **Phase 3 — read/served state (schema v15):** `#447b` callers wired to count-only decode; `#463a` O(window) stat-hit warm read with fail-closed canon checks; `#400` + `#447a` sparse lease grants/refresh in `grantLeases`; `#411` per-hunk leftovers; `#464a/b` compact served mirror (`mirror_mode`, guarded idempotent migration, `outline_folds` preserved, write-before-lease ordering and invalidation repair). Gate: warm-read parity/fallback tests, mirror repair tests, benchmark trade-off accepted.
+- **Phase 4 — CoW lineage (schema v16):** `#465` `lineage_chunks` + manifest + dual-seed chunk hash + generation-keyed ABA-safe cache + chunk-aware vacuum/janitor/lease-expiry predicates. Gate: chunk migration/rollback tests, dirty-chunk write measurement, janitor chunk-family tests.
+- **Phase 5 — record:** update `docs/absorption-plan.md`, `docs/divergence-from-upstream.md`, ADRs, `CHANGELOG.md` `[Unreleased]`; cursor stays `0b1934c` unless a full-sync decision is made.
+
 ## Checkpoint history & targeted-port ledger (archived from `AGENTS.md`)
 
 Moved out of `AGENTS.md` on 2026-12-03 so turn-0 context stays lean; `AGENTS.md` keeps the live cursor SHA (`0b1934ccd39dbabcb97ea9957e84b08d730391e7`) and links the sync procedure in `docs/agents/upstream-sync.md`, while this section preserves every prior checkpoint and targeted port verbatim.
