@@ -448,6 +448,7 @@ export async function execute(opts: {
     resultHashes: result.resultHashes,
     warnings: result.warnings,
     driftNotice: result.driftNotice,
+    driftServedRows: result.driftServedRows,
     appliedCount: result.appliedCount,
     noopCount: result.noopCount,
     totalAddedLines: result.totalAddedLines,
@@ -468,21 +469,26 @@ export async function execute(opts: {
     result: FileEditResult,
     built: ReturnType<typeof buildBatchResult>,
   ): Promise<boolean> => {
-    if (built.details.servedRows && built.details.servedRows.length > 0) {
-      const entry = built.details.servedByPath?.find(
-        (candidate) => candidate.path === result.displayPath,
+    const entry = built.details.servedByPath?.find(
+      (candidate) => candidate.path === result.displayPath,
+    );
+    if (entry && entry.servedRows.length > 0) {
+      // Ref: docs/absorption-plan.md — lease the committed diff rows and drift rows; active leases past the horizon refresh.
+      const leaseRows = [...entry.diffServedRows, ...entry.driftServedRows];
+      return recordServedTruncated(
+        sessionKey,
+        result.absolutePath,
+        entry.servedRows,
+        splitLines(result.result).length,
+        result.range.startLine - 1,
+        splitLines(result.result).map((l) => canon(l)),
+        {
+          content: result.result,
+          hashes: result.resultHashes,
+          leaseRows,
+          refreshRemaining: true,
+        },
       );
-      if (entry) {
-        return recordServedTruncated(
-          sessionKey,
-          result.absolutePath,
-          entry.servedRows,
-          splitLines(result.result).length,
-          result.range.startLine - 1,
-          splitLines(result.result).map((l) => canon(l)),
-          { content: result.result, hashes: result.resultHashes },
-        );
-      }
     }
     return true;
   };

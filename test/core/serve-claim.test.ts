@@ -89,7 +89,7 @@ describe("edit serve claim — the anchors the result advertises", () => {
       const abs = await harness.io.resolve("t.txt", cwd, new AbortController().signal);
       const store = (await loadHashStore(cwd)) as InternalHashStore;
 
-      const upsert = vi.spyOn(store, "upsertServed").mockImplementation(() => {
+      const upsert = vi.spyOn(store, "writeServedMirror").mockImplementation(() => {
         throw new Error("injected: post-commit serve fault");
       });
       let returned: string | undefined;
@@ -231,7 +231,7 @@ describe("read serve claim — the anchors the result shows", () => {
       const abs = await harness.io.resolve("t.txt", cwd, new AbortController().signal);
       const store = (await loadHashStore(cwd)) as InternalHashStore;
 
-      const upsert = vi.spyOn(store, "upsertServed").mockImplementation(() => {
+      const upsert = vi.spyOn(store, "writeServedMirror").mockImplementation(() => {
         throw new Error("injected: read serve fault");
       });
       let text: string;
@@ -288,7 +288,7 @@ describe("readAndServe boundary — the notice must reach the text channel", () 
     await withTempFile("t.txt", "a\nb\nc\n", async ({ cwd }) => {
       const harness = setupIntegrationTest(cwd);
       const store = (await loadHashStore(cwd)) as InternalHashStore;
-      const upsert = vi.spyOn(store, "upsertServed").mockImplementation(() => {
+      const upsert = vi.spyOn(store, "writeServedMirror").mockImplementation(() => {
         throw new Error("injected: read serve fault");
       });
       let result: Awaited<ReturnType<typeof readAndServe>>;

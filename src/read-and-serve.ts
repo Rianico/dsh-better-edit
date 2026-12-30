@@ -11,7 +11,7 @@
 import { abortIf } from "./utils.js";
 import { readView } from "./file-view.js";
 import { canon } from "./hashline/hash-assign.js";
-import { splitLines, visLines } from "./utils.js";
+import { splitLines } from "./utils.js";
 import { getAutoGuessFooter } from "./fs-bridge.js";
 import { MAX_HASH_LINES, isPromotableAnchorSpaceExhaustion } from "./hashline/hash-assign.js";
 import { formatReadWarning } from "./domain-errors.js";
@@ -269,7 +269,7 @@ export async function readAndServe(
     hadUtf8DecodeErrors: view.hadUtf8DecodeErrors,
     absolutePath: view.absolutePath,
     normalized: view.normalized,
-    totalLines: visLines(view.normalized).length,
+    totalLines: view.lineCount,
     warning,
     ...(view.note === undefined ? {} : { note: view.note }),
     ...(view.noteFailure === undefined ? {} : { noteFailure: view.noteFailure }),

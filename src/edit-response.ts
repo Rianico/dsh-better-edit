@@ -17,7 +17,12 @@ export type EditDetails = {
   classification?: "noop";
   metrics?: RMetrics;
   servedRows?: ServedRow[];
-  servedByPath?: Array<{ path: string; servedRows: ServedRow[] }>;
+  servedByPath?: Array<{
+    path: string;
+    servedRows: ServedRow[];
+    diffServedRows: ServedRow[];
+    driftServedRows: ServedRow[];
+  }>;
   warnings?: string[];
   driftNotice?: string;
   /** A dry run: the diff is hypothetical and no anchor was served. */
@@ -199,6 +204,8 @@ export type BatchSection = {
   resultHashes: string[];
   warnings: string[] | undefined;
   driftNotice: string | undefined;
+  /** Rows the drift notice showed this edit, leased alongside the diff rows. */
+  driftServedRows?: readonly ServedRow[];
   appliedCount: number;
   noopCount: number;
   totalAddedLines: number;
@@ -299,7 +306,7 @@ export function buildBatchResult(sections: BatchSection[], dryRun = false): TRes
     };
   }
 
-  const servedByPath: Array<{ path: string; servedRows: ServedRow[] }> = [];
+  const servedByPath: NonNullable<EditDetails["servedByPath"]> = [];
   const diffParts: string[] = [];
   for (const s of appliedFiles) {
     const diffResult = diffBySection.get(s)!;
@@ -309,7 +316,12 @@ export function buildBatchResult(sections: BatchSection[], dryRun = false): TRes
       denseRows.push({ position: i, hash: s.resultHashes[i]! });
     }
     if (!dryRun && denseRows.length > 0) {
-      servedByPath.push({ path: s.path, servedRows: denseRows });
+      servedByPath.push({
+        path: s.path,
+        servedRows: denseRows,
+        diffServedRows: diffResult.servedRows,
+        driftServedRows: [...(s.driftServedRows ?? [])],
+      });
     }
   }
   const diff = diffParts.join("\n\n");

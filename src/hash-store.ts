@@ -59,10 +59,28 @@ import {
   type LineageStore,
   type MaterializedSnapshot,
 } from "./snapshot-store/lineage-store.js";
-import { snapshotEpochKey } from "./snapshot-store/epoch.js";
+import {
+  isCurrentSnapshotEpoch,
+  snapshotEpochKey,
+  snapshotEpochPrefix,
+} from "./snapshot-store/epoch.js";
 import { ensureSnapshotCommittedBytesCounter } from "./snapshot-store/committed-bytes.js";
 export { SNAPSHOT_COMMITTED_BYTES_TABLE } from "./snapshot-store/committed-bytes.js";
-import { migrateLineageToPackedColumns, type LoadedSnapshotView } from "./snapshot-lineage.js";
+import {
+  decodeSnapshotLineageAnchors,
+  migrateLineageToPackedColumns,
+  snapshotLineageDedupedMirrorEquals,
+  validateSnapshotLineageBlob,
+  type LoadedSnapshotView,
+} from "./snapshot-lineage.js";
+import {
+  decodeMirrorPayload,
+  dedupServedAnchors,
+  encodeSpansPayload,
+  parseLegacyServedList,
+  type ServedMirrorMode,
+} from "./served-mirror-codec.js";
+import { SERVED_MAX_LINES } from "./hashline/geometry.js";
 import {
   foreignGenerationLeaseDeletionPredicate,
   foreignGenerationSnapshotDeletionPredicate,
@@ -235,6 +253,11 @@ interface Prepared {
   fileUndoDeletePath: (...params: SqlParams) => void;
   servedMetaGet: (...params: SqlParams) => Record<string, unknown> | undefined;
   servedMetaUpsert: (...params: SqlParams) => void;
+  servedMetaMirrorUpsert: (...params: (string | number | null)[]) => void;
+  servedMetaClearMirror: (...params: SqlParams) => void;
+  servedMetaRefreshMirrorUpdatedAt: (...params: SqlParams) => void;
+  servedLeasesDeletePair: (...params: SqlParams) => void;
+  servedSnapshotBinding: (...params: SqlParams) => MirrorSnapshotBindingRow | undefined;
   servedMetaReportedUpsert: (...params: SqlParams) => void;
   servedMetaReportedClear: (...params: SqlParams) => void;
   servedMetaRetiredUpsert: (...params: SqlParams) => void;
@@ -348,8 +371,39 @@ export interface CutTransactionMember extends FileUndoRecord {
  * Served persistence — internal, owned by SessionView. Not part of the public HashStore API.
  * SessionView is the sole owner of the served merge invariant; HashStore is the persistence adapter.
  */
+export interface ServedMirrorState {
+  values: (string | null)[];
+  mode: ServedMirrorMode | null;
+  snapshotId: number | null;
+  snapshotHash: string | null;
+  updatedAt: number | null;
+  invalidated: boolean;
+}
+
+export interface ServedMirrorInput {
+  values: readonly (string | null)[];
+  snapshotId?: number | null;
+  snapshotHash?: string | null;
+}
+
+interface MirrorSnapshotBindingRow {
+  snapshot_id: number;
+  path: string;
+  snapshot_hash: string;
+  line_count: number;
+  lineage: Uint8Array | null;
+}
+
 export interface ServedPersistence {
   getServed(sessionKey: string, path: string): (string | null)[];
+  getServedMirrorState(sessionKey: string, path: string): ServedMirrorState;
+  writeServedMirror(sessionKey: string, path: string, input: ServedMirrorInput): void;
+  refreshServedMirrorUpdatedAt(
+    sessionKey: string,
+    path: string,
+    updatedAt: number,
+    refreshBefore: number,
+  ): void;
   getServedReported(sessionKey: string, path: string): Set<string>;
   getAnchorReservations(sessionKey: string, path: string): AnchorReservations;
   getRetiredAnchors(sessionKey: string, path: string): Set<string>;
@@ -451,6 +505,77 @@ function openDbWithBusyRetry(storePath: string): {
   stmts: Prepared;
 } {
   return withBusyRetry(() => openDb(storePath));
+}
+
+/**
+ * Bounded parsed-mirror cache (#411/#409): hits are validated against the exact stored raw
+ * payload, or a dense row's binding key (`snapshotId` + `snapshotHash` + `updated_at`). The map
+ * is keyed by `(session, path)` and cleared on every served-meta write, clear, delete, prune,
+ * wipe, sweep or rebuild; external row changes fail validation on the next read.
+ */
+const SERVED_MIRROR_CACHE_MAX_ENTRIES = 8;
+
+interface CachedServedMirror {
+  readonly raw: string;
+  readonly values: readonly (string | null)[];
+}
+
+const servedMirrorCaches = new WeakMap<DatabaseSync, Map<string, CachedServedMirror>>();
+
+function servedMirrorCacheKey(sessionKey: string, path: string): string {
+  return JSON.stringify([sessionKey, path]);
+}
+
+function invalidateServedMirrorCache(db: DatabaseSync): void {
+  servedMirrorCaches.get(db)?.clear();
+}
+
+function forgetServedMirror(db: DatabaseSync, sessionKey: string, path: string): void {
+  servedMirrorCaches.get(db)?.delete(servedMirrorCacheKey(sessionKey, path));
+}
+
+function cachedServedMirror(
+  db: DatabaseSync,
+  sessionKey: string,
+  path: string,
+  raw: string,
+): readonly (string | null)[] | undefined {
+  const cache = servedMirrorCaches.get(db);
+  if (cache === undefined) return undefined;
+  const key = servedMirrorCacheKey(sessionKey, path);
+  const entry = cache.get(key);
+  if (entry === undefined) return undefined;
+  if (entry.raw !== raw) {
+    cache.delete(key);
+    return undefined;
+  }
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry.values;
+}
+
+function rememberServedMirror(
+  db: DatabaseSync,
+  sessionKey: string,
+  path: string,
+  raw: string,
+  values: readonly (string | null)[],
+): readonly (string | null)[] {
+  const frozen = Object.freeze([...values]);
+  let cache = servedMirrorCaches.get(db);
+  if (cache === undefined) {
+    cache = new Map();
+    servedMirrorCaches.set(db, cache);
+  }
+  const key = servedMirrorCacheKey(sessionKey, path);
+  cache.delete(key);
+  cache.set(key, { raw, values: frozen });
+  while (cache.size > SERVED_MIRROR_CACHE_MAX_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+  return frozen;
 }
 
 /** One open store per store path (per workspace); parallel sessions share per-workspace dbs. */
@@ -575,6 +700,36 @@ const CUT_INTENT_DDL =
   "created_at INTEGER NOT NULL" +
   ")";
 /**
+ * The one served-mirror row shape (v15): `hashes` is nullable (a dense row carries no payload)
+ * and the three mirror columns bind a dense row to its committed snapshot. The fresh DDL, the
+ * v14 rebuild copy list and the shape introspection guard all derive from this field list.
+ */
+const SERVED_META_TARGET_FIELDS: ReadonlyArray<readonly [string, string]> = [
+  ["session_id", "TEXT NOT NULL"],
+  ["file_path", "TEXT NOT NULL"],
+  ["hashes", "TEXT"],
+  ["reported", "TEXT"],
+  ["retired", "TEXT"],
+  ["canons", "TEXT"],
+  ["cards", "TEXT"],
+  ["outline_folds", "TEXT"],
+  ["mirror_mode", "TEXT"],
+  ["mirror_snapshot_id", "INTEGER"],
+  ["mirror_snapshot_hash", "TEXT"],
+  ["updated_at", "INTEGER NOT NULL"],
+];
+const SERVED_META_TARGET_COLUMNS = SERVED_META_TARGET_FIELDS.map(([name]) => name);
+const SERVED_META_TARGET_BODY =
+  SERVED_META_TARGET_FIELDS.map(([name, definition]) => name + " " + definition).join(", ") +
+  ", PRIMARY KEY (session_id, file_path)";
+const SERVED_META_DDL =
+  "CREATE TABLE IF NOT EXISTS served_session_meta (" + SERVED_META_TARGET_BODY + ")";
+const SERVED_META_REBUILD_DDL =
+  "CREATE TABLE served_session_meta_new (" + SERVED_META_TARGET_BODY + ")";
+const SERVED_META_COPY_COLUMNS =
+  "session_id, file_path, hashes, reported, retired, canons, cards, outline_folds, updated_at";
+
+/**
  * v7 state tables. All additive (IF NOT EXISTS), owned by this build: a v6
  * process never names them, so a version flap cannot cost v7 anything.
  */
@@ -582,20 +737,7 @@ function ensureV7Tables(db: DatabaseSync): void {
   ensureLineageTables(db);
   db.exec(FILE_UNDO_DDL);
   db.exec(CUT_INTENT_DDL);
-  db.exec(
-    "CREATE TABLE IF NOT EXISTS served_session_meta (" +
-      "session_id TEXT NOT NULL, " +
-      "file_path TEXT NOT NULL, " +
-      "hashes TEXT NOT NULL, " +
-      "reported TEXT, " +
-      "retired TEXT, " +
-      "canons TEXT, " +
-      "cards TEXT, " +
-      "outline_folds TEXT, " +
-      "updated_at INTEGER NOT NULL, " +
-      "PRIMARY KEY (session_id, file_path)" +
-      ")",
-  );
+  db.exec(SERVED_META_DDL);
 }
 
 /** The `file_undo` primary-key columns in key order; a composite key's order is part of the key. */
@@ -753,6 +895,175 @@ function copyServedShellIntoMeta(db: DatabaseSync): void {
   ).run();
 }
 
+interface ServedMetaColumnInfo {
+  name: string;
+  notnull: number;
+}
+
+function servedMetaIntrospection(db: DatabaseSync): ServedMetaColumnInfo[] {
+  return db
+    .prepare("PRAGMA table_info(served_session_meta)")
+    .all() as unknown as ServedMetaColumnInfo[];
+}
+
+function isServedMetaTargetShape(columns: readonly ServedMetaColumnInfo[]): boolean {
+  if (columns.length !== SERVED_META_TARGET_COLUMNS.length) return false;
+  for (let index = 0; index < columns.length; index++) {
+    if (columns[index]!.name !== SERVED_META_TARGET_COLUMNS[index]) return false;
+  }
+  const hashes = columns.find((column) => column.name === "hashes");
+  return hashes !== undefined && hashes.notnull === 0;
+}
+
+/**
+ * The v15 step (a): rebuild `served_session_meta` onto nullable `hashes` plus the three mirror
+ * columns, preserving every row and every legacy column. Guarded by `PRAGMA table_info`, so a
+ * fresh v15 store or a completed migration skips it; runs in the caller's transaction.
+ */
+function ensureServedMetaV15Shape(db: DatabaseSync): void {
+  const columns = servedMetaIntrospection(db);
+  if (columns.length === 0) return;
+  if (isServedMetaTargetShape(columns)) return;
+  const present = new Set(columns.map((column) => column.name));
+  for (const name of ["hashes", "reported", "retired", "canons", "cards", "outline_folds"]) {
+    if (!present.has(name)) addColumnIfMissing(db, "served_session_meta", name, "TEXT");
+  }
+  let rebuildOpen = false;
+  try {
+    if (!db.isTransaction) {
+      db.exec("BEGIN IMMEDIATE");
+      rebuildOpen = true;
+    }
+    db.exec("DROP TABLE IF EXISTS served_session_meta_new");
+    db.exec(SERVED_META_REBUILD_DDL);
+    db.exec(
+      "INSERT INTO served_session_meta_new (" +
+        SERVED_META_COPY_COLUMNS +
+        ") SELECT " +
+        SERVED_META_COPY_COLUMNS +
+        " FROM served_session_meta",
+    );
+    db.exec("DROP TABLE served_session_meta");
+    db.exec("ALTER TABLE served_session_meta_new RENAME TO served_session_meta");
+    if (rebuildOpen) {
+      db.exec("COMMIT");
+      rebuildOpen = false;
+    }
+  } catch (error) {
+    if (rebuildOpen) {
+      try {
+        db.exec("ROLLBACK");
+      } catch (rollbackError) {
+        emitPluginNotice(format(rollbackError));
+      }
+    }
+    throw error;
+  } finally {
+    invalidateServedMirrorCache(db);
+  }
+}
+
+interface LegacyMirrorRow {
+  session_id: string;
+  file_path: string;
+  hashes: string;
+}
+
+interface MirrorBindingCandidate {
+  snapshot_id: number;
+  snapshot_hash: string;
+  line_count: number;
+  lineage: Uint8Array | null;
+}
+
+/**
+ * The v15 step (b): lossless legacy-row conversion. A legacy JSON-array row becomes a dense
+ * binding when a committed current-epoch snapshot for the path carries exactly its
+ * duplicate-resolved lineage; otherwise spans when the spans payload is strictly smaller; rows
+ * neither (or unparsable) stay legacy-readable. Every UPDATE is guarded on the observed raw row,
+ * and the step joins the caller's transaction (or owns one when called standalone).
+ */
+function migrateLegacyServedMirrors(db: DatabaseSync): void {
+  const columns = servedMetaIntrospection(db);
+  if (!columns.some((column) => column.name === "mirror_mode")) return;
+  const ownedTransaction = !db.isTransaction;
+  if (ownedTransaction) db.exec("BEGIN IMMEDIATE");
+  try {
+    const rows = db
+      .prepare(
+        "SELECT session_id, file_path, hashes FROM served_session_meta " +
+          "WHERE mirror_mode IS NULL AND hashes IS NOT NULL",
+      )
+      .all() as unknown as LegacyMirrorRow[];
+    if (rows.length > 0) {
+      const update = db.prepare(
+        "UPDATE served_session_meta SET hashes = ?, mirror_mode = 'spans', " +
+          "mirror_snapshot_id = NULL, mirror_snapshot_hash = NULL " +
+          "WHERE session_id = ? AND file_path = ? AND mirror_mode IS NULL AND hashes = ?",
+      );
+      const denseUpdate = db.prepare(
+        "UPDATE served_session_meta SET hashes = NULL, mirror_mode = 'dense', " +
+          "mirror_snapshot_id = ?, mirror_snapshot_hash = ? " +
+          "WHERE session_id = ? AND file_path = ? AND mirror_mode IS NULL AND hashes = ?",
+      );
+      const snapshotStmt = db
+        .prepare("PRAGMA table_info(file_snapshots)")
+        .all()
+        .some((column) => (column as { name: string }).name === "lineage")
+        ? db.prepare(
+            "SELECT snapshot_id, snapshot_hash, line_count, lineage FROM file_snapshots " +
+              "WHERE path = ? AND committed = 1 AND snapshot_hash LIKE ? " +
+              "ORDER BY created_at DESC, snapshot_id DESC",
+          )
+        : undefined;
+      const epochLike = `${snapshotEpochPrefix()}%`;
+      for (const row of rows) {
+        const parsed = parseLegacyServedList(row.hashes);
+        if (parsed === undefined) continue;
+        let bound = false;
+        if (snapshotStmt !== undefined && parsed.length > 0) {
+          const candidates = snapshotStmt.all(
+            row.file_path,
+            epochLike,
+          ) as unknown as MirrorBindingCandidate[];
+          for (const candidate of candidates) {
+            if (candidate.line_count !== parsed.length) continue;
+            const bytes = validateSnapshotLineageBlob(candidate.lineage, candidate.line_count);
+            if (bytes === null) continue;
+            if (!snapshotLineageDedupedMirrorEquals(bytes, parsed)) continue;
+            denseUpdate.run(
+              candidate.snapshot_id,
+              candidate.snapshot_hash,
+              row.session_id,
+              row.file_path,
+              row.hashes,
+            );
+            bound = true;
+            break;
+          }
+        }
+        if (bound) continue;
+        if (parsed.length > SERVED_MAX_LINES) continue;
+        const payload = encodeSpansPayload(parsed);
+        if (payload.length >= row.hashes.length) continue;
+        update.run(payload, row.session_id, row.file_path, row.hashes);
+      }
+    }
+    if (ownedTransaction) db.exec("COMMIT");
+  } catch (error) {
+    if (ownedTransaction) {
+      try {
+        db.exec("ROLLBACK");
+      } catch (rollbackError) {
+        emitPluginNotice(format(rollbackError));
+      }
+    }
+    throw error;
+  } finally {
+    invalidateServedMirrorCache(db);
+  }
+}
+
 /**
  * The single atomic forward migration. Called only when the stamp differs
  * from HASH_STORE_VERSION (including an absent or non-integer stamp on a
@@ -770,7 +1081,9 @@ function migrateForward(db: DatabaseSync, storePath: string): void {
     migrationOpen = true;
     assertNotNewer(storedVersion(db), storePath);
     migrateLineageToPackedColumns(db);
+    ensureServedMetaV15Shape(db);
     copyServedShellIntoMeta(db);
+    migrateLegacyServedMirrors(db);
     db.prepare(
       "INSERT INTO meta (key, value) VALUES ('version', ?) " +
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -830,6 +1143,7 @@ function sweepForeignAnchorGeneration(db: DatabaseSync): void {
     );
     db.prepare(`DELETE FROM served_leases WHERE ${foreignLeases.sql}`).run(...foreignLeases.params);
     db.prepare("DELETE FROM served_session_meta").run();
+    invalidateServedMirrorCache(db);
     db.prepare(`DELETE FROM file_undo WHERE snapshot_hash IS NULL OR ${foreignSnapshots.sql}`).run(
       ...foreignSnapshots.params,
     );
@@ -898,11 +1212,38 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
   const cutIntentDelStmt = db.prepare("DELETE FROM cut_intent WHERE txn_id = ?");
   const fileUndoDelPathStmt = db.prepare("DELETE FROM file_undo WHERE path = ?");
   const servedMetaGetStmt = db.prepare(
-    "SELECT hashes, reported, retired, canons, cards, outline_folds FROM served_session_meta WHERE session_id = ? AND file_path = ?",
+    "SELECT hashes, mirror_mode, mirror_snapshot_id, mirror_snapshot_hash, reported, retired, " +
+      "canons, cards, outline_folds, updated_at FROM served_session_meta " +
+      "WHERE session_id = ? AND file_path = ?",
   );
   const servedMetaUpsertStmt = db.prepare(
     "INSERT INTO served_session_meta (session_id, file_path, hashes, updated_at) VALUES (?, ?, ?, ?) " +
-      "ON CONFLICT(session_id, file_path) DO UPDATE SET hashes = excluded.hashes, updated_at = excluded.updated_at",
+      "ON CONFLICT(session_id, file_path) DO UPDATE SET hashes = excluded.hashes, " +
+      "mirror_mode = NULL, mirror_snapshot_id = NULL, mirror_snapshot_hash = NULL, " +
+      "updated_at = excluded.updated_at",
+  );
+  const servedMetaMirrorUpsertStmt = db.prepare(
+    "INSERT INTO served_session_meta (session_id, file_path, hashes, mirror_mode, " +
+      "mirror_snapshot_id, mirror_snapshot_hash, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(session_id, file_path) DO UPDATE SET hashes = excluded.hashes, " +
+      "mirror_mode = excluded.mirror_mode, mirror_snapshot_id = excluded.mirror_snapshot_id, " +
+      "mirror_snapshot_hash = excluded.mirror_snapshot_hash, updated_at = excluded.updated_at",
+  );
+  const servedMetaClearMirrorStmt = db.prepare(
+    "UPDATE served_session_meta SET hashes = NULL, mirror_mode = NULL, " +
+      "mirror_snapshot_id = NULL, mirror_snapshot_hash = NULL " +
+      "WHERE session_id = ? AND file_path = ?",
+  );
+  const servedMetaRefreshMirrorUpdatedAtStmt = db.prepare(
+    "UPDATE served_session_meta SET updated_at = ? WHERE session_id = ? AND file_path = ? " +
+      "AND (hashes IS NOT NULL OR mirror_mode IS NOT NULL) AND updated_at < ?",
+  );
+  const servedLeasesDeletePairStmt = db.prepare(
+    "DELETE FROM served_leases WHERE session_id = ? AND file_path = ?",
+  );
+  const servedSnapshotBindingStmt = db.prepare(
+    "SELECT snapshot_id, path, snapshot_hash, line_count, lineage FROM file_snapshots " +
+      "WHERE path = ? AND snapshot_hash = ? AND committed = 1 AND snapshot_hash LIKE ? LIMIT 1",
   );
   const servedMetaReportedUpsertStmt = db.prepare(
     "INSERT INTO served_session_meta (session_id, file_path, hashes, reported, updated_at) VALUES (?, ?, '[]', ?, ?) " +
@@ -1006,79 +1347,179 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
     servedMetaGet: (...params) =>
       servedMetaGetStmt.get(...params) as Record<string, unknown> | undefined,
     servedMetaUpsert: (...params) => {
-      withBusyRetry(() => {
-        servedMetaUpsertStmt.run(...params);
-      });
+      try {
+        withBusyRetry(() => {
+          servedMetaUpsertStmt.run(...params);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
+    },
+    servedMetaMirrorUpsert: (...params) => {
+      try {
+        withBusyRetry(() => {
+          servedMetaMirrorUpsertStmt.run(...params);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
+    },
+    servedMetaClearMirror: (...params) => {
+      try {
+        withBusyRetry(() => {
+          servedMetaClearMirrorStmt.run(...params);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
+    },
+    servedMetaRefreshMirrorUpdatedAt: (...params) => {
+      try {
+        withBusyRetry(() => {
+          servedMetaRefreshMirrorUpdatedAtStmt.run(...params);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
+    },
+    servedLeasesDeletePair: (...params) => {
+      try {
+        withBusyRetry(() => {
+          servedLeasesDeletePairStmt.run(...params);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
+    },
+    servedSnapshotBinding: (...params) => {
+      const row = servedSnapshotBindingStmt.get(...params) as MirrorSnapshotBindingRow | undefined;
+      return row;
     },
     servedMetaReportedUpsert: (...params) => {
-      withBusyRetry(() => {
-        servedMetaReportedUpsertStmt.run(...params);
-      });
+      try {
+        withBusyRetry(() => {
+          servedMetaReportedUpsertStmt.run(...params);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
     },
     servedMetaReportedClear: (...params) => {
-      withBusyRetry(() => {
-        servedMetaReportedClearStmt.run(params[1], params[0], params[2]);
-      });
+      try {
+        withBusyRetry(() => {
+          servedMetaReportedClearStmt.run(params[1], params[0], params[2]);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
     },
     servedMetaRetiredUpsert: (...params) => {
-      withBusyRetry(() => {
-        servedMetaRetiredUpsertStmt.run(...params);
-      });
+      try {
+        withBusyRetry(() => {
+          servedMetaRetiredUpsertStmt.run(...params);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
     },
     servedMetaRetiredClear: (...params) => {
-      withBusyRetry(() => {
-        servedMetaRetiredClearStmt.run(params[1], params[0], params[2]);
-      });
+      try {
+        withBusyRetry(() => {
+          servedMetaRetiredClearStmt.run(params[1], params[0], params[2]);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
     },
     servedMetaCanonsUpsert: (...params) => {
-      withBusyRetry(() => {
-        servedMetaCanonsUpsertStmt.run(...params);
-      });
+      try {
+        withBusyRetry(() => {
+          servedMetaCanonsUpsertStmt.run(...params);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
     },
     servedMetaCanonsClear: (...params) => {
-      withBusyRetry(() => {
-        servedMetaCanonsClearStmt.run(params[1], params[0], params[2]);
-      });
+      try {
+        withBusyRetry(() => {
+          servedMetaCanonsClearStmt.run(params[1], params[0], params[2]);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
     },
     servedMetaCardsUpsert: (...params) => {
-      withBusyRetry(() => {
-        servedMetaCardsUpsertStmt.run(...params);
-      });
+      try {
+        withBusyRetry(() => {
+          servedMetaCardsUpsertStmt.run(...params);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
     },
     servedMetaCardsClear: (...params) => {
-      withBusyRetry(() => {
-        servedMetaCardsClearStmt.run(params[1], params[0], params[2]);
-      });
+      try {
+        withBusyRetry(() => {
+          servedMetaCardsClearStmt.run(params[1], params[0], params[2]);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
     },
     servedMetaOutlineFoldsUpsert: (...params) => {
-      withBusyRetry(() => {
-        servedMetaOutlineFoldsUpsertStmt.run(...params);
-      });
+      try {
+        withBusyRetry(() => {
+          servedMetaOutlineFoldsUpsertStmt.run(...params);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
     },
     servedMetaOutlineFoldsClear: (...params) => {
-      withBusyRetry(() => {
-        servedMetaOutlineFoldsClearStmt.run(params[1], params[0], params[2]);
-      });
+      try {
+        withBusyRetry(() => {
+          servedMetaOutlineFoldsClearStmt.run(params[1], params[0], params[2]);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
     },
     servedMetaDelete: (...params) => {
-      withBusyRetry(() => {
-        servedMetaDeleteStmt.run(...params);
-      });
+      try {
+        withBusyRetry(() => {
+          servedMetaDeleteStmt.run(...params);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
     },
     servedMetaDeletePath: (...params) => {
-      withBusyRetry(() => {
-        servedMetaDeletePathStmt.run(...params);
-      });
+      try {
+        withBusyRetry(() => {
+          servedMetaDeletePathStmt.run(...params);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
     },
     servedMetaWipe: (...params) => {
-      withBusyRetry(() => {
-        servedMetaWipeStmt.run(...params);
-      });
+      try {
+        withBusyRetry(() => {
+          servedMetaWipeStmt.run(...params);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
     },
     servedMetaPruneOlderThan: (...params) => {
-      withBusyRetry(() => {
-        servedMetaPruneOlderThanStmt.run(...params);
-      });
+      try {
+        withBusyRetry(() => {
+          servedMetaPruneOlderThanStmt.run(...params);
+        });
+      } finally {
+        invalidateServedMirrorCache(db);
+      }
     },
   };
   return { db, stmts };
@@ -1177,6 +1618,260 @@ function makeDomainStore(
       deleteUndoImpl(path, sessionKey);
       return undefined;
     }
+  }
+
+  const EMPTY_SERVED_VALUES: readonly (string | null)[] = Object.freeze([]);
+
+  interface ServedMirrorView {
+    readonly values: readonly (string | null)[];
+    readonly mode: ServedMirrorMode | null;
+    readonly snapshotId: number | null;
+    readonly snapshotHash: string | null;
+    readonly updatedAt: number | null;
+    readonly invalidated: boolean;
+  }
+
+  function invalidatedMirrorView(updatedAt: number | null): ServedMirrorView {
+    return {
+      values: EMPTY_SERVED_VALUES,
+      mode: null,
+      snapshotId: null,
+      snapshotHash: null,
+      updatedAt,
+      invalidated: true,
+    };
+  }
+
+  function emptyMirrorView(updatedAt: number | null): ServedMirrorView {
+    return {
+      values: EMPTY_SERVED_VALUES,
+      mode: null,
+      snapshotId: null,
+      snapshotHash: null,
+      updatedAt,
+      invalidated: false,
+    };
+  }
+
+  function repairDetachedDenseMirror(
+    sessionKey: string,
+    path: string,
+    updatedAt: number | null,
+  ): ServedMirrorView {
+    try {
+      withTransaction(db, () => {
+        stmts.servedMetaClearMirror(sessionKey, path);
+        stmts.servedLeasesDeletePair(sessionKey, path);
+      });
+    } finally {
+      forgetServedMirror(db, sessionKey, path);
+    }
+    return invalidatedMirrorView(updatedAt);
+  }
+
+  function readMirrorRow(sessionKey: string, path: string): ServedMirrorView {
+    const row = stmts.servedMetaGet(sessionKey, path);
+    if (row === undefined) {
+      forgetServedMirror(db, sessionKey, path);
+      return emptyMirrorView(null);
+    }
+    const updatedAt = typeof row["updated_at"] === "number" ? row["updated_at"] : null;
+    const modeRaw = row["mirror_mode"];
+    const hashes = row["hashes"];
+    if (modeRaw === "dense") {
+      if (typeof hashes === "string") return repairDetachedDenseMirror(sessionKey, path, updatedAt);
+      const snapshotId = row["mirror_snapshot_id"];
+      const snapshotHash = row["mirror_snapshot_hash"];
+      if (
+        typeof snapshotId !== "number" ||
+        !Number.isSafeInteger(snapshotId) ||
+        snapshotId < 0 ||
+        typeof snapshotHash !== "string" ||
+        snapshotHash.length === 0 ||
+        !isCurrentSnapshotEpoch(snapshotHash)
+      ) {
+        return repairDetachedDenseMirror(sessionKey, path, updatedAt);
+      }
+      const binding = stmts.servedSnapshotBinding(path, snapshotHash, `${snapshotEpochPrefix()}%`);
+      if (
+        binding === undefined ||
+        binding.snapshot_id !== snapshotId ||
+        binding.path !== path ||
+        binding.snapshot_hash !== snapshotHash ||
+        !Number.isSafeInteger(binding.line_count) ||
+        binding.line_count < 0
+      ) {
+        return repairDetachedDenseMirror(sessionKey, path, updatedAt);
+      }
+      const raw = `dense:${snapshotId}:${snapshotHash}:${updatedAt ?? 0}`;
+      const cached = cachedServedMirror(db, sessionKey, path, raw);
+      if (cached !== undefined && cached.length === binding.line_count) {
+        return {
+          values: cached,
+          mode: "dense",
+          snapshotId,
+          snapshotHash,
+          updatedAt,
+          invalidated: false,
+        };
+      }
+      const bytes = validateSnapshotLineageBlob(binding.lineage, binding.line_count);
+      if (bytes === null) return repairDetachedDenseMirror(sessionKey, path, updatedAt);
+      const anchors = decodeSnapshotLineageAnchors(bytes);
+      if (anchors.length !== binding.line_count) {
+        return repairDetachedDenseMirror(sessionKey, path, updatedAt);
+      }
+      const values = rememberServedMirror(db, sessionKey, path, raw, dedupServedAnchors(anchors));
+      return {
+        values,
+        mode: "dense",
+        snapshotId,
+        snapshotHash,
+        updatedAt,
+        invalidated: false,
+      };
+    }
+    if (modeRaw !== null && modeRaw !== "spans") {
+      stmts.servedMetaDelete(sessionKey, path);
+      forgetServedMirror(db, sessionKey, path);
+      return invalidatedMirrorView(null);
+    }
+    if (hashes === null) {
+      if (modeRaw === "spans") {
+        stmts.servedMetaDelete(sessionKey, path);
+        forgetServedMirror(db, sessionKey, path);
+        return invalidatedMirrorView(null);
+      }
+      return emptyMirrorView(updatedAt);
+    }
+    if (typeof hashes !== "string") {
+      stmts.servedMetaDelete(sessionKey, path);
+      forgetServedMirror(db, sessionKey, path);
+      return invalidatedMirrorView(null);
+    }
+    const cached = cachedServedMirror(db, sessionKey, path, hashes);
+    if (cached !== undefined) {
+      return {
+        values: cached,
+        mode: modeRaw as ServedMirrorMode | null,
+        snapshotId: null,
+        snapshotHash: null,
+        updatedAt,
+        invalidated: false,
+      };
+    }
+    const parsed = decodeMirrorPayload(hashes);
+    if (parsed === undefined) {
+      stmts.servedMetaDelete(sessionKey, path);
+      forgetServedMirror(db, sessionKey, path);
+      return invalidatedMirrorView(null);
+    }
+    const values = rememberServedMirror(db, sessionKey, path, hashes, parsed);
+    return {
+      values,
+      mode: modeRaw as ServedMirrorMode | null,
+      snapshotId: null,
+      snapshotHash: null,
+      updatedAt,
+      invalidated: false,
+    };
+  }
+
+  function publicMirrorState(view: ServedMirrorView): ServedMirrorState {
+    return {
+      values: [...view.values],
+      mode: view.mode,
+      snapshotId: view.snapshotId,
+      snapshotHash: view.snapshotHash,
+      updatedAt: view.updatedAt,
+      invalidated: view.invalidated,
+    };
+  }
+
+  function resolveDenseBinding(
+    path: string,
+    values: readonly (string | null)[],
+    snapshotHash: string | null | undefined,
+    snapshotId: number | null,
+  ): { snapshotId: number; snapshotHash: string } | null {
+    if (typeof snapshotHash !== "string" || !isCurrentSnapshotEpoch(snapshotHash)) return null;
+    const binding = stmts.servedSnapshotBinding(path, snapshotHash, `${snapshotEpochPrefix()}%`);
+    if (binding === undefined) return null;
+    if (binding.path !== path || binding.snapshot_hash !== snapshotHash) return null;
+    if (snapshotId !== null && binding.snapshot_id !== snapshotId) return null;
+    if (
+      !Number.isSafeInteger(binding.line_count) ||
+      binding.line_count < 0 ||
+      binding.line_count !== values.length
+    ) {
+      return null;
+    }
+    const bytes = validateSnapshotLineageBlob(binding.lineage, binding.line_count);
+    if (bytes === null) return null;
+    if (!snapshotLineageDedupedMirrorEquals(bytes, values)) return null;
+    return { snapshotId: binding.snapshot_id, snapshotHash: binding.snapshot_hash };
+  }
+
+  function writeServedMirrorImpl(sessionKey: string, path: string, input: ServedMirrorInput): void {
+    const values = input.values;
+    if (!isValidServedList(values)) throw new TypeError("invalid served mirror values");
+    if (values.length > SERVED_MAX_LINES) throw new RangeError("served mirror exceeds line cap");
+    const current = readMirrorRow(sessionKey, path);
+    const sameValues =
+      !current.invalidated &&
+      current.values.length === values.length &&
+      current.values.every((value, index) => value === values[index]);
+    const requestedId =
+      typeof input.snapshotId === "number" &&
+      Number.isSafeInteger(input.snapshotId) &&
+      input.snapshotId >= 0
+        ? input.snapshotId
+        : null;
+    const binding = resolveDenseBinding(path, values, input.snapshotHash, requestedId);
+    const now = Date.now();
+    if (sameValues) {
+      if (binding !== null) {
+        if (
+          current.mode === "dense" &&
+          current.snapshotId === binding.snapshotId &&
+          current.snapshotHash === binding.snapshotHash
+        ) {
+          return;
+        }
+        stmts.servedMetaMirrorUpsert(
+          sessionKey,
+          path,
+          null,
+          "dense",
+          binding.snapshotId,
+          binding.snapshotHash,
+          now,
+        );
+        return;
+      }
+      return;
+    }
+    if (binding !== null) {
+      stmts.servedMetaMirrorUpsert(
+        sessionKey,
+        path,
+        null,
+        "dense",
+        binding.snapshotId,
+        binding.snapshotHash,
+        now,
+      );
+      return;
+    }
+    stmts.servedMetaMirrorUpsert(
+      sessionKey,
+      path,
+      encodeSpansPayload(values),
+      "spans",
+      null,
+      null,
+      now,
+    );
   }
 
   return {
@@ -1330,17 +2025,16 @@ function makeDomainStore(
     },
 
     getServed(sessionKey, path) {
-      const row = stmts.servedMetaGet(sessionKey, path);
-      if (!row) return [];
-      try {
-        const parsed = JSON.parse(row.hashes as string);
-        if (isValidServedList(parsed)) return parsed;
-        stmts.servedMetaDelete(sessionKey, path);
-        return [];
-      } catch {
-        stmts.servedMetaDelete(sessionKey, path);
-        return [];
-      }
+      return [...readMirrorRow(sessionKey, path).values];
+    },
+    getServedMirrorState(sessionKey, path) {
+      return publicMirrorState(readMirrorRow(sessionKey, path));
+    },
+    writeServedMirror(sessionKey, path, input) {
+      writeServedMirrorImpl(sessionKey, path, input);
+    },
+    refreshServedMirrorUpdatedAt(sessionKey, path, updatedAt, refreshBefore) {
+      stmts.servedMetaRefreshMirrorUpdatedAt(updatedAt, sessionKey, path, refreshBefore);
     },
     getServedReported(sessionKey, path) {
       const row = stmts.servedMetaGet(sessionKey, path);
@@ -1363,23 +2057,17 @@ function makeDomainStore(
     getAnchorReservations(sessionKey, path) {
       const reservedHashes = new Set<string>();
       const retiredHashes = new Set<string>();
+      const view = readMirrorRow(sessionKey, path);
+      for (const hash of view.values) {
+        if (hash !== null) reservedHashes.add(hash);
+      }
       const row = stmts.servedMetaGet(sessionKey, path);
       if (!row) return { reservedHashes, retiredHashes };
-      try {
-        const served = JSON.parse(row.hashes as string) as unknown;
-        if (!isValidServedList(served)) {
-          throw new TypeError("invalid stored anchor reservations");
-        }
-        for (const hash of served) {
-          if (hash !== null) reservedHashes.add(hash);
-        }
-        const retiredEntries = parseRetiredJson(row.retired as string | null);
-        for (const e of retiredEntries) {
-          reservedHashes.add(e.hash);
-          retiredHashes.add(e.hash);
-        }
-      } catch {
-        stmts.servedMetaDelete(sessionKey, path);
+      const retiredRaw = row["retired"];
+      const retiredEntries = parseRetiredJson(typeof retiredRaw === "string" ? retiredRaw : null);
+      for (const entry of retiredEntries) {
+        reservedHashes.add(entry.hash);
+        retiredHashes.add(entry.hash);
       }
       return { reservedHashes, retiredHashes };
     },

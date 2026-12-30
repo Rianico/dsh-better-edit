@@ -169,9 +169,10 @@ tighter 1.5× retention bound per mode.
 ## Runtime baseline (separate check)
 
 `runtime.mjs` measures the runtime hot paths rather than model-side token counts or retained heap:
-warm served read, a 100-line edit on a 1200-line file, pairing (one changed line in a 20k-line
-corpus, default vs `trim: false`), pure line hashing (20k lines), and a snapshot vacuum pass
-evicting 16 of 56 seeded versions. Each run isolates `HOME`/`DSH_HOME` under a temp directory and
+warm served read, a warm paged window read of a 20k-line file (`warmWindowRead`, #463a), a
+100-line edit on a 1200-line file, pairing (one changed line in a 20k-line corpus, default vs
+`trim: false`), pure line hashing (20k lines), and a snapshot vacuum pass evicting 16 of 56 seeded
+versions. Each run isolates `HOME`/`DSH_HOME` under a temp directory and
 reports wall-clock samples/medians, process RSS, SQLite page bytes and store file bytes. It needs a
 prior build because it imports `lib/`:
 

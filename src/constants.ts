@@ -8,7 +8,7 @@ export const MAX_CANONICAL_PATH_MEMO_ENTRIES = 1024;
 export const CANONICAL_PATH_MEMO_TTL_MS = 60_000;
 
 export const HASH_STORE_BUSY_TIMEOUT = 1000;
-export const HASH_STORE_VERSION = 14;
+export const HASH_STORE_VERSION = 15;
 export const EDITS_MAX_ITEMS = 32;
 /** @deprecated batch_edit seam removed (ADR-0003) — use EDITS_MAX_ITEMS */
 export const BATCH_EDIT_MAX_ITEMS = EDITS_MAX_ITEMS;
@@ -16,6 +16,8 @@ export const BATCH_EDIT_MAX_ITEMS = EDITS_MAX_ITEMS;
 export const LEASE_ACTIVE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const LEASE_RETIRED_GRACE_MS = 60 * 60 * 1000;
 export const SERVED_TTL_MS = LEASE_ACTIVE_TTL_MS;
+/** Ref: docs/absorption-plan.md — active leases re-stamp only past this horizon (#406). */
+export const SERVED_LEASE_REFRESH_INTERVAL_MS = 60_000;
 export const SERVED_ECHO_CAP = 150;
 
 export const DIFF_REMOVED_CAP = 6;

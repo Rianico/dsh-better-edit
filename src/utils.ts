@@ -23,6 +23,58 @@ export function visLines(text: string): string[] {
   return text.endsWith("\n") ? lines.slice(0, -1) : lines;
 }
 
+export function visibleLineCount(text: string): number {
+  if (text.length === 0) return 0;
+  let count = 0;
+  let at = text.indexOf("\n");
+  while (at !== -1) {
+    count++;
+    at = text.indexOf("\n", at + 1);
+  }
+  return text.charCodeAt(text.length - 1) === 0x0a ? count : count + 1;
+}
+
+function sliceBound(index: number, total: number): number {
+  if (Number.isNaN(index)) return 0;
+  if (index === Infinity) return total;
+  if (index === -Infinity) return 0;
+  const truncated = Math.trunc(index);
+  return truncated < 0 ? Math.max(total + truncated, 0) : Math.min(truncated, total);
+}
+
+export function sliceVisLines(text: string, startIndex: number, endIndex?: number): string[] {
+  if (text.length === 0) return [];
+  let start: number;
+  let end: number;
+  if (
+    endIndex === undefined ||
+    !Number.isFinite(startIndex) ||
+    !Number.isFinite(endIndex) ||
+    startIndex < 0 ||
+    endIndex < 0
+  ) {
+    const total = visibleLineCount(text);
+    start = sliceBound(startIndex, total);
+    end = endIndex === undefined ? total : sliceBound(endIndex, total);
+  } else {
+    start = Math.trunc(startIndex);
+    end = Math.trunc(endIndex);
+  }
+  if (end <= start) return [];
+  const lines: string[] = [];
+  let lineIndex = 0;
+  let startAt = 0;
+  while (lineIndex < end) {
+    let endAt = text.indexOf("\n", startAt);
+    if (endAt === -1) endAt = text.length;
+    if (lineIndex >= start) lines.push(text.slice(startAt, endAt));
+    lineIndex++;
+    startAt = endAt + 1;
+    if (endAt === text.length || startAt >= text.length) break;
+  }
+  return lines;
+}
+
 export function rejectUnknownFields(
   obj: Record<string, unknown>,
   allowed: Set<string>,

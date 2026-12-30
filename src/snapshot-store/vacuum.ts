@@ -71,7 +71,11 @@ interface VacuumSnapshotRow {
 
 interface VacuumStmts {
   listSnapshots: () => VacuumSnapshotRow[];
-  listPinned: (activeCutoff: number, graceCutoff: number) => { snapshot_id: number }[];
+  listPinned: (
+    activeCutoff: number,
+    graceCutoff: number,
+    denseMirrorCutoff: number,
+  ) => { snapshot_id: number }[];
   deleteSnapshot: (snapshotId: number) => void;
   readCommittedBytes: () => number | undefined;
   snapshotPath: (snapshotId: number) => { path: string } | undefined;
@@ -102,15 +106,40 @@ function buildVacuumStmts(db: DatabaseSync): VacuumStmts {
     "SELECT snapshot_id, path, snapshot_hash, line_count, length(lineage) AS lineage_bytes, created_at " +
       "FROM file_snapshots WHERE committed = 1 ORDER BY created_at ASC, snapshot_id ASC",
   );
-  const pinnedStmt = db.prepare(
-    "SELECT DISTINCT fs.snapshot_id AS snapshot_id FROM file_snapshots fs " +
-      "WHERE fs.committed = 1 AND (" +
-      "EXISTS (SELECT 1 FROM served_leases sl WHERE sl.file_path = fs.path " +
-      "AND sl.served_snapshot_hash = fs.snapshot_hash " +
-      "AND ((sl.retired_at IS NULL AND sl.updated_at >= ?) OR sl.retired_at >= ?)) " +
-      "OR EXISTS (SELECT 1 FROM file_undo fu WHERE fu.path = fs.path " +
-      "AND fu.snapshot_hash = fs.snapshot_hash))",
-  );
+  let pinnedStmt: StatementSync | undefined;
+  let pinnedWithDenseMirror = false;
+  const pinnedQuery = (): { statement: StatementSync; withDenseMirror: boolean } => {
+    if (pinnedStmt !== undefined) {
+      return { statement: pinnedStmt, withDenseMirror: pinnedWithDenseMirror };
+    }
+    const mirrorColumns = db.prepare("PRAGMA table_info(served_session_meta)").all() as {
+      name: string;
+    }[];
+    const mirrorColumnNames = new Set(mirrorColumns.map((column) => column.name));
+    pinnedWithDenseMirror = [
+      "file_path",
+      "mirror_mode",
+      "mirror_snapshot_id",
+      "mirror_snapshot_hash",
+      "updated_at",
+    ].every((name) => mirrorColumnNames.has(name));
+    pinnedStmt = db.prepare(
+      "SELECT DISTINCT fs.snapshot_id AS snapshot_id FROM file_snapshots fs " +
+        "WHERE fs.committed = 1 AND (" +
+        "EXISTS (SELECT 1 FROM served_leases sl WHERE sl.file_path = fs.path " +
+        "AND sl.served_snapshot_hash = fs.snapshot_hash " +
+        "AND ((sl.retired_at IS NULL AND sl.updated_at >= ?) OR sl.retired_at >= ?)) " +
+        "OR EXISTS (SELECT 1 FROM file_undo fu WHERE fu.path = fs.path " +
+        "AND fu.snapshot_hash = fs.snapshot_hash)" +
+        (pinnedWithDenseMirror
+          ? " OR EXISTS (SELECT 1 FROM served_session_meta sm WHERE sm.mirror_mode = 'dense' " +
+            "AND sm.mirror_snapshot_id = fs.snapshot_id AND sm.mirror_snapshot_hash = fs.snapshot_hash " +
+            "AND sm.file_path = fs.path AND sm.updated_at >= ?)"
+          : "") +
+        ")",
+    );
+    return { statement: pinnedStmt, withDenseMirror: pinnedWithDenseMirror };
+  };
   const deleteSnapshotStmt = db.prepare("DELETE FROM file_snapshots WHERE snapshot_id = ?");
   const snapshotPathStmt = db.prepare(
     "SELECT path FROM file_snapshots WHERE snapshot_id = ? AND committed = 1",
@@ -143,8 +172,12 @@ function buildVacuumStmts(db: DatabaseSync): VacuumStmts {
   return {
     // SAFETY: the SELECT list matches VacuumSnapshotRow field-for-field; node:sqlite returns one
     listSnapshots: () => listStmt.all() as unknown as VacuumSnapshotRow[],
-    // SAFETY: same shape contract for the pin probe — one `snapshot_id` column per row.
-    listPinned: (...params) => pinnedStmt.all(...params) as unknown as { snapshot_id: number }[],
+    listPinned: (...params) => {
+      const { statement, withDenseMirror } = pinnedQuery();
+      const rows = withDenseMirror ? statement.all(...params) : statement.all(params[0], params[1]);
+      // SAFETY: same shape contract for the pin probe — one `snapshot_id` column per row.
+      return rows as unknown as { snapshot_id: number }[];
+    },
     deleteSnapshot: (snapshotId) => {
       withBusyRetry(() => {
         deleteSnapshotStmt.run(snapshotId);
@@ -401,7 +434,9 @@ export function vacuumSnapshots(db: DatabaseSync, options: VacuumOptions = {}): 
   }
 
   const pinned = new Set(
-    stmts.listPinned(activeLeaseCutoff(now), retiredGraceCutoff(now)).map((row) => row.snapshot_id),
+    stmts
+      .listPinned(activeLeaseCutoff(now), retiredGraceCutoff(now), activeLeaseCutoff(now))
+      .map((row) => row.snapshot_id),
   );
   for (const id of protectIds) pinned.add(id);
 

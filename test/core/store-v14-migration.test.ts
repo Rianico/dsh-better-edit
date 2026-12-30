@@ -323,8 +323,8 @@ describe("store v14 — fresh schema", () => {
 
       const db = new DatabaseSync(hashStorePath());
       try {
-        expect(metaVersion(db)).toBe("14");
-        expect(HASH_STORE_VERSION).toBe(14);
+        expect(metaVersion(db)).toBe("15");
+        expect(HASH_STORE_VERSION).toBe(15);
         const tables = tableNames(db);
         for (const expected of [
           "file_snapshots",
@@ -415,7 +415,7 @@ describe("store v14 — v13 copy-forward migration", () => {
       let firstLineage: Uint8Array | undefined;
       let firstSnapshots: unknown[] | undefined;
       try {
-        expect(metaVersion(v14)).toBe("14");
+        expect(metaVersion(v14)).toBe("15");
         const tables = tableNames(v14);
         expect(tables).not.toContain("line_lineage");
         expect(columnNames(v14, "file_snapshots")).toEqual(
@@ -501,18 +501,22 @@ describe("store v14 — v13 copy-forward migration", () => {
           v14
             .prepare(
               "SELECT session_id, file_path, hashes, reported, retired, canons, cards, " +
-                "outline_folds, updated_at FROM served_session_meta",
+                "outline_folds, mirror_mode, mirror_snapshot_id, mirror_snapshot_hash, " +
+                "updated_at FROM served_session_meta",
             )
             .get(),
         ).toEqual({
           session_id: SESSION,
           file_path: file,
-          hashes: JSON.stringify(ANCHORS),
+          hashes: null,
           reported: JSON.stringify([ANCHORS[0]]),
           retired: null,
           canons: JSON.stringify(seeded.canonHashes),
           cards: JSON.stringify([2]),
           outline_folds: JSON.stringify([1]),
+          mirror_mode: "dense",
+          mirror_snapshot_id: seeded.snapshotId,
+          mirror_snapshot_hash: seeded.snapshotHash,
           updated_at: seeded.now,
         });
       } finally {
@@ -535,7 +539,7 @@ describe("store v14 — v13 copy-forward migration", () => {
 
       const after = new DatabaseSync(hashStorePath());
       try {
-        expect(metaVersion(after)).toBe("14");
+        expect(metaVersion(after)).toBe("15");
         expect(tableNames(after)).not.toContain("line_lineage");
         expect(indexNames(after)).toContain("idx_snapshots_path_stat");
         const snapshotRows = after
@@ -806,7 +810,7 @@ describe("store v14 — corrupt v13 digests fail closed", () => {
 
       const active = new DatabaseSync(hashStorePath(), { readOnly: true });
       try {
-        expect(metaVersion(active)).toBe("14");
+        expect(metaVersion(active)).toBe("15");
         expect(tableNames(active)).not.toContain("line_lineage");
         expect(
           (active.prepare("SELECT COUNT(*) AS n FROM file_snapshots").get() as { n: number }).n,
@@ -867,7 +871,7 @@ describe("store v14 — downgraded stamp replay", () => {
       };
 
       const before = capture();
-      expect(before.version).toBe("14");
+      expect(before.version).toBe("15");
       expect(before.tables).not.toContain("line_lineage");
       expect(before.lineageBytes).toBe(3 * 16 + 4 * 16);
       expect(before.snapshots).toHaveLength(2);
@@ -889,7 +893,7 @@ describe("store v14 — downgraded stamp replay", () => {
       shutdownHashStore();
 
       const after = capture();
-      expect(after.version).toBe("14");
+      expect(after.version).toBe("15");
       expect(after.tables).not.toContain("line_lineage");
       expect(after.tables).toEqual(before.tables);
       expect(after.snapshots).toEqual(before.snapshots);

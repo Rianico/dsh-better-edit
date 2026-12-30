@@ -5,9 +5,10 @@ Date: 2026-12-30
 ## Status
 
 Accepted (plan record for the 2026-12-30 perf absorption, spec #402 / ticket #403); **v14
-implemented** (2026-12-30, #405 — `HASH_STORE_VERSION = 14`). The plan record was filed in T0/#403,
-where `HASH_STORE_VERSION` stayed 13; v15 (served mirror) and v16 (CoW lineage) remain future,
-separate generations per decision 1. The decisions here bind the Phase 2–4 implementations
+implemented** (2026-12-30, #405 — `HASH_STORE_VERSION = 14`) and **v15 implemented**
+(2026-12-30, #406 — `HASH_STORE_VERSION = 15`, served mirror). The plan record was filed in
+T0/#403, where `HASH_STORE_VERSION` stayed 13; v16 (CoW lineage) remains future, a separate
+generation per decision 1. The decisions here bind the Phase 2–4 implementations
 (#441, #458b/c, #460, #446, ADR-0043, #464a/b, #465).
 
 Refines [ADR-0062](0062-versioned-store-files.md) (one generation file per
@@ -111,8 +112,8 @@ Three downstream-only conflicts sit in the same seam:
 
 - It does not bump `HASH_STORE_VERSION` in T0/#403 (`HASH_STORE_VERSION` stays 13 there), does not
   add any v14/v15/v16 table in T0, and does not move the upstream cursor (`0b1934c`).
-- It does not land v15 (`mirror_mode`) or v16 (`lineage_chunks`, `lineage_mode`): both stay future,
-  separate generations (see Implementation status).
+- It does not land v16 (`lineage_chunks`, `lineage_mode`): it stays a future separate generation
+  (see Implementation status).
 - It does not decide `#465`'s cache/ABA design beyond its schema slot; that stays in its own
   ticket.
 
@@ -150,3 +151,58 @@ Phase 2's storage foundation landed alone as **v14**: `HASH_STORE_VERSION` moved
   `anchorWordOrNull`/`undoAnchorDelta`, and stat identity: `stat_key` is stamped only by
   authoritative reads, a stat hit selects the row then re-validates every per-line canon, and any
   mismatch or miss falls back to the content-hash path rather than serving stale anchors.
+
+## Implementation status (2026-12-30, #406)
+
+Phase 3's read/served state (T3) landed alone as **v15**: `HASH_STORE_VERSION` moved 14 → 15;
+**v16 (CoW lineage) remains future** (decision 1).
+
+- **Schema and migration:** `served_session_meta.hashes` is nullable and gains `mirror_mode`
+  (`dense` | `spans` | NULL legacy), `mirror_snapshot_id`, `mirror_snapshot_hash`; every existing
+  column (`reported`, `retired`, `canons`, `cards`, `outline_folds`) is preserved. Fresh stores
+  create this shape directly. `migrateForward`'s `BEGIN IMMEDIATE` rebuilds a v14 table guarded by
+  `PRAGMA table_info` introspection (idempotent on fresh v15), then `migrateLegacyServedMirrors`
+  converts legacy JSON rows losslessly: dense when a committed current-epoch snapshot carries the
+  exact duplicate-resolved lineage, else spans only when strictly shorter, else legacy untouched
+  (corrupt JSON stays readable). Every UPDATE is guarded on the observed raw row.
+- **Codec and dense invalidation:** `src/served-mirror-codec.ts` encodes spans payloads
+  `{len, at}` (non-null positions only), sniffs legacy/spans payloads, validates length/keys/anchor
+  spellings, and fails closed to `undefined`. A dense row is re-verified against its committed
+  current-epoch snapshot by id, hash, path, line count and packed-blob validity; a detached or
+  corrupt binding returns `[]`, clears the mirror columns and drops that session's served leases
+  while preserving the row's unrelated columns.
+- **Consumers:** `SessionView` writes compact mirrors through `writeServedMirror` before
+  `grantServeLeases` inside the existing `withStore` unit; `mirrorOnly` skips re-granting unless
+  the mirror read invalidated. A bounded per-database parsed-mirror cache (validated against the
+  exact stored raw payload or the dense binding key + `updated_at`) is invalidated on every served
+  meta write/delete/prune/wipe/sweep/rebuild. Vacuum's pin probe additionally pins snapshots
+  referenced by a live dense mirror (`updated_at >= now - SERVED_TTL_MS`).
+- **Sparse leases (#400, #447a):** grants cover only a committed edit's diff rows and the drift
+  rows its notice showed (`leaseRows` on the serve snapshot, plumbed from the edit response's
+  `diffServedRows`/`driftServedRows`); the write-before-lease ordering is kept. After absent leases
+  retire, the path's remaining active leases are re-stamped to the current snapshot hash in one
+  UPDATE, and only when older than `SERVED_LEASE_REFRESH_INTERVAL_MS` (60 s); the 7-day active TTL
+  and 1-hour retired grace are unchanged, and `mirrorOnly` skips re-granting unless the mirror read
+  invalidated.
+- **Count-only decode (#447b):** one `decodeTextPassCounts` pass feeds `normFromText`, `readView`
+  and the read-and-serve callers; `NormFile`/`FileView` carry `lineCount`, `fmtReadPreview` accepts
+  a precomputed total and slices with `sliceVisLines`, and the visible count matches `visLines`
+  parity.
+- **Warm stat-hit window (#463a):** a stat-hit page read validates in O(window): the snapshot
+  binding, content checksum and line count, then per-line canon and anchor checks over the window;
+  any mismatch falls back to the content-hash/fresh path. BOM content, CR/CRLF endings, and
+  content over `RAW_RETAIN_MAX_BYTES` (1 MiB) gate the warm path off so the capture budget stays
+  bounded. Measured trade-off accepted on the capture host: `warmRead` median 15.67 ms → 14.995 ms
+  and the new `warmWindowRead` 20k-line page 32.205 ms → 21.493 ms (`benchmark/runtime.mjs`).
+- **`#411` per-hunk dispositions:** `#409` mirror parse cache **PORTED** (bounded parsed mirror
+  cache validated against the raw payload/dense key, invalidated on writes); `#406` finalize
+  working-buffer anchor reuse **SKIPPED-DECLINED** for T3 (downstream recomputes; collision-shift
+  risk deferred to a dedicated follow-up); `#407` compact column-slim lineage reads
+  **SKIPPED-DUPLICATE** (T2's packed one-blob-per-snapshot lineage + `LoadedSnapshotView`
+  supersede `line_lineage` column reads); `#408` alignment lineIds carry-through
+  **SKIPPED-DECLINED** for T3 (needs cross-seam upsert/record API expansion; fail-closed pairing is
+  already authoritative; deferred); `#411` benchmark harness/docs **SKIPPED-DECLINED** (downstream
+  has its own runtime/retention harness; only `warmWindowRead` was adapted).
+- Tests: `test/core/store-v15-migration.test.ts`, `test/core/served-mirror.test.ts`,
+  `test/core/sparse-lease-grant.test.ts`, `test/core/read-warm-window.test.ts`, and the dense-pin
+  and schema-pin updates across the existing suites. v16 remains future.

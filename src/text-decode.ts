@@ -1,5 +1,10 @@
 import type { LineEnding, LineEndingCounts } from "./edit-diff.js";
 
+// Ref: docs/absorption-plan.md — warm stat-window reads stop at this retained-content budget.
+export const RAW_RETAIN_MAX_BYTES = 1024 * 1024;
+
+export { sliceVisLines, visibleLineCount } from "./utils.js";
+
 export interface DecodedTextCounts {
   bom: string;
   normalized: string;

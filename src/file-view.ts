@@ -16,16 +16,10 @@ import { lineHashes, fmtRegion, canon, HASH_SEP } from "./hashline/index.js";
 import { ANCHOR_LEN } from "./hashline/geometry.js";
 import type { LeaseSpanSource } from "./hashline/served-evidence.js";
 import { SERVED_MAX_LINES } from "./hashline/hash-assign.js";
-import { visLines, abortIf, splitLines } from "./utils.js";
+import { visLines, abortIf, splitLines, sliceVisLines, visibleLineCount } from "./utils.js";
 import { DomainError } from "./domain-errors.js";
-import {
-  detectEnding,
-  toLF,
-  stripBOM,
-  type LineEnding,
-  type LineEndingCounts,
-} from "./edit-diff.js";
-import { countLineEndings } from "./eol-config.js";
+import type { LineEnding, LineEndingCounts } from "./edit-diff.js";
+import { decodeTextPassCounts, RAW_RETAIN_MAX_BYTES } from "./text-decode.js";
 import { resolveTarget } from "./paths.js";
 import type { FileIO } from "./fs-bridge.js";
 import type { ServedRow } from "./hashline/anchor-pipeline.js";
@@ -38,6 +32,8 @@ import {
 import type { OffsetWindow, SpanProvider } from "./selection-note/provider-contract.js";
 import { outlineSeamOf } from "./selection-note/read-provider.js";
 import { outlineFoldRangesOf } from "./outline-folds.js";
+
+export { RAW_RETAIN_MAX_BYTES };
 
 export const DEFAULT_MAX_LINES = 2000;
 export const DEFAULT_MAX_BYTES = 50 * 1024;
@@ -56,6 +52,17 @@ export interface TruncationResult {
   firstLineExceedsLimit: boolean;
   maxLines: number;
   maxBytes: number;
+}
+
+function warmWindowFor(
+  requested: { startLine: number; endLine: number } | undefined,
+  lineCount: number,
+): { startLine: number; endLine: number } | undefined {
+  if (requested === undefined || lineCount === 0) return undefined;
+  const startLine = requested.startLine;
+  const endLine = Math.min(requested.endLine, lineCount);
+  if (!Number.isSafeInteger(startLine) || startLine < 1 || endLine < startLine) return undefined;
+  return { startLine, endLine };
 }
 
 function splitLinesForCounting(content: string): string[] {
@@ -162,6 +169,8 @@ export interface NormFile {
    * both the effective-ending choice and the rewrite count, so the two can never disagree (#169).
    */
   endingCounts: LineEndingCounts;
+  /** Visible-line count of `normalized` (0 for an empty file); split-compatible via `decodeTextPassCounts`. */
+  lineCount: number;
   fileHashes: string[];
   /**
    * Anchors the checksum-miss alignment retired on this load — lines the latest committed lineage
@@ -220,23 +229,26 @@ export async function normFromText(input: {
   previous?: { content: string; hashes: string[]; removedHashes?: Set<string> };
   /** Observed file version of an authoritative read, stamped on the snapshot it materializes. */
   statKey?: string;
+  /** Requested page window for the stat-hit read; resolved against the decoded line count here. */
+  warmWindow?: { startLine: number; endLine: number };
   /** Verbatim reads: no anchor allocation, no reservation, no retirement (hashless end to end). */
   hashless?: boolean;
 }): Promise<NormFile> {
   const { absolutePath, displayPath, signal } = input;
   abortIf(signal);
-  const { bom, text: rawContent } = stripBOM(input.rawText);
-  const originalEnding = detectEnding(rawContent);
-  const endingCounts = countLineEndings(rawContent);
-  const normalized = toLF(rawContent);
-  if (input.maxLines !== undefined) {
-    const lineCount = visLines(normalized).length;
-    if (lineCount > input.maxLines) {
-      throw new Error(
-        eLargeFileMsg(displayPath, lineCount, input.maxLines, input.largeFileContext),
-      );
-    }
+  const decoded = decodeTextPassCounts(input.rawText);
+  const { bom, normalized, originalEnding, endingCounts } = decoded;
+  const splitLineCount = decoded.lineCount;
+  const lineCount = normalized.length === 0 ? 0 : splitLineCount;
+  if (input.maxLines !== undefined && lineCount > input.maxLines) {
+    throw new Error(eLargeFileMsg(displayPath, lineCount, input.maxLines, input.largeFileContext));
   }
+  const warmWindow = warmWindowFor(input.warmWindow, lineCount);
+  const canWarmStatWindow =
+    bom === "" &&
+    endingCounts.crlf === 0 &&
+    endingCounts.cr === 0 &&
+    normalized.length <= RAW_RETAIN_MAX_BYTES;
   const mirrorHolds =
     input.hashless !== true &&
     input.previous !== undefined &&
@@ -262,6 +274,9 @@ export async function normFromText(input: {
                 enabled: true,
                 retired: alignedRetired,
                 ...(input.statKey === undefined ? {} : { statKey: input.statKey }),
+                lineCount: splitLineCount,
+                ...(warmWindow === undefined ? {} : { warmWindow }),
+                canWarmStatWindow,
               }
             : undefined,
         );
@@ -271,6 +286,7 @@ export async function normFromText(input: {
     bom,
     originalEnding,
     endingCounts,
+    lineCount,
     fileHashes,
     ...(alignedRetired.size > 0 ? { retiredHashes: [...alignedRetired] } : {}),
     hadUtf8DecodeErrors: input.hadUtf8DecodeErrors === true,
@@ -1147,11 +1163,14 @@ export async function fmtReadPreview(
     outline?: OutlineRequest;
     /** true renders plain rows: no anchors, nothing served, prefix-free size accounting. */
     verbatim?: boolean;
+    /** Precomputed visible-line total of `text`; skips the preview's own full line split. */
+    lineCount?: number;
   },
   precomputedHashes?: string[],
   path?: string,
   maxLineBytes = MAX_READ_LINE_BYTES,
   maxTruncLines = DEFAULT_MAX_LINES,
+  precomputedTotalLines?: number,
 ): Promise<{
   text: string;
   truncation?: TruncationResult;
@@ -1161,8 +1180,8 @@ export async function fmtReadPreview(
   note?: string;
   noteFailure?: SelectionNoteFailure;
 }> {
-  const allLines = visLines(text);
-  const totalLines = allLines.length;
+  const totalLines =
+    text.length === 0 ? 0 : (precomputedTotalLines ?? options.lineCount ?? visibleLineCount(text));
   if (options.outline !== undefined) {
     return buildOutlinePage(
       text,
@@ -1210,6 +1229,7 @@ export async function fmtReadPreview(
     };
   }
   if (plan?.windows) {
+    const allLines = visLines(text);
     const allHashes =
       precomputedHashes ??
       (verbatim ? [] : await (path ? lineHashes(text, path) : lineHashes(text)));
@@ -1235,7 +1255,7 @@ export async function fmtReadPreview(
   }
   const limit = normPosInt(options.limit, "limit");
   const endIdx = limit ? Math.min(startLine - 1 + limit, totalLines) : totalLines;
-  const selected = allLines.slice(startLine - 1, endIdx);
+  const selected = sliceVisLines(text, startLine - 1, endIdx);
   const allHashes =
     precomputedHashes ?? (verbatim ? [] : await (path ? lineHashes(text, path) : lineHashes(text)));
   const selectedHashes = allHashes.slice(startLine - 1, endIdx);
@@ -1306,6 +1326,8 @@ export interface FileView {
   retiredHashes?: string[];
   /** Observed file version this read handed to the snapshot lookup; `read-and-serve` stamps it. */
   statKey?: string;
+  /** Visible-line count of `normalized` (0 for an empty file). */
+  lineCount: number;
   /**
    * The full-read verdict — computed HERE and nowhere else (ADR-0035).
    *
@@ -1366,6 +1388,24 @@ async function observedStatKey(
   }
 }
 
+function warmWindowRequestFor(
+  opts: ReadViewOpts,
+  modeName: string | undefined,
+  verbatim: boolean,
+): { startLine: number; endLine: number } | undefined {
+  if (modeName === "outline" || verbatim) return undefined;
+  if (namedCallerWindows(opts.windows)) return undefined;
+  if (opts.offset === undefined && opts.limit === undefined) return undefined;
+  if (opts.offset !== undefined && (!Number.isInteger(opts.offset) || opts.offset < 1)) {
+    return undefined;
+  }
+  if (opts.limit !== undefined && (!Number.isInteger(opts.limit) || opts.limit < 1))
+    return undefined;
+  const startLine = opts.offset ?? 1;
+  const endLine = opts.limit === undefined ? Number.MAX_SAFE_INTEGER : startLine - 1 + opts.limit;
+  return { startLine, endLine };
+}
+
 export async function readView(
   io: FileIO,
   path: string,
@@ -1381,6 +1421,7 @@ export async function readView(
     ? undefined
     : (opts.statKey ?? (await observedStatKey(io, absolutePath, signal)));
   const rawText = await io.readText(absolutePath, signal, opts.encoding);
+  const warmWindow = warmWindowRequestFor(opts, modeName, verbatim);
   const {
     normalized,
     fileHashes,
@@ -1389,6 +1430,7 @@ export async function readView(
     bom,
     originalEnding,
     endingCounts,
+    lineCount,
   } = await normFromText({
     absolutePath,
     rawText,
@@ -1401,6 +1443,7 @@ export async function readView(
     alignOnMiss: true,
     previous: opts.previous,
     ...(statKey === undefined ? {} : { statKey }),
+    ...(warmWindow === undefined ? {} : { warmWindow }),
     hashless: verbatim,
   });
   const outline =
@@ -1415,6 +1458,7 @@ export async function readView(
       windows: opts.windows,
       leaseSource: opts.leaseSource,
       verbatim,
+      lineCount,
       ...(note === undefined ? {} : { note }),
       ...(outline === undefined ? {} : { outline }),
     },
@@ -1444,6 +1488,7 @@ export async function readView(
     originalEnding,
     endingCounts,
     normalized,
+    lineCount,
     ...(retiredHashes === undefined ? {} : { retiredHashes }),
     ...(statKey === undefined ? {} : { statKey }),
   };

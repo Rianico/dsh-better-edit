@@ -18,6 +18,7 @@ import { pairLineage, type LineageLine } from "./pairing.js";
 import { withTransaction } from "./txn.js";
 import { emitPluginNotice } from "../notice-channel.js";
 import { isExpiredActiveLease } from "../lease-expiry.js";
+import { SERVED_LEASE_REFRESH_INTERVAL_MS } from "../constants.js";
 import {
   anchorWordOf,
   decodeSnapshotLineage,
@@ -45,6 +46,8 @@ export class LineageCorruptError extends Error {
 export interface CommitLeases {
   sessionKey: string;
   rows: ReadonlyArray<{ position: number; hash: string | null }>;
+  /** Re-stamp active leases on the path older than the refresh horizon after retiring absent ones. */
+  refreshRemaining?: boolean;
 }
 
 export interface CommitSnapshotInput {
@@ -320,6 +323,10 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
     "SELECT rowid AS lease_rowid, line_id FROM served_leases WHERE file_path = ? AND retired_at IS NULL",
   );
   const retireLeaseRowStmt = db.prepare("UPDATE served_leases SET retired_at = ? WHERE rowid = ?");
+  const refreshActiveLeasesStmt = db.prepare(
+    "UPDATE served_leases SET served_snapshot_hash = ?, updated_at = ? " +
+      "WHERE session_id = ? AND file_path = ? AND retired_at IS NULL AND updated_at < ?",
+  );
   const deleteSnapshotsByPathStmt = db.prepare("DELETE FROM file_snapshots WHERE path = ?");
   const deleteCountersByPathStmt = db.prepare("DELETE FROM line_id_counters WHERE path = ?");
   const deleteLeasesByPathStmt = db.prepare("DELETE FROM served_leases WHERE file_path = ?");
@@ -380,6 +387,18 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
         );
       });
     }
+  }
+
+  function refreshRemainingLeases(
+    snapshotHash: string,
+    path: string,
+    leases: CommitLeases,
+    now: number,
+  ): void {
+    const refreshBefore = now - SERVED_LEASE_REFRESH_INTERVAL_MS;
+    withBusyRetry(() => {
+      refreshActiveLeasesStmt.run(snapshotHash, now, leases.sessionKey, path, refreshBefore);
+    });
   }
 
   function latestEntries(path: string): DecodedSnapshotLineageLine[] {
@@ -500,6 +519,9 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
           grantLeases(snapshotHash, input.path, input.leases, now, anchors, lineIds, canonHashes);
         }
         retireAbsentLeases(snapshotId, input.path, now, lineIdSet);
+        if (input.leases?.refreshRemaining === true) {
+          refreshRemainingLeases(snapshotHash, input.path, input.leases, now);
+        }
         committed = { snapshotId, inserted };
       });
       // SAFETY: withTransaction runs its callback exactly once and rethrows any failure (txn.ts).

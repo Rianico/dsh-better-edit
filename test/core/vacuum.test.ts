@@ -194,6 +194,34 @@ function createFileUndoTable(db: DatabaseSync): void {
   );
 }
 
+function createServedMetaTable(db: DatabaseSync): void {
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS served_session_meta (" +
+      "session_id TEXT NOT NULL, file_path TEXT NOT NULL, hashes TEXT, reported TEXT, " +
+      "retired TEXT, canons TEXT, cards TEXT, outline_folds TEXT, mirror_mode TEXT, " +
+      "mirror_snapshot_id INTEGER, mirror_snapshot_hash TEXT, updated_at INTEGER NOT NULL, " +
+      "PRIMARY KEY (session_id, file_path))",
+  );
+}
+
+function insertDenseMirror(
+  db: DatabaseSync,
+  sessionKey: string,
+  path: string,
+  snapshotId: number,
+  snapshotHash: string,
+  updatedAt: number,
+): void {
+  db.prepare(
+    "INSERT INTO served_session_meta (session_id, file_path, hashes, mirror_mode, " +
+      "mirror_snapshot_id, mirror_snapshot_hash, updated_at) " +
+      "VALUES (?, ?, NULL, 'dense', ?, ?, ?) " +
+      "ON CONFLICT(session_id, file_path) DO UPDATE SET hashes = NULL, mirror_mode = 'dense', " +
+      "mirror_snapshot_id = excluded.mirror_snapshot_id, " +
+      "mirror_snapshot_hash = excluded.mirror_snapshot_hash, updated_at = excluded.updated_at",
+  ).run(sessionKey, path, snapshotId, snapshotHash, updatedAt);
+}
+
 describe("vacuum — per-path and global budgets", () => {
   it("cell 01 per-path window: the oldest versions are evicted and their lineage goes with them", () => {
     const { db, lineage } = open();
@@ -388,6 +416,48 @@ describe("vacuum — pins", () => {
       count: number;
     };
     expect(undo.count).toBe(1);
+  });
+
+  it("cell 03b dense-mirror pin: a live dense binding pins its snapshot, an expired one stops", () => {
+    const live = open();
+    createServedMetaTable(live.db);
+    const path = "/dense-pin.ts";
+    const v1 = "one\ntwo\nthree";
+    const h1 = hashesFor(v1, "D");
+    live.lineage.commitSnapshot({ path, content: v1, hashes: h1 });
+    const snapshotHash = snapshotHashFor(v1);
+    const snapshotId = live.lineage.snapshotIdFor(path, snapshotHash)!;
+    insertDenseMirror(live.db, "s", path, snapshotId, snapshotHash, Date.now());
+    for (let index = 2; index <= 12; index++) {
+      commit(live.lineage, path, `one\ntwo\nthree\nversion ${index}`, `V${index}`);
+    }
+
+    const pinned = vacuumSnapshots(live.db);
+
+    expect(pinned.pinnedBytes).toBeGreaterThan(0);
+    expect(snapshotHashes(live.db, path)).toContain(snapshotHash);
+    expect(live.lineage.lineageFor(path, snapshotHash)).toHaveLength(3);
+
+    const stale = open();
+    createServedMetaTable(stale.db);
+    stale.lineage.commitSnapshot({ path, content: v1, hashes: h1 });
+    const staleId = stale.lineage.snapshotIdFor(path, snapshotHash)!;
+    insertDenseMirror(
+      stale.db,
+      "s",
+      path,
+      staleId,
+      snapshotHash,
+      Date.now() - SERVED_TTL_MS - 60_000,
+    );
+    for (let index = 2; index <= 12; index++) {
+      commit(stale.lineage, path, `one\ntwo\nthree\nversion ${index}`, `W${index}`);
+    }
+
+    const unpinned = vacuumSnapshots(stale.db);
+
+    expect(unpinned.pinnedBytes).toBe(0);
+    expect(snapshotHashes(stale.db, path)).not.toContain(snapshotHash);
   });
 
   it("cell 07 protectSnapshotIds: the in-flight id survives an over-budget sweep", () => {
