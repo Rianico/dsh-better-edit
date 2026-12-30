@@ -14,9 +14,9 @@ All notable changes to this project will be documented in this file.
 ### Performance Improvements
 
 * **pairing:** trim the provably forced unique common prefix/suffix before the patience engine in `pairSnapshots`/`pairLineage`, keeping `trim?: false` as the differential reference, preserving scan-budget accounting, and pinning identical output over randomized and adversarial corpora (ADR-0071; port of upstream `80bc8d2` ADR-0044). No schema change. (#409)
-* **hash:** add the pure-JS ASCII XXH32 fast path with fused lane/tail ASCII validation and wasm fallback for non-ASCII; materialize anchors from a char-code table without the spelling memo; answer hash-space exhaustion from a tracked occupancy count instead of an exhaustive probe.
-* **store:** defer split/canon hashing until after adopt-existing materialization, fail closed on fresh snapshot alignment mismatch, and align checksum-miss content without copying prior lineage rows; add the count-only decode helper `decodeTextPassCounts`.
-* **read,diff,pairing:** single-sort `pairLineage` with reused full-side frequency maps, and zero-split `genDiffFromLines` with direct line arrays on the undo and edit-response callers while preserving the removed-diff cap and card rows projection. No schema version bump.
+* **hash:** add the pure-JS ASCII XXH32 fast path with fused lane/tail ASCII validation and wasm fallback for non-ASCII; materialize anchors from a char-code table without the spelling memo; answer hash-space exhaustion from a tracked occupancy count instead of an exhaustive probe. (#410)
+* **store:** defer split/canon hashing until after adopt-existing materialization, fail closed on fresh snapshot alignment mismatch, and align checksum-miss content without copying prior lineage rows; add the count-only decode helper `decodeTextPassCounts`. (#410)
+* **read,diff,pairing:** single-sort `pairLineage` with reused full-side frequency maps, and zero-split `genDiffFromLines` with direct line arrays on the undo and edit-response callers while preserving the removed-diff cap and card rows projection. No schema version bump. (#410)
 
 ### Documentation
 
