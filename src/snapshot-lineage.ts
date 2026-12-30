@@ -7,6 +7,7 @@
  */
 import type { DatabaseSync } from "node:sqlite";
 import { ALPH, HASH_LEN } from "./hashline/geometry.js";
+import { emitPluginNotice } from "./notice-channel.js";
 
 export const SNAPSHOT_LINEAGE_BYTES_PER_LINE = 16;
 const ANCHOR_OFFSET = 12;
@@ -1013,8 +1014,8 @@ export function migrateLineageToPackedColumns(db: DatabaseSync): void {
     if (ownedTransaction) {
       try {
         db.exec("ROLLBACK");
-      } catch {
-        // HACK: a rollback fault must not mask the original corruption error.
+      } catch (rollbackError) {
+        emitPluginNotice(`snapshot lineage migration rollback failed: ${String(rollbackError)}`);
       }
     }
     throw error;
