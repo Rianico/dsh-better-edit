@@ -273,21 +273,21 @@ function pairLineIds(prev: PrevLine[], curLines: string[]): (number | null)[] {
 }
 
 /**
- * Classify a stored lineage family against the content being adopted. Returns the diagnosis
- * when the family is unusable — empty, wrong row count, numbering that is not contiguous from
- * line 1, or a `canon_hash` that disagrees with the line being adopted — or undefined when it
- * can be adopted as-is.
- *
- * The canon arm cannot be version skew: the S_latest lookup below is epoch-filtered, so the row
- * this key found was minted by the current canon, and `canonDigest` is deterministic for a given
- * line. Within the adopt arm a canon mismatch can therefore only be corruption. Excluding it would
- * silently inherit the corrupt row's `line_id` into every future `pairLineIds` pairing.
+ * Classify a stored lineage family before adoption: it must be non-empty, match the hash count,
+ * number rows contiguously from line 1, and carry decimal uint32 canon digests. The cache-hit
+ * adopt path checks this shape only — the snapshot key already binds the content checksum —
+ * and the fresh-insert path re-derives canons from the content.
  */
+function isStoredCanonDigest(value: string): boolean {
+  if (!/^\d+$/.test(value)) return false;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed <= 0xffffffff;
+}
+
 function diagnoseUnusableLineage(
   stored: readonly LineageRecord[],
   lineCount: number,
   path: string,
-  curCanons: readonly string[],
 ): LineageCorruptError | undefined {
   if (stored.length === 0) {
     return new LineageCorruptError(`commitSnapshot(${path}): snapshot row has no lineage`);
@@ -304,11 +304,10 @@ function diagnoseUnusableLineage(
         `commitSnapshot(${path}): lineage row out of order at index ${index}`,
       );
     }
-    const expected = curCanons[index];
-    if (expected === undefined || row.canon_hash !== expected) {
+    if (!isStoredCanonDigest(row.canon_hash)) {
       return new LineageCorruptError(
         `commitSnapshot(${path}): canon mismatch at line ${index + 1}: ` +
-          `stored ${row.canon_hash} expected ${expected ?? "<missing>"}`,
+          `stored ${row.canon_hash} is not a packed digest`,
       );
     }
   }
@@ -419,14 +418,7 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
 
   return {
     commitSnapshot(input) {
-      const lines = splitLines(input.content);
-      if (input.hashes.length !== lines.length) {
-        throw new Error(
-          `commitSnapshot(${input.path}): ${input.hashes.length} hashes for ${lines.length} lines`,
-        );
-      }
       const snapshotHash = snapshotHashFor(input.content);
-      const curCanons = lines.map((line) => canonDigest(line));
       const now = Date.now();
       let committed: MaterializedSnapshot | undefined;
       withTransaction(db, () => {
@@ -440,11 +432,11 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
           const stored = snapshotLineageStmt.all(
             existing.snapshot_id,
           ) as unknown as LineageRecord[];
-          const unusable = diagnoseUnusableLineage(stored, lines.length, input.path, curCanons);
+          const unusable = diagnoseUnusableLineage(stored, input.hashes.length, input.path);
           if (unusable === undefined) {
             const adoptedId = existing.snapshot_id;
             snapshotId = adoptedId;
-            for (let index = 0; index < lines.length; index++) {
+            for (let index = 0; index < stored.length; index++) {
               if (stored[index]!.anchor !== input.hashes[index]) {
                 withBusyRetry(() => {
                   updateLineageAnchorStmt.run(input.hashes[index], adoptedId, index + 1);
@@ -466,6 +458,13 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
           }
         }
         if (snapshotId === undefined) {
+          const lines = splitLines(input.content);
+          if (input.hashes.length !== lines.length) {
+            throw new Error(
+              `commitSnapshot(${input.path}): ${input.hashes.length} hashes for ${lines.length} lines`,
+            );
+          }
+          const curCanons = lines.map((line) => canonDigest(line));
           const latest = latestSnapshotStmt.get(input.path, currentEpochLike) as
             | SnapshotRow
             | undefined;
@@ -512,7 +511,7 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
                 index + 1,
                 lineId,
                 curCanons[index]!,
-                rawDigest(lines[index] ?? ""),
+                rawDigest(lines[index]!),
                 input.hashes[index]!,
               );
             });

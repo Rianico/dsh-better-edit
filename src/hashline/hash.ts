@@ -116,11 +116,8 @@ export function alignToLatestLineage(
   seed?: number,
 ): LineageAlignment {
   const lines = splitLines(content);
-  const prev: LineageLine[] = latest.map((row) => ({
-    lineNumber: row.lineNumber,
-    canonHash: row.canonHash,
-    rawHash: row.rawHash,
-  }));
+  const contiguous = latest.every((row, index) => row.lineNumber === index + 1);
+  const prev: readonly LineageLine[] = latest;
   const curr: LineageLine[] = lines.map((line, index) => ({
     lineNumber: index + 1,
     canonHash: canonDigest(line),
@@ -128,14 +125,21 @@ export function alignToLatestLineage(
   }));
   const pairing = pairLineage(prev, curr);
 
-  const byLineNumber = new Map(latest.map((row) => [row.lineNumber, row]));
+  const byLineNumber = contiguous ? undefined : new Map(latest.map((row) => [row.lineNumber, row]));
+  const pairedFlags = contiguous ? new Uint8Array(latest.length + 1) : undefined;
+  const pairedSet = contiguous ? undefined : new Set<number>();
+  const markPaired = (lineNumber: number): void => {
+    if (pairedFlags !== undefined) pairedFlags[lineNumber] = 1;
+    else pairedSet!.add(lineNumber);
+  };
+  const isPaired = (lineNumber: number): boolean =>
+    pairedFlags !== undefined ? pairedFlags[lineNumber] === 1 : pairedSet!.has(lineNumber);
   const carried = new Map<number, string>();
-  const pairedPrev = new Set<number>();
   for (const [prevLine, currLine] of pairing) {
-    const row = byLineNumber.get(prevLine);
+    const row = contiguous ? latest[prevLine - 1] : byLineNumber!.get(prevLine);
     if (row === undefined || !HASH_RE.test(row.anchor)) continue;
     carried.set(currLine, row.anchor);
-    pairedPrev.add(prevLine);
+    markPaired(prevLine);
   }
 
   const seenCanons = new Set<string>();
@@ -147,13 +151,13 @@ export function alignToLatestLineage(
   const blocked = new Set<string>(reservedHashes);
   for (const row of latest) {
     if (!HASH_RE.test(row.anchor)) continue;
-    if (pairedPrev.has(row.lineNumber) || twinCanons.has(row.canonHash)) blocked.add(row.anchor);
+    if (isPaired(row.lineNumber) || twinCanons.has(row.canonHash)) blocked.add(row.anchor);
   }
 
   const liveAnchors = new Set(carried.values());
   const retired = new Set<string>();
   for (const row of latest) {
-    if (pairedPrev.has(row.lineNumber)) continue;
+    if (isPaired(row.lineNumber)) continue;
     if (!HASH_RE.test(row.anchor) || liveAnchors.has(row.anchor)) continue;
     retired.add(row.anchor);
   }
