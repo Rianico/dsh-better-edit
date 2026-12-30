@@ -13,7 +13,6 @@ All notable changes to this project will be documented in this file.
 
 ### Performance Improvements
 
-* **perf:** complete the 2026-12-30 perf-absorption chain (spec #402, T0–T4; ADR-0070, ADR-0071) with pairing boundary trim, pure-JS ASCII XXH32 hashing, char-code anchors and counted occupancy, single-sort pairing and zero-split diffing, v14 packed lineage with stat identity and a counter-driven vacuum, v15 compact served mirror with sparse leases and an O(window) warm read, and v16 chunked copy-on-write lineage with chunk-aware maintenance; upstream cursor unchanged at `0b1934c`. (#416)
 * **pairing:** trim the provably forced unique common prefix/suffix before the patience engine in `pairSnapshots`/`pairLineage`, keeping `trim?: false` as the differential reference, preserving scan-budget accounting, and pinning identical output over randomized and adversarial corpora (ADR-0071; port of upstream `80bc8d2` ADR-0044). No schema change. (#409)
 * **hash:** add the pure-JS ASCII XXH32 fast path with fused lane/tail ASCII validation and wasm fallback for non-ASCII; materialize anchors from a char-code table without the spelling memo; answer hash-space exhaustion from a tracked occupancy count instead of an exhaustive probe. (#410)
 * **store:** defer split/canon hashing until after adopt-existing materialization, fail closed on fresh snapshot alignment mismatch, and align checksum-miss content without copying prior lineage rows; add the count-only decode helper `decodeTextPassCounts`. (#410)
@@ -35,6 +34,7 @@ All notable changes to this project will be documented in this file.
 
 ### Documentation
 
+* **absorption:** complete the 2026-12-30 perf-absorption chain (spec #402, T0–T4; ADR-0070, ADR-0071) with pairing boundary trim, pure-JS ASCII XXH32 hashing, char-code anchors and counted occupancy, single-sort pairing and zero-split diffing, v14 packed lineage with stat identity and a counter-driven vacuum, v15 compact served mirror with sparse leases and an O(window) warm read, and v16 chunked copy-on-write lineage with chunk-aware maintenance; upstream cursor unchanged at `0b1934c`. (#416)
 * **perf:** record the perf-absorption schema chain and digest-migration decisions in ADR-0070, add the `#445`/`#444` ledger notes, and add the macOS-runnable runtime benchmark (`benchmark/runtime.mjs`) with the `55711340` baseline JSON. (#409)
 
 ## [1.10.1] - 2026-12-29
