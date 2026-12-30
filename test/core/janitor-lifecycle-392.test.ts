@@ -620,7 +620,7 @@ describe("production wiring against a real store (#392)", () => {
     const dir = join(storePath, "..");
     const quarantined = readdirSync(dir).filter((f) => f.includes(".corrupt-"));
     expect(quarantined.length).toBeGreaterThanOrEqual(1);
-    expect(quarantined.some((f) => f.startsWith("hash-store-v13.sqlite.corrupt-"))).toBe(true);
+    expect(quarantined.some((f) => f.startsWith("hash-store-v14.sqlite.corrupt-"))).toBe(true);
 
     const reopened = openDatabaseAtPath(storePath)!;
     expect(reopened).toBeDefined();

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initHasher } from "../../src/hashline/hash-assign.js";
 import { ensureLineageTables } from "../../src/snapshot-store/lineage-store.js";
+import { packedLineageBlob } from "../support/packed-lineage.js";
 import { snapshotEpochPrefix } from "../../src/snapshot-store/epoch.js";
 import { activeLeaseCutoff } from "../../src/lease-expiry.js";
 import { janitorNoticeMessage } from "../../src/notice-channel.js";
@@ -70,16 +71,10 @@ function newDb(): { db: DatabaseSync; path: string } {
 }
 
 function insertSnapshot(db: DatabaseSync, hash: string): void {
-  const info = db
-    .prepare(
-      "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) " +
-        "VALUES (?, ?, 1, 1, 1)",
-    )
-    .run("/file.ts", hash);
   db.prepare(
-    "INSERT INTO line_lineage (snapshot_id, line_number, line_id, canon_hash, anchor) " +
-      "VALUES (?, 1, 1, 'canon', 'AAAA')",
-  ).run(Number(info.lastInsertRowid));
+    "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed, lineage) " +
+      "VALUES (?, ?, 1, 1, 1, ?)",
+  ).run("/file.ts", hash, packedLineageBlob(["AAAA"], [1], [0], [null]));
 }
 
 function insertLease(db: DatabaseSync, anchor: string, updatedAt: number): void {

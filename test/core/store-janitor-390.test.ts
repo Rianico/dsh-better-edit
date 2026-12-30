@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initHasher } from "../../src/hashline/hash-assign.js";
 import { ensureLineageTables } from "../../src/snapshot-store/lineage-store.js";
+import { packedLineageBlob } from "../support/packed-lineage.js";
 import { snapshotEpochPrefix } from "../../src/snapshot-store/epoch.js";
 import { HASH_STORE_VERSION } from "../../src/constants.js";
 import {
@@ -67,18 +68,10 @@ function newDb(): { db: DatabaseSync; path: string } {
 }
 
 function insertSnapshot(db: DatabaseSync, hash: string, lineage = true): void {
-  const info = db
-    .prepare(
-      "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) " +
-        "VALUES (?, ?, 1, 1, 1)",
-    )
-    .run("/file.ts", hash);
-  if (lineage) {
-    db.prepare(
-      "INSERT INTO line_lineage (snapshot_id, line_number, line_id, canon_hash, anchor) " +
-        "VALUES (?, 1, 1, 'canon', 'AAAA')",
-    ).run(Number(info.lastInsertRowid));
-  }
+  db.prepare(
+    "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed, lineage) " +
+      "VALUES (?, ?, 1, 1, 1, ?)",
+  ).run("/file.ts", hash, lineage ? packedLineageBlob(["AAAA"], [1], [0], [null]) : null);
 }
 
 function insertLease(
@@ -446,14 +439,14 @@ describe("janitor pass (#390)", () => {
     }
   });
 
-  it("no schema bump and the janitor stamp lands beside preserved identity meta", async () => {
+  it("the janitor stamp lands beside preserved identity meta at the version pin", async () => {
     const { db } = newDb();
     try {
-      expect(HASH_STORE_VERSION).toBe(13);
+      expect(HASH_STORE_VERSION).toBe(14);
       // HACK: Seed the identity anchors the stamp must not disturb, then run a
       // HACK: real pass: anchor_generation and version survive byte-identical,
       // HACK: and the janitor stamp lands beside them under its own key.
-      db.exec("INSERT INTO meta (key, value) VALUES ('anchor_generation', '7'), ('version', '13')");
+      db.exec("INSERT INTO meta (key, value) VALUES ('anchor_generation', '7'), ('version', '14')");
       await runJanitorPass(createDbJanitorStoreFace(db), clockAt(NOW), settings());
       const anchor = db.prepare("SELECT value FROM meta WHERE key = 'anchor_generation'").get() as {
         value: string;
@@ -462,7 +455,7 @@ describe("janitor pass (#390)", () => {
         value: string;
       };
       expect(anchor.value).toBe("7");
-      expect(version.value).toBe("13");
+      expect(version.value).toBe("14");
       expect(meta(db)).toBe(String(NOW));
       expect(JANITOR_LAST_RUN_META_KEY).not.toBe("anchor_generation");
       expect(JANITOR_LAST_RUN_META_KEY).not.toBe("version");

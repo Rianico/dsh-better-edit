@@ -15,6 +15,7 @@ import { splitLines } from "../utils.js";
 import { DomainError } from "../domain-errors.js";
 import {
   findFreeSlotTracked,
+  newSparseOccupancy,
   isOccupied,
   markOccupied,
   occupancyFrom,
@@ -209,9 +210,9 @@ export const DIGIT_RESERVED_INDICES: readonly number[] = buildDigitReservedIndic
 const DIGIT_RESERVED_BITS = occupancyFrom(HASH_SPACE, DIGIT_RESERVED_INDICES);
 const DIGIT_RESERVED_COUNT = DIGIT_RESERVED_INDICES.length;
 
-/** The ONE occupancy initializer every allocation path uses. */
+/** The ONE occupancy initializer every allocation path uses: sparse with the shared reserved band. */
 function newOccupancy(): Occupancy {
-  return { bits: DIGIT_RESERVED_BITS.slice(), count: DIGIT_RESERVED_COUNT };
+  return newSparseOccupancy(HASH_SPACE, DIGIT_RESERVED_BITS, DIGIT_RESERVED_COUNT);
 }
 
 function buildDigitReservedIndices(): number[] {
@@ -360,19 +361,52 @@ export function canon(line: string): string {
  * identity. `lineHashesPure`/`mapStableHashes` seed on raw bytes (#138), so a canon-equal rewrite
  * keeps pairing while the anchor rotates with the bytes.
  */
+export function canonDigestU32(line: string): number {
+  return xxh32(canon(line));
+}
+
 export function canonDigest(line: string): string {
-  return String(xxh32(canon(line)));
+  return String(canonDigestU32(line));
 }
 
 /**
- * SAFETY: the raw-line digest — the exact value `line_lineage.raw_hash` persists (#188). The
- * trim-only canon folds the edge whitespace class, so `"    }"` and `"  }"` share one
- * `canonDigest` while remaining byte-distinct lines with distinct anchors; the ordinal carry
- * compares raw digests so it can prove a prior run holds ONE spelling. A missing value (a legacy
- * row) is no evidence, and the carry gate fails closed on it rather than matching by inference.
+ * SAFETY: the raw-line digest — the exact value packed `raw_hash` persists (#188). The trim-only
+ * canon folds the edge whitespace class, so `"    }"` and `"  }"` share one canon digest while
+ * remaining byte-distinct lines with distinct anchors; the ordinal carry compares raw digests so
+ * it can prove a prior run holds ONE spelling. Missing raw evidence fails closed.
  */
+export function rawDigestU32(line: string): number {
+  return xxh32(line);
+}
+
 export function rawDigest(line: string): string {
-  return String(xxh32(line));
+  return String(rawDigestU32(line));
+}
+
+/** Fused canon+raw digests, bit-exact with the separate functions; unmodified lines hash once. */
+export function lineDigestsU32(line: string): { canonHash: number; rawHash: number } {
+  const rawHash = xxh32(line);
+  const canonical = canon(line);
+  return { canonHash: canonical === line ? rawHash : xxh32(canonical), rawHash };
+}
+
+export function fillLineDigests(
+  lines: readonly string[],
+  canonOut: Uint32Array,
+  rawOut: Uint32Array,
+): void {
+  if (canonOut.length !== lines.length || rawOut.length !== lines.length) {
+    throw new Error(
+      `fillLineDigests requires one canon and raw slot per line, got ` +
+        `${canonOut.length} canon, ${rawOut.length} raw, ${lines.length} lines.`,
+    );
+  }
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
+    const { canonHash, rawHash } = lineDigestsU32(line);
+    canonOut[index] = canonHash;
+    rawOut[index] = rawHash;
+  }
 }
 
 function getCanon(cache: Map<string, string>, line: string): string {

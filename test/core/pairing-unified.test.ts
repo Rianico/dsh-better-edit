@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { lineHashesPure } from "../../src/hashline/hash-assign.js";
 import { createLineageStore, type LineageStore } from "../../src/snapshot-store/lineage-store.js";
+import { clearPackedRawHashes } from "../support/packed-lineage.js";
 
 const RUN_FOUR = ["head", "  }", "  }", "  }", "  }", "tail"];
 const RUN_TWO = ["head", "  }", "  }", "tail"];
@@ -74,7 +75,7 @@ describe("line_id inheritance shares the pairing owner", () => {
     const { db, store } = open();
     commit(store, "/legacy.ts", RUN_FOUR);
     const prior = store.latestLineageFor("/legacy.ts")!;
-    db.exec("UPDATE line_lineage SET raw_hash = NULL");
+    expect(clearPackedRawHashes(db, { path: "/legacy.ts" })).toBe(1);
 
     commit(store, "/legacy.ts", RUN_TWO);
     const after = store.latestLineageFor("/legacy.ts")!;

@@ -13,6 +13,7 @@ import {
   snapshotHashFor,
   type LineageStore,
 } from "../../src/snapshot-store/lineage-store.js";
+import { validAnchorsFor } from "../support/packed-lineage.js";
 
 beforeAll(async () => {
   await initHasher();
@@ -24,7 +25,7 @@ function open(): { db: DatabaseSync; lineage: LineageStore } {
 }
 
 function hashesFor(content: string, tag: string): string[] {
-  return splitLines(content).map((_, index) => `${tag}${index}`);
+  return validAnchorsFor(content, tag);
 }
 
 function idsOf(lineage: LineageStore, path: string, content: string): number[] {
@@ -229,13 +230,13 @@ describe("lineage-store — lease grant", () => {
       leases: {
         sessionKey: "s1",
         rows: [
-          { position: 0, hash: "ZZZ" },
+          { position: 0, hash: "ZZZZ" },
           { position: 1, hash: null },
           { position: 0, hash: hashes[0]! },
         ],
       },
     });
-    expect(lineage.leaseFor("s1", "/a.ts", "ZZZ")).toBeUndefined();
+    expect(lineage.leaseFor("s1", "/a.ts", "ZZZZ")).toBeUndefined();
     const count = (db.prepare("SELECT COUNT(*) AS n FROM served_leases").get() as { n: number }).n;
     expect(count).toBe(1);
   });
@@ -304,7 +305,9 @@ describe("lineage-store — atomicity (fault injection)", () => {
       db.prepare("SELECT COUNT(*) AS n FROM file_snapshots").get() as { n: number }
     ).n;
     const lineageRows = (
-      db.prepare("SELECT COUNT(*) AS n FROM line_lineage").get() as { n: number }
+      db.prepare("SELECT COUNT(*) AS n FROM file_snapshots WHERE lineage IS NOT NULL").get() as {
+        n: number;
+      }
     ).n;
     expect(snapshots).toBe(0);
     expect(lineageRows).toBe(0);
@@ -315,13 +318,15 @@ describe("lineage-store — input validation", () => {
   it("length mismatch throws before any write", () => {
     const { db, lineage } = open();
     expect(() =>
-      lineage.commitSnapshot({ path: "/x.ts", content: "a\nb\nc", hashes: ["H1", "H2"] }),
+      lineage.commitSnapshot({ path: "/x.ts", content: "a\nb\nc", hashes: ["H000", "H001"] }),
     ).toThrow("2 hashes for 3 lines");
     const snapshots = (
       db.prepare("SELECT COUNT(*) AS n FROM file_snapshots").get() as { n: number }
     ).n;
     const lineageRows = (
-      db.prepare("SELECT COUNT(*) AS n FROM line_lineage").get() as { n: number }
+      db.prepare("SELECT COUNT(*) AS n FROM file_snapshots WHERE lineage IS NOT NULL").get() as {
+        n: number;
+      }
     ).n;
     const counters = (
       db.prepare("SELECT COUNT(*) AS n FROM line_id_counters").get() as { n: number }
@@ -336,8 +341,8 @@ describe("lineage-store — adopt refreshes anchors, never identity", () => {
   it("same content with a new assignment updates anchors only", () => {
     const { db, lineage } = open();
     const content = "alpha\nbeta\ngamma";
-    const h1 = ["A0", "A1", "A2"];
-    const h2 = ["B0", "B1", "B2"];
+    const h1 = ["AAAA", "AAAB", "AAAC"];
+    const h2 = ["BBBB", "BBBC", "BBBD"];
     lineage.commitSnapshot({ path: "/r.ts", content, hashes: h1 });
     const before = lineage.lineageFor("/r.ts", snapshotHashFor(content));
     expect(before.map((row) => row.anchor)).toEqual(h1);
@@ -356,25 +361,25 @@ describe("lineage-store — adopt refreshes anchors, never identity", () => {
   it("identical adopt writes nothing (compare-then-update)", () => {
     const { db, lineage } = open();
     const content = "alpha\nbeta";
-    lineage.commitSnapshot({ path: "/c.ts", content, hashes: ["A0", "A1"] });
+    lineage.commitSnapshot({ path: "/c.ts", content, hashes: ["AAAA", "AAAB"] });
     const changes = () => (db.prepare("SELECT total_changes() AS n").get() as { n: number }).n;
     const before = changes();
-    lineage.commitSnapshot({ path: "/c.ts", content, hashes: ["A0", "A1"] });
+    lineage.commitSnapshot({ path: "/c.ts", content, hashes: ["AAAA", "AAAB"] });
     expect(changes() - before).toBe(0);
-    lineage.commitSnapshot({ path: "/c.ts", content, hashes: ["A0", "B1"] });
+    lineage.commitSnapshot({ path: "/c.ts", content, hashes: ["AAAA", "BBBB"] });
     expect(changes() - before).toBe(1);
   });
 
   it("adopt with emptied lineage repairs it instead of silently no-oping", () => {
     const { db, lineage } = open();
     const content = "alpha\nbeta";
-    lineage.commitSnapshot({ path: "/e.ts", content, hashes: ["A0", "A1"] });
+    lineage.commitSnapshot({ path: "/e.ts", content, hashes: ["AAAA", "AAAB"] });
     const before = lineage.lineageFor("/e.ts", snapshotHashFor(content));
-    db.exec("DELETE FROM line_lineage");
+    db.exec("UPDATE file_snapshots SET lineage = NULL");
     expect(lineage.lineageFor("/e.ts", snapshotHashFor(content))).toEqual([]);
 
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    lineage.commitSnapshot({ path: "/e.ts", content, hashes: ["B0", "B1"] });
+    lineage.commitSnapshot({ path: "/e.ts", content, hashes: ["BBBB", "BBBC"] });
     const repaired = lineage.lineageFor("/e.ts", snapshotHashFor(content));
     const warned = warn.mock.calls.map((call) => String(call[0])).join(" ");
     warn.mockRestore();
@@ -388,10 +393,10 @@ describe("lineage-store — adopt refreshes anchors, never identity", () => {
           n: number;
         }
       ).n,
-      warned: /repairing corrupt lineage/.test(warned) && /no lineage/.test(warned),
+      warned: /repairing corrupt lineage/.test(warned) && /invalid packed lineage/.test(warned),
     }).toEqual({
       lines: [1, 2],
-      anchors: ["B0", "B1"],
+      anchors: ["BBBB", "BBBC"],
       idsAreFresh: true,
       snapshotRows: 1,
       warned: true,
@@ -401,34 +406,34 @@ describe("lineage-store — adopt refreshes anchors, never identity", () => {
   it("leases granted with reassignment resolve by anchor through the refreshed lineage", () => {
     const { lineage } = open();
     const content = "alpha\nbeta";
-    lineage.commitSnapshot({ path: "/h.ts", content, hashes: ["A0", "A1"] });
+    lineage.commitSnapshot({ path: "/h.ts", content, hashes: ["AAAA", "AAAB"] });
     lineage.commitSnapshot({
       path: "/h.ts",
       content,
-      hashes: ["B0", "B1"],
+      hashes: ["BBBB", "BBBC"],
       leases: {
         sessionKey: "s",
         rows: [
-          { position: 0, hash: "B1" },
-          { position: 1, hash: "A1" },
+          { position: 0, hash: "BBBC" },
+          { position: 1, hash: "AAAB" },
         ],
       },
     });
-    const lease = lineage.leaseFor("s", "/h.ts", "B1");
+    const lease = lineage.leaseFor("s", "/h.ts", "BBBC");
     expect(lease).toBeDefined();
     expect(lease?.lineId).toBe(2);
     expect(lease?.canonHash).toBe(canonDigest("beta"));
     expect(lease?.lineNumber).toBe(1);
-    expect(lineage.leaseFor("s", "/h.ts", "A1")).toBeUndefined();
+    expect(lineage.leaseFor("s", "/h.ts", "AAAB")).toBeUndefined();
   });
-  it("sparse stored lineage repairs it instead of silently no-oping", () => {
+  it("truncated stored lineage repairs it instead of silently no-oping", () => {
     const { db, lineage } = open();
     const content = "alpha\nbeta";
-    lineage.commitSnapshot({ path: "/s.ts", content, hashes: ["A0", "A1"] });
-    db.exec("UPDATE line_lineage SET line_number = line_number + 10");
+    lineage.commitSnapshot({ path: "/s.ts", content, hashes: ["AAAA", "AAAB"] });
+    db.exec("UPDATE file_snapshots SET lineage = substr(lineage, 1, length(lineage) - 16)");
 
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    lineage.commitSnapshot({ path: "/s.ts", content, hashes: ["B0", "B1"] });
+    lineage.commitSnapshot({ path: "/s.ts", content, hashes: ["BBBB", "BBBC"] });
     const repaired = lineage.lineageFor("/s.ts", snapshotHashFor(content));
     const warned = warn.mock.calls.map((call) => String(call[0])).join(" ");
     warn.mockRestore();
@@ -436,8 +441,8 @@ describe("lineage-store — adopt refreshes anchors, never identity", () => {
     expect({
       lines: repaired.map((row) => row.lineNumber),
       anchors: repaired.map((row) => row.anchor),
-      warned: /out of order/.test(warned),
-    }).toEqual({ lines: [1, 2], anchors: ["B0", "B1"], warned: true });
+      warned: /invalid packed lineage/.test(warned),
+    }).toEqual({ lines: [1, 2], anchors: ["BBBB", "BBBC"], warned: true });
   });
 });
 
@@ -445,7 +450,7 @@ describe("lineage-store — the commit insert flag", () => {
   it("reports an insert for a fresh snapshot and adoption for its re-commit", () => {
     const { lineage } = open();
     const content = "alpha\nbeta";
-    const hashes = ["A0", "A1"];
+    const hashes = ["AAAA", "AAAB"];
     const first = lineage.commitSnapshot({ path: "/f.ts", content, hashes });
     const second = lineage.commitSnapshot({ path: "/f.ts", content, hashes });
     expect({ first: first.inserted, second: second.inserted }).toEqual({
@@ -458,14 +463,14 @@ describe("lineage-store — the commit insert flag", () => {
   it("reports an insert when the repair arm re-materializes an unusable family", () => {
     const { db, lineage } = open();
     const content = "alpha\nbeta";
-    lineage.commitSnapshot({ path: "/f2.ts", content, hashes: ["A0", "A1"] });
-    db.exec("DELETE FROM line_lineage");
+    lineage.commitSnapshot({ path: "/f2.ts", content, hashes: ["AAAA", "AAAB"] });
+    db.exec("UPDATE file_snapshots SET lineage = NULL");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const repaired = lineage.commitSnapshot({ path: "/f2.ts", content, hashes: ["B0", "B1"] });
+    const repaired = lineage.commitSnapshot({ path: "/f2.ts", content, hashes: ["BBBB", "BBBC"] });
     warn.mockRestore();
     expect(repaired.inserted).toBe(true);
     expect(lineage.lineageFor("/f2.ts", snapshotHashFor(content)).map((row) => row.anchor)).toEqual(
-      ["B0", "B1"],
+      ["BBBB", "BBBC"],
     );
   });
 });
@@ -478,22 +483,22 @@ describe("lineage-store — retirement on snapshot resolution", () => {
     lineage.commitSnapshot({
       path: "/p.ts",
       content: contentA,
-      hashes: ["A0", "A1", "A2"],
+      hashes: ["AAAA", "AAAB", "AAAC"],
       leases: {
         sessionKey: "s",
         rows: [
-          { position: 0, hash: "A0" },
-          { position: 1, hash: "A1" },
-          { position: 2, hash: "A2" },
+          { position: 0, hash: "AAAA" },
+          { position: 1, hash: "AAAB" },
+          { position: 2, hash: "AAAC" },
         ],
       },
     });
-    lineage.commitSnapshot({ path: "/p.ts", content: contentB, hashes: ["B0", "B2"] });
-    const beta = lineage.leaseFor("s", "/p.ts", "A1");
+    lineage.commitSnapshot({ path: "/p.ts", content: contentB, hashes: ["BBBB", "BBBC"] });
+    const beta = lineage.leaseFor("s", "/p.ts", "AAAB");
     expect(beta).toBeDefined();
     expect(beta?.retiredAt).not.toBeNull();
-    expect(lineage.leaseFor("s", "/p.ts", "A0")?.retiredAt).toBeNull();
-    expect(lineage.leaseFor("s", "/p.ts", "A2")?.retiredAt).toBeNull();
+    expect(lineage.leaseFor("s", "/p.ts", "AAAA")?.retiredAt).toBeNull();
+    expect(lineage.leaseFor("s", "/p.ts", "AAAC")?.retiredAt).toBeNull();
   });
 
   it("a retire-write failure rolls back the whole snapshot commit", () => {
@@ -501,15 +506,15 @@ describe("lineage-store — retirement on snapshot resolution", () => {
     lineage.commitSnapshot({
       path: "/q.ts",
       content: "alpha\nbeta",
-      hashes: ["A0", "A1"],
-      leases: { sessionKey: "s", rows: [{ position: 1, hash: "A1" }] },
+      hashes: ["AAAA", "AAAB"],
+      leases: { sessionKey: "s", rows: [{ position: 1, hash: "AAAB" }] },
     });
     db.exec(
       "CREATE TRIGGER t2b_retire BEFORE UPDATE OF retired_at ON served_leases " +
         "BEGIN SELECT RAISE(ABORT, 'injected'); END;",
     );
     expect(() =>
-      lineage.commitSnapshot({ path: "/q.ts", content: "alpha", hashes: ["B0"] }),
+      lineage.commitSnapshot({ path: "/q.ts", content: "alpha", hashes: ["BBBB"] }),
     ).toThrow("injected");
     const snaps = (
       db

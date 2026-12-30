@@ -13,6 +13,7 @@ import { snapshotEpochPrefix } from "../../src/snapshot-store/epoch.js";
 import { vacuumSnapshots } from "../../src/snapshot-store/vacuum.js";
 import { leaseSourceFrom } from "../../src/lease-source.js";
 import type { HashStore } from "../../src/hash-store.js";
+import { packedLineageBlob } from "../support/packed-lineage.js";
 import {
   LEASE_ACTIVE_TTL_MS,
   LEASE_RETIRED_GRACE_MS,
@@ -66,20 +67,24 @@ function insertSnapshot(
   lineCount: number,
   withLineage: boolean,
 ): number {
+  const anchors = Array.from({ length: lineCount }, (_, index) =>
+    index === 0 ? "AAAA" : `AA${String(index + 1).padStart(2, "0")}`,
+  );
+  const lineage = withLineage
+    ? packedLineageBlob(
+        anchors,
+        anchors.map((_, index) => index + 1),
+        anchors.map(() => 0),
+        null,
+      )
+    : null;
   const info = db
     .prepare(
-      "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) " +
-        "VALUES (?, ?, ?, ?, 1)",
+      "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed, lineage) " +
+        "VALUES (?, ?, ?, ?, 1, ?)",
     )
-    .run(path, snapshotHash, lineCount, 1);
-  const id = Number(info.lastInsertRowid);
-  if (withLineage) {
-    db.prepare(
-      "INSERT INTO line_lineage (snapshot_id, line_number, line_id, canon_hash, anchor) " +
-        "VALUES (?, 1, 1, 'canon', 'AAAA')",
-    ).run(id);
-  }
-  return id;
+    .run(path, snapshotHash, lineCount, 1, lineage);
+  return Number(info.lastInsertRowid);
 }
 
 describe("lease-expiry owner (#389)", () => {
@@ -157,7 +162,7 @@ describe("lease-expiry deletion predicates (#389)", () => {
     expect(rows(db, "SELECT path FROM file_snapshots").map((r) => r.path)).toEqual(["/keep.ts"]);
   });
 
-  it("dangling predicates delete leases without a snapshot and lineage-less snapshots with lines", () => {
+  it("dangling predicates delete leases without a snapshot and packed-lineage-less snapshots with lines", () => {
     const { db } = open();
     const current = `${snapshotEpochPrefix()}abc`;
     insertSnapshot(db, "/kept.ts", current, 1, true);
@@ -187,7 +192,7 @@ describe("pin probe consumes the shared cutoffs (#389)", () => {
     const hash = snapshotHashFor("alpha\nbravo\n");
     db.prepare(
       "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) " +
-        "VALUES (?, ?, 2000000, 1, 1)",
+        "VALUES (?, ?, 4000000, 1, 1)",
     ).run(path, hash);
     insertLease(db, "AAAA", hash, updatedAt, retiredAt, path);
     return db;

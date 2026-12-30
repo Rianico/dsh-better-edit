@@ -257,6 +257,8 @@ export interface ServeContext {
    * `null` or an empty list clears it; a list writes the 1-based gaps. A full read always clears.
    */
   outlineFolds?: readonly OutlineFoldRange[] | null;
+  /** Observed file version of the authoritative read; the serve snapshot stamps it. */
+  statKey?: string;
 }
 
 /**
@@ -303,12 +305,19 @@ function grantServeLeases(
   rows: readonly ServedEntry[],
   hashes: readonly string[] | undefined,
   content: string | undefined,
+  statKey?: string,
 ): void {
   if (content === undefined || hashes === undefined) return;
   if (splitLines(content).length !== hashes.length) return;
   // SAFETY: loadServedStore returns the makeDomainStore object, which implements
   const internal = store as unknown as InternalHashStore;
-  internal.commitSnapshot({ path, content, hashes: [...hashes], leases: { sessionKey, rows } });
+  internal.commitSnapshot({
+    path,
+    content,
+    hashes: [...hashes],
+    leases: { sessionKey, rows },
+    ...(statKey === undefined ? {} : { statKey }),
+  });
 }
 
 /** The stored fold record, or [] when missing or unparsable (the gate stays inert). */
@@ -403,7 +412,7 @@ export async function recordServed(
         sweepAndRetire(store, sessionKey, path, current, updated, rows);
       }
       //
-      grantServeLeases(store, sessionKey, path, rows, full?.hashes, full?.content);
+      grantServeLeases(store, sessionKey, path, rows, full?.hashes, full?.content, full?.statKey);
       addRetiredAnchors(store, sessionKey, path, full?.retiredHashes ?? []);
     });
     return true;

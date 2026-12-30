@@ -218,6 +218,8 @@ export async function normFromText(input: {
   largeFileContext?: "read" | "edit";
   hadUtf8DecodeErrors?: boolean;
   previous?: { content: string; hashes: string[]; removedHashes?: Set<string> };
+  /** Observed file version of an authoritative read, stamped on the snapshot it materializes. */
+  statKey?: string;
   /** Verbatim reads: no anchor allocation, no reservation, no retirement (hashless end to end). */
   hashless?: boolean;
 }): Promise<NormFile> {
@@ -255,7 +257,13 @@ export async function normFromText(input: {
           input.noPersist !== true,
           input.reservedHashes,
           input.retiredHashes,
-          input.alignOnMiss === true ? { enabled: true, retired: alignedRetired } : undefined,
+          input.alignOnMiss === true
+            ? {
+                enabled: true,
+                retired: alignedRetired,
+                ...(input.statKey === undefined ? {} : { statKey: input.statKey }),
+              }
+            : undefined,
         );
   return {
     absolutePath,
@@ -1296,6 +1304,8 @@ export interface FileView {
   noteFailure?: SelectionNoteFailure;
   /** Anchors this read's alignment retired; `read-and-serve` persists them after the serve write. */
   retiredHashes?: string[];
+  /** Observed file version this read handed to the snapshot lookup; `read-and-serve` stamps it. */
+  statKey?: string;
   /**
    * The full-read verdict — computed HERE and nowhere else (ADR-0035).
    *
@@ -1335,10 +1345,25 @@ export interface ReadViewOpts extends PreviewOpts {
   reservedHashes?: ReadonlySet<string>;
   retiredHashes?: ReadonlySet<string>;
   previous?: { content: string; hashes: string[]; removedHashes?: Set<string> };
+  /** Observed file version; absent lets the read take its own from the IO seam. */
+  statKey?: string;
   /** Resolve `around_anchor` windows through the shared read-only lease source. */
   leaseSource?: LeaseSpanSourceFactory;
   /** Render mode; absent means `served`. `verbatim` is hashless; `outline` ignores caller windows. */
   mode?: ReadMode;
+}
+
+async function observedStatKey(
+  io: FileIO,
+  absolutePath: string,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  if (typeof io.statVersion !== "function") return undefined;
+  try {
+    return await io.statVersion(absolutePath, signal);
+  } catch {
+    return undefined;
+  }
 }
 
 export async function readView(
@@ -1352,6 +1377,9 @@ export async function readView(
   const modeName: string | undefined = opts.mode;
   const note = modeName === "verbatim" || modeName === "outline" ? undefined : opts.note;
   const absolutePath = await io.resolve(path, cwd, signal);
+  const statKey = verbatim
+    ? undefined
+    : (opts.statKey ?? (await observedStatKey(io, absolutePath, signal)));
   const rawText = await io.readText(absolutePath, signal, opts.encoding);
   const {
     normalized,
@@ -1372,6 +1400,7 @@ export async function readView(
     retiredHashes: opts.retiredHashes,
     alignOnMiss: true,
     previous: opts.previous,
+    ...(statKey === undefined ? {} : { statKey }),
     hashless: verbatim,
   });
   const outline =
@@ -1416,5 +1445,6 @@ export async function readView(
     endingCounts,
     normalized,
     ...(retiredHashes === undefined ? {} : { retiredHashes }),
+    ...(statKey === undefined ? {} : { statKey }),
   };
 }

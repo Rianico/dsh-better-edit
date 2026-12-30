@@ -9,6 +9,7 @@ import {
   clearVacuumReportForTests,
   deferredVacuumPasses,
   VACUUM_GLOBAL_BUDGET_BYTES,
+  VACUUM_LINEAGE_BYTES_PER_LINE,
 } from "../../src/snapshot-store/index.js";
 import { getText, setupIntegrationTest, withTempFile } from "../support/fixtures.js";
 
@@ -44,6 +45,9 @@ function insertSnapshot(
     "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) " +
       "VALUES (?, ?, ?, ?, 1)",
   ).run(path, snapshotHash, lineCount, createdAt);
+  db.prepare("UPDATE snapshot_committed_bytes SET bytes = bytes + ? WHERE id = 1").run(
+    VACUUM_LINEAGE_BYTES_PER_LINE * Math.max(1, lineCount),
+  );
 }
 
 function insertLease(db: DatabaseSync, path: string, snapshotHash: string, anchor: string): void {
@@ -68,7 +72,7 @@ async function pinnedBulk(
     const bulkPath = join(dir, `bulk-${tag}-${index}.ts`);
     await writeFile(bulkPath, "x\n");
     const hash = `${tag}:${index}`;
-    insertSnapshot(db, bulkPath, hash, 1_000_000, Date.now() + 60_000 + index);
+    insertSnapshot(db, bulkPath, hash, 2_000_000, Date.now() + 60_000 + index);
     insertLease(db, bulkPath, hash, `${tag}${index}`);
   }
 }

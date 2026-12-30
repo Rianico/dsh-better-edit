@@ -20,6 +20,7 @@ import { splitLines } from "../../src/utils.js";
 import type { UndoEntry } from "../../src/undo-edit.js";
 import { getWritableTempRoot } from "../support/fixtures.js";
 import { hashStorePath } from "../../src/store-tenancy.js";
+import { packedLineageBlob } from "../support/packed-lineage.js";
 
 const SESSION = "test-session";
 
@@ -34,7 +35,6 @@ const COUNT_SQL = {
   served: "SELECT COUNT(*) AS n FROM served",
   file_undo: "SELECT COUNT(*) AS n FROM file_undo",
   file_snapshots: "SELECT COUNT(*) AS n FROM file_snapshots",
-  line_lineage: "SELECT COUNT(*) AS n FROM line_lineage",
   line_id_counters: "SELECT COUNT(*) AS n FROM line_id_counters",
   served_leases: "SELECT COUNT(*) AS n FROM served_leases",
   served_session_meta: "SELECT COUNT(*) AS n FROM served_session_meta",
@@ -137,19 +137,16 @@ describe("hash-store — concurrency (issue #10)", () => {
         defensive: false,
       } as any);
       const ins = second.prepare(
-        "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) VALUES (?, ?, ?, ?, 1)",
-      );
-      const insLine = second.prepare(
-        "INSERT INTO line_lineage (snapshot_id, line_number, line_id, canon_hash, anchor) VALUES (?, 1, 1, 'ck', ?)",
+        "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed, lineage) VALUES (?, ?, ?, ?, 1, ?)",
       );
       second.exec("BEGIN IMMEDIATE");
-      const inserted = ins.run(
+      ins.run(
         "/b.ts",
         snapshotHashFor("beta\n"),
         splitLines("beta\n").length,
         Date.now(),
-      ) as { lastInsertRowid: number | bigint };
-      insLine.run(Number(inserted.lastInsertRowid), "BBCX");
+        packedLineageBlob(["BBCX"], [1], [0], [null]),
+      );
       second.exec("COMMIT");
       second.close();
       shutdownHashStore();
@@ -181,7 +178,7 @@ describe("hash-store — incremental writes (issue #8)", () => {
     await withTempHome(async () => {
       const store = await loadHashStore();
       const bigContent = "x\n".repeat(2000);
-      const bigHashes = splitLines(bigContent).map((_, i) => i.toString(16).padStart(3, "0"));
+      const bigHashes = splitLines(bigContent).map((_, i) => i.toString(16).padStart(4, "0"));
       await put(store, "/big.ts", bigContent, bigHashes);
       const before = store.getSnapshot("/big.ts", bigContent);
 
@@ -265,7 +262,7 @@ describe("hash-store — schema versioning", () => {
     });
   });
 
-  it("creates the v7 tables, indices and lineage foreign key on a fresh store", async () => {
+  it("creates the v14 tables, indices and packed lineage columns on a fresh store", async () => {
     await withTempHome(async (home) => {
       await loadHashStore();
       shutdownHashStore();
@@ -280,20 +277,20 @@ describe("hash-store — schema versioning", () => {
       for (const expected of [
         "file_snapshots",
         "line_id_counters",
-        "line_lineage",
         "file_undo",
         "served_leases",
+        "snapshot_committed_bytes",
       ]) {
         expect(tableNames).toContain(expected);
       }
+      expect(tableNames).not.toContain("line_lineage");
 
-      const fks = db.prepare("PRAGMA foreign_key_list(line_lineage)").all() as {
-        table?: string;
-        on_delete?: string;
+      const snapshotColumns = db.prepare("PRAGMA table_info(file_snapshots)").all() as {
+        name: string;
+        type: string;
       }[];
-      expect(fks).toHaveLength(1);
-      expect(fks[0]?.table).toBe("file_snapshots");
-      expect(fks[0]?.on_delete).toBe("CASCADE");
+      expect(snapshotColumns.find((column) => column.name === "lineage")?.type).toBe("BLOB");
+      expect(snapshotColumns.find((column) => column.name === "stat_key")?.type).toBe("TEXT");
 
       const insertSnapshot = (): unknown =>
         db
@@ -311,23 +308,20 @@ describe("hash-store — schema versioning", () => {
 
       const parent = db
         .prepare(
-          "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at) " +
-            "VALUES (?, ?, ?, ?)",
+          "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, lineage) " +
+            "VALUES (?, ?, ?, ?, ?)",
         )
-        .run("/q.ts", "hp", 2, 4) as { lastInsertRowid: number | bigint };
+        .run("/q.ts", "hp", 2, 4, packedLineageBlob(["AAAA", "AAAB"], [1, 2], [0, 0], null)) as {
+        lastInsertRowid: number | bigint;
+      };
       const parentId = Number(parent.lastInsertRowid);
-      const insertLineage = (snapshotId: number): unknown =>
-        db
-          .prepare(
-            "INSERT INTO line_lineage (snapshot_id, line_number, line_id, canon_hash, anchor) " +
-              "VALUES (?, ?, ?, ?, ?)",
-          )
-          .run(snapshotId, 1, 7, "c", "a");
-      expect(() => insertLineage(parentId + 9999)).toThrow();
-      insertLineage(parentId);
+      const stored = db
+        .prepare("SELECT length(lineage) AS bytes FROM file_snapshots WHERE snapshot_id = ?")
+        .get(parentId) as { bytes: number };
+      expect(stored.bytes).toBe(2 * 16);
       db.prepare("DELETE FROM file_snapshots WHERE snapshot_id = ?").run(parentId);
       const orphans = db
-        .prepare("SELECT COUNT(*) AS n FROM line_lineage WHERE snapshot_id = ?")
+        .prepare("SELECT COUNT(*) AS n FROM file_snapshots WHERE snapshot_id = ?")
         .get(parentId) as { n: number };
       expect(orphans.n).toBe(0);
 
@@ -337,7 +331,7 @@ describe("hash-store — schema versioning", () => {
       const indexNames = indices.map((index) => index.name);
       for (const expected of [
         "idx_snapshots_created",
-        "idx_lineage_snapshot_line_id",
+        "idx_snapshots_path_stat",
         "idx_leases_line",
         "idx_leases_line_num",
         "idx_leases_file_retired",
@@ -345,6 +339,20 @@ describe("hash-store — schema versioning", () => {
         "idx_leases_session_anchor",
       ]) {
         expect(indexNames).toContain(expected);
+      }
+      expect(indexNames).not.toContain("idx_lineage_snapshot_line_id");
+      const triggers = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'")
+        .all() as {
+        name: string;
+      }[];
+      const triggerNames = triggers.map((trigger) => trigger.name);
+      for (const expected of [
+        "trg_snapshot_committed_bytes_insert",
+        "trg_snapshot_committed_bytes_delete",
+        "trg_snapshot_committed_bytes_update",
+      ]) {
+        expect(triggerNames).toContain(expected);
       }
       const covering = (
         db.prepare("PRAGMA index_info('idx_leases_file_snapshot')").all() as { name: string }[]
@@ -713,13 +721,24 @@ describe("hash-store — schema versioning", () => {
       for (const table of [
         "file_snapshots",
         "line_id_counters",
-        "line_lineage",
         "file_undo",
         "served_leases",
         "served_session_meta",
       ]) {
         expect(countRows(check, table as CountTable)).toBe(0);
       }
+      expect(
+        (
+          check
+            .prepare(
+              "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'line_lineage'",
+            )
+            .get() as { n: number }
+        ).n,
+      ).toBe(0);
+      expect(
+        check.prepare("SELECT bytes FROM snapshot_committed_bytes WHERE id = 1").get(),
+      ).toEqual({ bytes: 0 });
       const servedCols = (
         check.prepare("PRAGMA table_info(served)").all() as { name: string }[]
       ).map((column) => column.name);
@@ -1288,17 +1307,15 @@ describe("hash-store — v7 snapshot materialization", () => {
       ).v;
       expect(snapHash).toBe(snapshotHashFor("x\n"));
       expect(countRows(keyed, "snapshots")).toBe(0);
+      const keyedLineage = keyed
+        .prepare("SELECT length(lineage) AS bytes FROM file_snapshots WHERE path = ?")
+        .get("/e.ts") as { bytes: number };
+      expect(keyedLineage.bytes).toBe(16);
       keyed.close();
       shutdownHashStore();
       const raw = new DatabaseSync(sqlitePath(home), {
         defensive: false,
       } as any);
-      raw
-        .prepare(
-          "DELETE FROM line_lineage WHERE snapshot_id IN " +
-            "(SELECT snapshot_id FROM file_snapshots WHERE path = ?)",
-        )
-        .run("/e.ts");
       raw.prepare("DELETE FROM file_snapshots WHERE path = ?").run("/e.ts");
       raw.close();
       const reopened = await loadHashStore();
@@ -1327,7 +1344,11 @@ describe("hash-store — v7 snapshot materialization", () => {
       const raw = new DatabaseSync(sqlitePath(home), {
         defensive: false,
       } as any);
-      raw.prepare("DELETE FROM line_lineage WHERE line_number = ?").run(2);
+      raw
+        .prepare(
+          "UPDATE file_snapshots SET lineage = substr(lineage, 1, 16), line_count = 1 WHERE path = ?",
+        )
+        .run("/c.ts");
       raw.close();
       const reopened = (await loadHashStore()) as unknown as InternalHashStore;
 
@@ -1338,7 +1359,7 @@ describe("hash-store — v7 snapshot materialization", () => {
 
       expect({
         snapshot: reopened.getSnapshot("/c.ts", content),
-        warned: /stored lineage has 1 rows for 2 lines/.test(warned),
+        warned: /stored lineage has 1 lines for 2 lines/.test(warned),
       }).toEqual({ snapshot: ["AAaX", "AAbX"], warned: true });
     });
   });
@@ -1350,7 +1371,7 @@ describe("hash-store — v7 snapshot materialization", () => {
         defensive: false,
       } as any);
       setup.exec(
-        "CREATE TRIGGER t2b_dual BEFORE INSERT ON line_lineage " +
+        "CREATE TRIGGER t2b_dual BEFORE UPDATE ON snapshot_committed_bytes " +
           "BEGIN SELECT RAISE(ABORT, 'injected'); END;",
       );
       setup.close();
@@ -1370,14 +1391,19 @@ describe("hash-store — v7 snapshot materialization", () => {
       const lineageRows = (
         pairCheck
           .prepare(
-            "SELECT COUNT(*) AS n FROM line_lineage WHERE snapshot_id IN " +
-              "(SELECT snapshot_id FROM file_snapshots WHERE path = ?)",
+            "SELECT COUNT(*) AS n FROM file_snapshots WHERE path = ? AND lineage IS NOT NULL",
           )
           .get("/g.ts") as { n: number }
       ).n;
+      const committedBytes = (
+        pairCheck.prepare("SELECT bytes FROM snapshot_committed_bytes WHERE id = 1").get() as {
+          bytes: number;
+        }
+      ).bytes;
       pairCheck.close();
       expect(v7Rows).toBe(0);
       expect(lineageRows).toBe(0);
+      expect(committedBytes).toBe(0);
       const drop = new DatabaseSync(sqlitePath(home), {
         defensive: false,
       } as any);
@@ -1394,13 +1420,18 @@ describe("hash-store — v7 snapshot materialization", () => {
       const linCount = (
         drop
           .prepare(
-            "SELECT COUNT(*) AS n FROM line_lineage WHERE snapshot_id IN " +
-              "(SELECT snapshot_id FROM file_snapshots WHERE path = ?)",
+            "SELECT COALESCE(length(lineage), 0) / 16 AS n FROM file_snapshots WHERE path = ?",
           )
           .get("/g.ts") as { n: number }
       ).n;
+      const committedBytesAfter = (
+        drop.prepare("SELECT bytes FROM snapshot_committed_bytes WHERE id = 1").get() as {
+          bytes: number;
+        }
+      ).bytes;
       expect(snapCount).toBe(1);
       expect(linCount).toBe(2);
+      expect(committedBytesAfter).toBe(32);
       drop.close();
     });
   });
@@ -1498,7 +1529,7 @@ it("adopt on an orphan snapshot row repairs it; the serve path grants leases aga
     const cut = new DatabaseSync(sqlitePath(home), {
       defensive: false,
     } as any);
-    cut.exec("DELETE FROM line_lineage");
+    cut.exec("UPDATE file_snapshots SET lineage = NULL");
     cut.close();
 
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -1520,7 +1551,7 @@ it("adopt on an orphan snapshot row repairs it; the serve path grants leases aga
       served: reopened.getServed("cp3-orphan", "/o.ts"),
       lease: reopened.leaseFor("cp3-orphan", "/o.ts", "AAaX") !== undefined,
       lineage: reopened.lineageFor("/o.ts", snapshotHashFor(content)).length,
-      warned: /repairing corrupt lineage/.test(warned) && /no lineage/.test(warned),
+      warned: /repairing corrupt lineage/.test(warned) && /invalid packed lineage/.test(warned),
     }).toEqual({ served: ["AAaX", "AAbX"], lease: true, lineage: 2, warned: true });
   });
 });
@@ -1535,7 +1566,7 @@ it("lineage with a corrupt anchor falls back instead of serving it", async () =>
     const cut = new DatabaseSync(sqlitePath(home), {
       defensive: false,
     } as any);
-    cut.prepare("UPDATE line_lineage SET anchor = ? WHERE line_number = ?").run("!!!", 1);
+    cut.exec("UPDATE file_snapshots SET lineage = zeroblob(line_count * 16)");
     cut.close();
     const reopened = await loadHashStore();
     expect(reopened.getSnapshot("/k.ts", content)).toBeUndefined();
@@ -2175,7 +2206,7 @@ it("pruneMissing deletes the whole v7 lineage family for missing paths", async (
     const count = (sql: string, p: string) => (check.prepare(sql).get(p) as { n: number }).n;
     const lineageRows = (p: string) =>
       count(
-        "SELECT COUNT(*) AS n FROM line_lineage WHERE snapshot_id IN (SELECT snapshot_id FROM file_snapshots WHERE path = ?)",
+        "SELECT COALESCE(SUM(length(lineage)), 0) / 16 AS n FROM file_snapshots WHERE path = ?",
         p,
       );
     for (const gone of ["/gone-fam.ts", "/gone-pure.ts"]) {
@@ -2232,7 +2263,7 @@ it("pruneMissing rolls back every table when a later delete faults", async () =>
     expect(count("SELECT COUNT(*) AS n FROM file_snapshots WHERE path = ?", "/gone-rb.ts")).toBe(1);
     expect(
       count(
-        "SELECT COUNT(*) AS n FROM line_lineage WHERE snapshot_id IN (SELECT snapshot_id FROM file_snapshots WHERE path = ?)",
+        "SELECT COUNT(*) AS n FROM file_snapshots WHERE path = ? AND length(lineage) = line_count * 16",
         "/gone-rb.ts",
       ),
     ).toBe(1);
@@ -2383,10 +2414,9 @@ it("getSnapshot is a miss when the lineage family is corrupt (no legacy fallback
     internal.upsertSnapshot(path, contentChecksum(content), 2, hashes, content);
 
     const db = new DatabaseSync(sqlitePath(home));
-    db.prepare(
-      "UPDATE line_lineage SET line_number = 99 WHERE line_number = 1 AND snapshot_id IN " +
-        "(SELECT snapshot_id FROM file_snapshots WHERE path = ?)",
-    ).run(path);
+    db.prepare("UPDATE file_snapshots SET lineage = zeroblob(line_count * 16) WHERE path = ?").run(
+      path,
+    );
     db.close();
     shutdownHashStore();
 

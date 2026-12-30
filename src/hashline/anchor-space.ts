@@ -1,13 +1,22 @@
 /**
- * Anchor space — the occupancy bitset and the probe walk, over a caller-supplied space.
+ * Anchor space — the occupancy set and the probe walk, over a caller-supplied space.
  *
  * Kept apart from the allocator so the walk's coverage properties are testable on a synthetic
  * space small enough to enumerate. Imports nothing: no alphabet, no width, no hashing.
+ *
+ * Two occupancy shapes share one interface: a sparse open-addressed index set for ordinary edit
+ * paths (no 1.85 MB bitset per allocation) and the dense bitset for cold-start/count-only uses and
+ * as the promotion fallback near saturation (#453). Ref: docs/absorption-plan.md 2026-12-30 Phase 2.
  */
 
 /** Number of 32-bit words needed to hold `space` occupancy slots. */
 export function bitsetWords(space: number): number {
   return Math.ceil(space / 32);
+}
+
+/** One allocation helper so the bitset owner is a single source in this module. */
+function allocateWords(length: number): Uint32Array {
+  return new Uint32Array(length);
 }
 
 export function isSlotUsed(bits: Uint32Array, idx: number): boolean {
@@ -20,26 +29,131 @@ export function markSlot(bits: Uint32Array, idx: number): void {
 
 /** A fresh occupancy bitset with every `reserved` slot marked used. */
 export function occupancyFrom(space: number, reserved: Iterable<number>): Uint32Array {
-  const bits = new Uint32Array(bitsetWords(space));
+  const bits = allocateWords(bitsetWords(space));
   for (const idx of reserved) markSlot(bits, idx);
   return bits;
 }
 
+const SPARSE_INDEX_EMPTY = 0xffff_ffff;
+
+export interface SparseUsedIndexSet {
+  table: Uint32Array;
+  size: number;
+  promoteAt: number;
+}
+
 /**
- * The allocation bitset and its set-bit count travel together so a full space answers in
+ * The allocation occupancy and its set-bit count travel together so a full space answers in
  * constant time instead of sweeping every slot. `markOccupied` is the only counter writer and
- * is idempotent-guarded, so the count cannot drift from the bits it counts.
+ * is idempotent-guarded, so the count cannot drift from the slots it counts.
  */
 export interface Occupancy {
-  readonly bits: Uint32Array;
+  bits: Uint32Array;
   count: number;
+  /** Sparse mode: non-reserved occupied slots; `undefined` once promoted to the dense bitset. */
+  sparse?: SparseUsedIndexSet | undefined;
+  /** Immutable reserved band checked by predicate while sparse; present in both modes. */
+  reservedBits?: Uint32Array | undefined;
+  /** The synthetic space size; required for promotion in sparse mode. */
+  space?: number | undefined;
+}
+
+function sparseSlot(table: Uint32Array, idx: number): number {
+  return (Math.imul(idx, 2654435761) >>> 0) & (table.length - 1);
+}
+
+function sparseHas(set: SparseUsedIndexSet, idx: number): boolean {
+  const { table } = set;
+  const mask = table.length - 1;
+  let slot = sparseSlot(table, idx);
+  for (;;) {
+    const value = table[slot]!;
+    if (value === SPARSE_INDEX_EMPTY) return false;
+    if (value === idx) return true;
+    slot = (slot + 1) & mask;
+  }
+}
+
+function sparseInsertRaw(table: Uint32Array, idx: number): void {
+  const mask = table.length - 1;
+  let slot = sparseSlot(table, idx);
+  while (table[slot] !== SPARSE_INDEX_EMPTY) slot = (slot + 1) & mask;
+  table[slot] = idx;
+}
+
+function sparseGrow(set: SparseUsedIndexSet): void {
+  const grown = allocateWords(set.table.length * 2).fill(SPARSE_INDEX_EMPTY);
+  for (const idx of set.table) {
+    if (idx !== SPARSE_INDEX_EMPTY) sparseInsertRaw(grown, idx);
+  }
+  set.table = grown;
+}
+
+/** Cross-over where the sparse table meets the dense bitset (empty slots up to 131k entries). */
+export function defaultPromoteAt(space: number): number {
+  const words = bitsetWords(space);
+  return words <= 1 ? 1 : 2 ** Math.floor(Math.log2(words)) / 2;
+}
+
+/**
+ * A sparse occupancy seeded with an immutable reserved band. The reserved bitset is shared, never
+ * cloned; sparse insertions are tracked in the open-addressed table until `promoteAt`, then the
+ * dense bitset is allocated once (near-saturation fallback).
+ */
+export function newSparseOccupancy(
+  space: number,
+  reservedBits: Uint32Array,
+  reservedCount: number,
+  promoteAt: number = defaultPromoteAt(space),
+): Occupancy {
+  return {
+    bits: allocateWords(0),
+    count: reservedCount,
+    sparse: {
+      table: allocateWords(16).fill(SPARSE_INDEX_EMPTY),
+      size: 0,
+      promoteAt,
+    },
+    reservedBits,
+    space,
+  };
+}
+
+function promoteOccupancy(occupancy: Occupancy): void {
+  const dense = allocateWords(bitsetWords(occupancy.space ?? 0));
+  if (occupancy.reservedBits !== undefined) dense.set(occupancy.reservedBits);
+  for (const idx of occupancy.sparse!.table) {
+    if (idx !== SPARSE_INDEX_EMPTY) markSlot(dense, idx);
+  }
+  occupancy.bits = dense;
+  occupancy.sparse = undefined;
 }
 
 export function isOccupied(occupancy: Occupancy, idx: number): boolean {
+  if (occupancy.sparse !== undefined) {
+    if (occupancy.reservedBits !== undefined && isSlotUsed(occupancy.reservedBits, idx)) {
+      return true;
+    }
+    return sparseHas(occupancy.sparse, idx);
+  }
   return isSlotUsed(occupancy.bits, idx);
 }
 
 export function markOccupied(occupancy: Occupancy, idx: number): void {
+  if (occupancy.sparse !== undefined) {
+    if (occupancy.reservedBits !== undefined && isSlotUsed(occupancy.reservedBits, idx)) return;
+    const sparse = occupancy.sparse;
+    if (sparseHas(sparse, idx)) return;
+    if (sparse.size + 1 > sparse.promoteAt) {
+      promoteOccupancy(occupancy);
+    } else {
+      if ((sparse.size + 1) * 2 > sparse.table.length) sparseGrow(sparse);
+      sparseInsertRaw(sparse.table, idx);
+      sparse.size++;
+      occupancy.count++;
+      return;
+    }
+  }
   const word = idx >>> 5;
   const mask = 1 << (idx & 31);
   if ((occupancy.bits[word]! & mask) !== 0) return;
@@ -64,7 +178,7 @@ export function occupancyWithCount(space: number, reserved: Iterable<number>): O
 /**
  * First unused slot at or after `start`, walking by `stride` and wrapping once.
  * `undefined` when every slot is used. A full occupancy returns immediately without touching
- * the bitset; the sweep stays as a fallback for a hypothetical counter desync.
+ * the set; the sweep stays as a fallback for a hypothetical counter desync.
  */
 export function findFreeSlotTracked(
   space: number,
@@ -75,7 +189,7 @@ export function findFreeSlotTracked(
   if (occupancy.count >= space) return undefined;
   let idx = start % space;
   for (let i = 0; i < space; i++) {
-    if (!isSlotUsed(occupancy.bits, idx)) return idx;
+    if (!isOccupied(occupancy, idx)) return idx;
     idx += stride;
     if (idx >= space) idx -= space;
   }

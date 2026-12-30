@@ -26,6 +26,7 @@ import {
 } from "./hashline/hash-assign.js";
 import { lineHashes } from "./hashline/hash.js";
 import { changedRange } from "./hashline/anchor-pipeline.js";
+import { anchorWordOrNull, anchorWordSetOf } from "./snapshot-lineage.js";
 import { getUndo, type UndoEntry } from "./undo-edit.js";
 import {
   loadAnchorReservations,
@@ -69,6 +70,51 @@ async function hashWithAnchorSpacePromotion(
       throw retryError;
     }
   }
+}
+
+/**
+ * The anchor delta one undo writes to the store. `revivedByUndo` is every restored anchor a prior
+ * undo retired, in first-occurrence order and deduped; `retiredByUndo` is every current anchor the
+ * restore does not bring back, in order with duplicates kept. Membership rides the packed anchor
+ * words instead of a `Set<string>` of the restored anchors; a spelling with no word falls back to
+ * string identity. Ref: docs/absorption-plan.md 2026-12-30 Phase 2
+ */
+export function undoAnchorDelta(
+  currentHashes: readonly string[],
+  restoredHashes: readonly string[],
+  retiredHashes: ReadonlySet<string>,
+): { revivedByUndo: string[]; retiredByUndo: string[] } {
+  const restoredWords = anchorWordSetOf(restoredHashes);
+  const revivedByUndo: string[] = [];
+  const revivedWords = new Set<number>();
+  let malformedRevived: Set<string> | null = null;
+  for (const hash of restoredHashes) {
+    if (!retiredHashes.has(hash)) continue;
+    const word = anchorWordOrNull(hash);
+    if (word === null) {
+      const seen = (malformedRevived ??= new Set<string>());
+      if (seen.has(hash)) continue;
+      seen.add(hash);
+    } else {
+      if (revivedWords.has(word)) continue;
+      revivedWords.add(word);
+    }
+    revivedByUndo.push(hash);
+  }
+  let malformedRestored: Set<string> | null = null;
+  const retiredByUndo: string[] = [];
+  for (const hash of currentHashes) {
+    const word = anchorWordOrNull(hash);
+    if (word !== null) {
+      if (!restoredWords.has(word)) retiredByUndo.push(hash);
+      continue;
+    }
+    malformedRestored ??= new Set(
+      restoredHashes.filter((restored) => anchorWordOrNull(restored) === null),
+    );
+    if (!malformedRestored.has(hash)) retiredByUndo.push(hash);
+  }
+  return { revivedByUndo, retiredByUndo };
 }
 
 /**
@@ -184,9 +230,11 @@ async function restoreCorrelatedMember(args: {
     hash,
   }));
   const restoredRange = changedRange(currentNormalized, member.content);
-  const restoredSet = new Set(restoredHashes);
-  const revivedByUndo = [...restoredSet].filter((hash) => retiredHashes.has(hash));
-  const retiredByUndo = currentHashes.filter((hash) => !restoredSet.has(hash));
+  const { revivedByUndo, retiredByUndo } = undoAnchorDelta(
+    currentHashes,
+    restoredHashes,
+    retiredHashes,
+  );
   const recorded = getEncodingState(absolutePath) ?? {
     encoding: member.bom ? "utf8bom" : "utf8",
     hasBOM: member.bom !== "",
@@ -590,9 +638,11 @@ export function buildUndoTool(io: FileIO, sandbox: FsSandboxController) {
           undoDenseRows.push({ position: i, hash: restoredHashes[i]! });
         }
         const restoredRange = changedRange(currentNormalized, undo.content);
-        const restoredSet = new Set(restoredHashes);
-        const revivedByUndo = [...restoredSet].filter((hash) => retiredHashes.has(hash));
-        const retiredByUndo = currentHashes.filter((hash) => !restoredSet.has(hash));
+        const { revivedByUndo, retiredByUndo } = undoAnchorDelta(
+          currentHashes,
+          restoredHashes,
+          retiredHashes,
+        );
         const recorded = getEncodingState(absolutePath) ?? {
           encoding: undo.bom ? "utf8bom" : "utf8",
           hasBOM: undo.bom !== "",

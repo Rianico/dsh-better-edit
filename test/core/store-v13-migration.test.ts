@@ -1,10 +1,11 @@
 /**
- * Ticket #361 — store version 13: the covering lease pin index `idx_leases_file_snapshot`.
+ * Store version 14 — packed lineage storage, the covering lease pin index and the version gate.
  *
- * The delta is one additive index, so the migration is `ensureLineageTables` recreating it on every
- * open (idempotent) beside the `migrateForward` stamp 12 → 13: no data step, and every snapshot and
- * lease row survives in place. A stamp newer than this build is still refused without touching the
- * file.
+ * The covering index is additive, so `ensureLineageTables` recreates it on every open (idempotent)
+ * beside the `migrateForward` stamp chain ending at 14: the packed lineage rows stay in place and
+ * every snapshot and lease row survives. A downgraded stamp re-enters `migrateForward` with no
+ * legacy `line_lineage` table and changes nothing; a stamp newer than this build is still refused
+ * without touching the file.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm, writeFile } from "fs/promises";
@@ -46,7 +47,7 @@ function rawConn(): DatabaseSync {
 const SESSION = "session-v13";
 const CONTENT = "alpha\nbravo\ncharlie";
 
-describe("store v13 — covering lease pin index", () => {
+describe("store v14 — packed lineage migration and covering lease pin index", () => {
   it("rebuilds the index on a stamp-12 store and keeps the snapshot and lease rows", async () => {
     await withTempHome(async (home) => {
       const file = join(home, "v13-check.ts");
@@ -89,10 +90,51 @@ describe("store v13 — covering lease pin index", () => {
 
       expect(indexNames).toContain("idx_leases_file_snapshot");
       expect(stamp.value).toBe(String(HASH_STORE_VERSION));
-      expect(HASH_STORE_VERSION).toBe(13);
+      expect(HASH_STORE_VERSION).toBe(14);
       expect(lease).toBeDefined();
       expect(lease?.retiredAt).toBeNull();
       expect(lineage.map((row) => row.anchor)).toEqual(hashes);
+    });
+  });
+
+  it("re-runs the packed-lineage migration idempotently on a stamp-13 store", async () => {
+    await withTempHome(async (home) => {
+      const file = join(home, "v14-idempotent.ts");
+      await writeFile(file, CONTENT, "utf-8");
+      const hashes = await lineHashes(CONTENT, file);
+      const store = (await loadHashStore()) as InternalHashStore;
+      store.commitSnapshot({ path: file, content: CONTENT, hashes: [...hashes] });
+      shutdownHashStore();
+
+      const downgraded = rawConn();
+      downgraded.prepare("UPDATE meta SET value = '13' WHERE key = 'version'").run();
+      downgraded.close();
+
+      for (let pass = 0; pass < 2; pass++) {
+        const reopened = (await loadHashStore()) as InternalHashStore;
+        expect(
+          reopened.lineageFor(file, snapshotHashFor(CONTENT)).map((row) => row.anchor),
+        ).toEqual(hashes);
+        shutdownHashStore();
+      }
+
+      const check = rawConn();
+      const stamp = check.prepare("SELECT value FROM meta WHERE key = 'version'").get() as {
+        value: string;
+      };
+      const rows = check
+        .prepare(
+          "SELECT COUNT(*) AS n, COALESCE(SUM(length(lineage)), 0) AS bytes FROM file_snapshots WHERE path = ?",
+        )
+        .get(file) as { n: number; bytes: number };
+      const legacy = check
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'line_lineage'")
+        .get();
+      check.close();
+
+      expect(stamp.value).toBe(String(HASH_STORE_VERSION));
+      expect(rows).toEqual({ n: 1, bytes: 3 * 16 });
+      expect(legacy).toBeUndefined();
     });
   });
 

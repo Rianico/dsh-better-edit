@@ -12,6 +12,7 @@ import { loadHashStore, type HashStore } from "../hash-store.js";
 import { anchorSeedForPath, contentChecksum, initHasher, HASH_RE } from "./hash-assign.js";
 import {
   canonDigest,
+  lineDigestsU32,
   lineHashesAligned,
   lineHashesPure,
   mapStableHashes,
@@ -20,6 +21,7 @@ import {
 import { canonicalAsync } from "../canonical-path.js";
 import { pairLineage, type LineageLine } from "../snapshot-store/pairing.js";
 import type { LineageRow } from "../snapshot-store/lineage-store.js";
+import type { LoadedSnapshotView } from "../snapshot-lineage.js";
 
 export interface HashSnapshotIO {
   get(path: string, content: string, deleteCorrupt: boolean): Promise<string[] | undefined>;
@@ -29,7 +31,13 @@ export interface HashSnapshotIO {
     lineCount: number,
     hashes: string[],
     content?: string,
+    statKey?: string,
   ): Promise<void>;
+  /**
+   * The newest current-epoch snapshot stamped with this observed file version, or a miss. A
+   * rejection is a miss: stat identity never fails an authoritative read.
+   */
+  statSnapshot?(path: string, statKey: string): Promise<LoadedSnapshotView | undefined>;
   /**
    * The newest committed lineage for `path`, or `undefined` when the path has no usable prior
    * lineage — the evidence the checksum-miss alignment pairs against. Optional: an IO without it
@@ -50,10 +58,11 @@ export function snapshotIOFor(store?: HashStore): HashSnapshotIO | undefined {
     return {
       get: (path, content, deleteCorrupt) =>
         Promise.resolve(store.getSnapshot(path, content, deleteCorrupt)),
-      upsert: (path, checksum, lineCount, hashes, content?) => {
-        store.upsertSnapshot(path, checksum, lineCount, hashes, content);
+      upsert: (path, checksum, lineCount, hashes, content?, statKey?) => {
+        store.upsertSnapshot(path, checksum, lineCount, hashes, content, statKey);
         return Promise.resolve();
       },
+      statSnapshot: async (path, statKey) => store.statSnapshotFor(path, statKey),
       latestLineage: async (path) => store.latestLineageFor(path),
     };
   }
@@ -63,9 +72,13 @@ export function snapshotIOFor(store?: HashStore): HashSnapshotIO | undefined {
         const s = await loadHashStore();
         return s.getSnapshot(path, content, deleteCorrupt);
       },
-      upsert: async (path, checksum, lineCount, hashes, content?) => {
+      upsert: async (path, checksum, lineCount, hashes, content?, statKey?) => {
         const s = await loadHashStore();
-        s.upsertSnapshot(path, checksum, lineCount, hashes, content);
+        s.upsertSnapshot(path, checksum, lineCount, hashes, content, statKey);
+      },
+      statSnapshot: async (path, statKey) => {
+        const s = await loadHashStore();
+        return s.statSnapshotFor(path, statKey);
       },
       latestLineage: async (path) => {
         const s = await loadHashStore();
@@ -193,6 +206,44 @@ export interface HashAlignmentOptions {
   enabled: boolean;
   /** OUT: prior anchors the alignment retired — the session layer persists them as retirement markers. */
   retired?: Set<string>;
+  /** Observed file version of an authoritative read; absent on edit and undo re-derivations. */
+  statKey?: string;
+}
+
+async function readStatSnapshot(
+  io: HashSnapshotIO | undefined,
+  path: string,
+  content: string,
+  statKey: string,
+  retiredHashes: ReadonlySet<string>,
+): Promise<string[] | undefined> {
+  if (io?.statSnapshot === undefined) return undefined;
+  let view: LoadedSnapshotView | undefined;
+  try {
+    view = await io.statSnapshot(path, statKey);
+  } catch (error) {
+    console.error("Failed to read the stat-identity snapshot:", error);
+    return undefined;
+  }
+  if (view === undefined) return undefined;
+  const lines = splitLines(content);
+  if (view.lineCount !== lines.length) return undefined;
+  try {
+    const anchors = view.anchors();
+    if (anchors.length !== lines.length) return undefined;
+    const seen = new Set<string>();
+    for (let index = 0; index < lines.length; index++) {
+      if (lineDigestsU32(lines[index]!).canonHash !== view.canonHashAt(index)) return undefined;
+      const anchor = anchors[index]!;
+      if (!HASH_RE.test(anchor) || retiredHashes.has(anchor) || seen.has(anchor)) {
+        return undefined;
+      }
+      seen.add(anchor);
+    }
+    return anchors;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function lineHashes(
@@ -234,12 +285,17 @@ export async function lineHashes(
           splitLines(content).length,
           newHashes,
           content,
+          alignment?.statKey,
         );
       } catch (e) {
         console.error("Failed to persist hash snapshot:", e);
       }
     }
     return newHashes;
+  }
+  if (alignment?.enabled === true && alignment.statKey !== undefined) {
+    const adopted = await readStatSnapshot(io, path, content, alignment.statKey, retiredHashes);
+    if (adopted !== undefined) return adopted;
   }
   let cached: string[] | undefined;
   if (io) {
@@ -249,7 +305,23 @@ export async function lineHashes(
       console.error("Failed to read hash store snapshot:", e);
     }
   }
-  if (cached && !cached.some((hash) => retiredHashes.has(hash))) return cached;
+  if (cached && !cached.some((hash) => retiredHashes.has(hash))) {
+    if (alignment?.statKey !== undefined && persist !== false && io) {
+      try {
+        await io.upsert(
+          path,
+          contentChecksum(content),
+          splitLines(content).length,
+          cached,
+          content,
+          alignment.statKey,
+        );
+      } catch (e) {
+        console.error("Failed to persist hash snapshot:", e);
+      }
+    }
+    return cached;
+  }
   const latest = alignment?.enabled === true ? await readLatestLineage(io, path) : undefined;
   const aligned =
     latest === undefined
@@ -268,6 +340,7 @@ export async function lineHashes(
         splitLines(content).length,
         newHashes,
         content,
+        alignment?.statKey,
       );
     } catch (e) {
       console.error("Failed to persist hash snapshot:", e);

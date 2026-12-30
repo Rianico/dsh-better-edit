@@ -16,6 +16,7 @@ import { initHasher, lineHashes } from "../../src/hashline/index.js";
 import { codeOf } from "../../src/utils.js";
 import { SERVED_TTL_MS } from "../../src/constants.js";
 import { extractHash, getText, setupIntegrationTest, withTempFile } from "../support/fixtures.js";
+import { hasPackedLineId, packedLineageOf, validAnchor } from "../support/packed-lineage.js";
 
 beforeAll(async () => {
   await initHasher();
@@ -23,12 +24,12 @@ beforeAll(async () => {
 
 const DISK_CONTENT = "alpha\nbravo\ncharlie";
 
-/** Distinct 3-char anchors for synthetic versions (the store validates nothing on that path). */
+/** Distinct 4-char anchors for synthetic versions (valid production spellings). */
 let anchorCounter = 0;
 function syntheticAnchors(count: number): string[] {
   return Array.from({ length: count }, () => {
     anchorCounter += 1;
-    return anchorCounter.toString(36).padStart(3, "0");
+    return validAnchor("vacuum-interaction", anchorCounter);
   });
 }
 
@@ -56,7 +57,11 @@ function ageLeases(db: DatabaseSync, path: string): void {
   );
 }
 
-/** A synthetic `file_snapshots` row, for budget shapes no tool path can reach in a test. */
+/**
+ * A synthetic `file_snapshots` row, for budget shapes no tool path can reach in a test. The
+ * lineage-less row is priced by the fallback (`16 × line_count`), so the trigger-maintained
+ * committed-byte counter is reconciled to the same figure for the fast-path precheck.
+ */
 function insertSnapshot(
   db: DatabaseSync,
   path: string,
@@ -68,6 +73,9 @@ function insertSnapshot(
     "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) " +
       "VALUES (?, ?, ?, ?, 1)",
   ).run(path, snapshotHash, lineCount, createdAt);
+  db.prepare("UPDATE snapshot_committed_bytes SET bytes = bytes + ? WHERE id = 1").run(
+    VACUUM_LINEAGE_BYTES_PER_LINE * Math.max(1, lineCount),
+  );
 }
 
 function insertLease(db: DatabaseSync, path: string, snapshotHash: string, anchor: string): void {
@@ -92,7 +100,7 @@ async function pinnedBulk(
     const bulkPath = join(dir, `bulk-${tag}-${index}.ts`);
     await writeFile(bulkPath, "x\n");
     const hash = `${tag}:${index}`;
-    insertSnapshot(db, bulkPath, hash, 1_000_000, Date.now() + 60_000 + index);
+    insertSnapshot(db, bulkPath, hash, 2_000_000, Date.now() + 60_000 + index);
     insertLease(db, bulkPath, hash, `${tag}${index}`);
   }
 }
@@ -111,13 +119,7 @@ function leaseLineIds(db: DatabaseSync, path: string): number[] {
 }
 
 function hasLineageRowFor(db: DatabaseSync, lineId: number): boolean {
-  return (
-    (
-      db.prepare("SELECT COUNT(*) AS count FROM line_lineage WHERE line_id = ?").get(lineId) as {
-        count: number;
-      }
-    ).count > 0
-  );
+  return hasPackedLineId(db, lineId);
 }
 
 /** The hashline rows a read text carries: 3-char anchor, box-drawing separator. */
@@ -154,7 +156,7 @@ describe("vacuum — interaction with lineage, leases and the tools", () => {
         ageLeases(db, path);
         db.prepare(
           "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) " +
-            "VALUES ('/bulk.ts', '10:bulk', 2000000, ?, 1)",
+            "VALUES ('/bulk.ts', '10:bulk', 4000000, ?, 1)",
         ).run(Date.now() + 60_000);
         const counterBefore = db
           .prepare("SELECT next_id FROM line_id_counters WHERE path = ?")
@@ -183,14 +185,11 @@ describe("vacuum — interaction with lineage, leases and the tools", () => {
         expect(counterAfter.next_id).toBe(counterBefore.next_id + 3);
         for (const lineId of newIds) expect(leaseIds.has(lineId)).toBe(false);
         for (const lineId of leaseIds) expect(hasLineageRowFor(db, lineId)).toBe(false);
-        const shape = db
-          .prepare(
-            "SELECT COUNT(*) AS count, COUNT(DISTINCT line_id) AS ids, COUNT(DISTINCT line_number) " +
-              "AS lines FROM line_lineage WHERE snapshot_id = (SELECT snapshot_id FROM file_snapshots " +
-              "WHERE path = ? AND snapshot_hash = ?)",
-          )
-          .get(path, servedHash) as { count: number; ids: number; lines: number };
-        expect(shape).toEqual({ count: 3, ids: 3, lines: 3 });
+        const entries = packedLineageOf(db, path, servedHash);
+        expect(entries).toHaveLength(3);
+        expect(new Set(entries.map((entry) => entry.lineId)).size).toBe(3);
+        expect(new Set(entries.map((entry) => entry.lineNumber)).size).toBe(3);
+        expect(entries.map((entry) => entry.lineNumber)).toEqual([1, 2, 3]);
       } finally {
         db.close();
       }
@@ -208,7 +207,7 @@ describe("vacuum — interaction with lineage, leases and the tools", () => {
       ageLeases(db, path);
       db.prepare(
         "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) " +
-          "VALUES ('/bulk.ts', '11:bulk', 2000000, ?, 1)",
+          "VALUES ('/bulk.ts', '11:bulk', 4000000, ?, 1)",
       ).run(Date.now() + 60_000);
       store.vacuumSnapshots();
       try {
@@ -254,7 +253,7 @@ describe("vacuum — interaction with lineage, leases and the tools", () => {
       const db = new DatabaseSync(hashStorePath(cwd));
       try {
         ageLeases(db, path);
-        insertSnapshot(db, "/bulk-12.ts", "12:bulk", 2_000_000, Date.now() + 60_000);
+        insertSnapshot(db, "/bulk-12.ts", "12:bulk", 4_000_000, Date.now() + 60_000);
         (await storeFace(cwd)).vacuumSnapshots();
         const staleHash = snapshotHashFor(DISK_CONTENT);
         const diskHash = snapshotHashFor(diskBytes);
@@ -303,7 +302,7 @@ describe("vacuum — interaction with lineage, leases and the tools", () => {
         ageLeases(db, path);
         db.prepare(
           "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) " +
-            "VALUES ('/bulk.ts', '13:bulk', 2000000, ?, 1)",
+            "VALUES ('/bulk.ts', '13:bulk', 4000000, ?, 1)",
         ).run(Date.now() + 60_000);
         (await storeFace(cwd)).vacuumSnapshots();
         expect(
@@ -332,7 +331,7 @@ describe("vacuum — interaction with lineage, leases and the tools", () => {
         ageLeases(db, path);
         db.prepare(
           "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed) " +
-            "VALUES ('/bulk.ts', '14:bulk', 2000000, ?, 1)",
+            "VALUES ('/bulk.ts', '14:bulk', 4000000, ?, 1)",
         ).run(Date.now() + 60_000);
         (await storeFace(cwd)).vacuumSnapshots();
         expect(count(db, "SELECT COUNT(*) AS count FROM file_snapshots WHERE path = ?", path)).toBe(
@@ -361,7 +360,7 @@ describe("vacuum — interaction with lineage, leases and the tools", () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       try {
         db.exec(
-          "CREATE TRIGGER t5_break_vacuum BEFORE DELETE ON line_lineage BEGIN " +
+          "CREATE TRIGGER t5_break_vacuum BEFORE DELETE ON file_snapshots BEGIN " +
             "SELECT RAISE(ABORT, 'injected vacuum fault'); END",
         );
 
@@ -386,7 +385,7 @@ describe("vacuum — interaction with lineage, leases and the tools", () => {
       const db = new DatabaseSync(hashStorePath(cwd));
       try {
         ageLeases(db, path);
-        insertSnapshot(db, "/bulk-22.ts", "22:bulk", 2_000_000, Date.now() + 60_000);
+        insertSnapshot(db, "/bulk-22.ts", "22:bulk", 4_000_000, Date.now() + 60_000);
         const written = "ALPHA\nbravo\ncharlie";
         const writtenHash = snapshotHashFor(written);
         await writeFile(path, written);
@@ -481,7 +480,7 @@ describe("vacuum — interaction with lineage, leases and the tools", () => {
         ageLeases(db, path);
         const bulkPath = join(cwd, "bulk-27.ts");
         await writeFile(bulkPath, "x\n");
-        insertSnapshot(db, bulkPath, "27:bulk", 2_000_000, Date.now() + 60_000);
+        insertSnapshot(db, bulkPath, "27:bulk", 4_000_000, Date.now() + 60_000);
         db.exec(
           "CREATE TRIGGER break_open BEFORE DELETE ON file_snapshots " +
             "BEGIN SELECT RAISE(ABORT, 'injected open failure'); END",

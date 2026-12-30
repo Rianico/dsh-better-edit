@@ -47,7 +47,7 @@ describe("ledger links — the outline/note port is recorded", () => {
     const register = read("docs/divergence-from-upstream.md");
     const line = (needle: string): string =>
       register.split("\n").find((entry) => entry.includes(needle)) ?? "";
-    expect(line("| Schema version ")).toContain("`HASH_STORE_VERSION = 13`");
+    expect(line("| Schema version ")).toContain("`HASH_STORE_VERSION = 14`");
     expect(register).not.toContain("`HASH_STORE_VERSION = 11`");
     expect(line("| Modes ")).toContain("outline");
     expect(line("| Modes ")).toContain("`ADAPTED-PORT`");
