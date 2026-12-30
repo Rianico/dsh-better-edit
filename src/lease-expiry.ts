@@ -7,8 +7,17 @@
  * @module dsh-better-edit/lease-expiry
  */
 
+import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { LEASE_ACTIVE_TTL_MS, LEASE_RETIRED_GRACE_MS } from "./constants.js";
 import { isCurrentSnapshotEpoch, snapshotEpochPrefix } from "./snapshot-store/epoch.js";
+import {
+  SNAPSHOT_LINEAGE_BYTES_PER_LINE,
+  SNAPSHOT_LINEAGE_CHUNKED_MODE,
+  SNAPSHOT_LINEAGE_CHUNK_LINES,
+  lineageChunkHash,
+  parseChunkManifest,
+  validateSnapshotLineageBlob,
+} from "./snapshot-lineage.js";
 
 export { LEASE_ACTIVE_TTL_MS, LEASE_RETIRED_GRACE_MS };
 
@@ -86,10 +95,126 @@ export function danglingLeaseDeletionPredicate(): SqlDeletionPredicate {
   };
 }
 
+const SNAPSHOT_CHUNK_HASH_BYTES = 8;
+
+export interface SnapshotLineageShapeRow {
+  line_count: number;
+  lineage: Uint8Array | ArrayBuffer | null | undefined;
+  lineage_mode: string | null | undefined;
+}
+
+function expectedChunkManifestBytes(lineCount: number): number {
+  return Math.ceil(lineCount / SNAPSHOT_LINEAGE_CHUNK_LINES) * SNAPSHOT_CHUNK_HASH_BYTES;
+}
+
+/** Whether one snapshot row's lineage payload is unusable for its mode (shape only, no chunk lookup). */
+export function isDanglingSnapshotLineageRow(row: SnapshotLineageShapeRow): boolean {
+  const lineCount = Number(row.line_count);
+  if (!Number.isSafeInteger(lineCount)) return true;
+  if (lineCount <= 0) return false;
+  const lineage = row.lineage;
+  if (lineage === null || lineage === undefined) return true;
+  const length = lineage.byteLength;
+  if (row.lineage_mode === SNAPSHOT_LINEAGE_CHUNKED_MODE) {
+    return length !== expectedChunkManifestBytes(lineCount);
+  }
+  return length !== lineCount * SNAPSHOT_LINEAGE_BYTES_PER_LINE;
+}
+
+function chunkHashMatches(data: Uint8Array, expected: Uint8Array): boolean {
+  const actual = lineageChunkHash(data);
+  if (actual.byteLength !== expected.byteLength) return false;
+  for (let index = 0; index < actual.byteLength; index++) {
+    if (actual[index] !== expected[index]) return false;
+  }
+  return true;
+}
+
+function chunkLinesAt(lineCount: number, chunkIndex: number): number {
+  return Math.min(
+    SNAPSHOT_LINEAGE_CHUNK_LINES,
+    lineCount - chunkIndex * SNAPSHOT_LINEAGE_CHUNK_LINES,
+  );
+}
+
+/** Chunked rows whose manifest is shape-valid but whose chunk rows are missing or corrupt. */
+export function danglingChunklessSnapshotIds(db: DatabaseSync, limit: number): number[] {
+  if (!Number.isSafeInteger(limit) || limit < 1) return [];
+  interface CandidateRow {
+    snapshot_id: number;
+    line_count: number;
+    lineage: Uint8Array | null;
+    lineage_mode: string | null;
+  }
+  let rows: CandidateRow[];
+  try {
+    // SAFETY: the SELECT list names exactly these four columns; node:sqlite rows are untyped.
+    rows = db
+      .prepare(
+        "SELECT snapshot_id, line_count, lineage, lineage_mode FROM file_snapshots " +
+          "WHERE lineage_mode = ? AND line_count > 0 ORDER BY snapshot_id ASC",
+      )
+      .all(SNAPSHOT_LINEAGE_CHUNKED_MODE) as unknown as CandidateRow[];
+  } catch {
+    return [];
+  }
+  const ids: number[] = [];
+  if (rows.length === 0) return ids;
+  let getChunk: StatementSync | undefined;
+  try {
+    getChunk = db.prepare("SELECT data FROM lineage_chunks WHERE chunk_hash = ?");
+  } catch {
+    getChunk = undefined;
+  }
+  for (const row of rows) {
+    let dangling = isDanglingSnapshotLineageRow(row);
+    const manifest = dangling ? null : parseChunkManifest(row.lineage, row.line_count);
+    if (manifest === null) {
+      dangling = true;
+    } else if (manifest.length > 0) {
+      for (let index = 0; index < manifest.length; index++) {
+        if (getChunk === undefined) {
+          dangling = true;
+          break;
+        }
+        const stored = getChunk.get(manifest[index]!) as { data?: unknown } | undefined;
+        const data = stored?.data;
+        if (!(data instanceof Uint8Array)) {
+          dangling = true;
+          break;
+        }
+        const lines = chunkLinesAt(row.line_count, index);
+        if (
+          data.byteLength !== lines * SNAPSHOT_LINEAGE_BYTES_PER_LINE ||
+          !chunkHashMatches(data, manifest[index]!) ||
+          validateSnapshotLineageBlob(data, lines) === null
+        ) {
+          dangling = true;
+          break;
+        }
+      }
+    }
+    if (dangling) {
+      ids.push(row.snapshot_id);
+      if (ids.length >= limit) break;
+    }
+  }
+  return ids;
+}
+
 /** `file_snapshots` rows whose packed lineage is absent or length-mismatched — unusable on adopt. */
 export function danglingSnapshotDeletionPredicate(): SqlDeletionPredicate {
   return {
-    sql: "line_count > 0 AND (lineage IS NULL OR length(lineage) != line_count * 16)",
-    params: [],
+    sql:
+      "line_count > 0 AND (lineage IS NULL OR CASE WHEN lineage_mode = ? " +
+      "THEN length(lineage) != CAST((line_count + ?) / ? AS INTEGER) * ? " +
+      "ELSE length(lineage) != line_count * ? END)",
+    params: [
+      SNAPSHOT_LINEAGE_CHUNKED_MODE,
+      SNAPSHOT_LINEAGE_CHUNK_LINES - 1,
+      SNAPSHOT_LINEAGE_CHUNK_LINES,
+      SNAPSHOT_CHUNK_HASH_BYTES,
+      SNAPSHOT_LINEAGE_BYTES_PER_LINE,
+    ],
   };
 }

@@ -1,7 +1,8 @@
 /**
- * v14 identity substrate: the single owner of `file_snapshots`, its packed `lineage` column,
- * `line_id_counters` and the `served_leases` write path. A snapshot, its packed lineage and the
- * leases bound to it commit as one unit inside the store's re-entrant transaction owner
+ * v14 identity substrate: the single owner of `file_snapshots`, its `lineage` payload
+ * (content-addressed chunk manifest for `lineage_mode = 'chunked'`, legacy packed blob otherwise),
+ * `line_id_counters` and the `served_leases` write path. A snapshot, its chunks and the leases
+ * bound to it commit as one unit inside the store's re-entrant transaction owner
  * (`snapshot-store/txn.ts`). Ref: docs/adr/0070-perf-absorption-schema-chain-and-digest-migration.md
  */
 import { DatabaseSync } from "node:sqlite";
@@ -20,14 +21,19 @@ import { emitPluginNotice } from "../notice-channel.js";
 import { isExpiredActiveLease } from "../lease-expiry.js";
 import { SERVED_LEASE_REFRESH_INTERVAL_MS } from "../constants.js";
 import {
+  SNAPSHOT_LINEAGE_CHUNKED_MODE,
   anchorWordOf,
+  bindCheckedSnapshotLineage,
+  clearValidatedLineageChunkCache,
   decodeSnapshotLineage,
   encodeCheckedSnapshotLineageColumns,
-  encodeAndBindCheckedSnapshotLineageColumns,
   makeLoadedSnapshotViewFromRow,
+  persistLineageChunks,
+  reclaimUnreferencedLineageChunks,
+  resolveSnapshotLineageBytes,
+  resolveSnapshotLineageRangeBytes,
   snapshotLineageAnchorWords,
   snapshotLineageAnchorsMatch,
-  validateSnapshotLineageBlob,
   type DecodedSnapshotLineageLine,
   type LoadedSnapshotView,
 } from "../snapshot-lineage.js";
@@ -88,6 +94,19 @@ export interface LeaseRow {
   updatedAt: number;
 }
 
+/**
+ * One snapshot's resolved packed lineage slice for a requested line range (Wave 3 windowed reads).
+ * `bytes` carry packed 16-byte records for lines `[startLine, startLine + bytes.length / 16)`,
+ * fetched from only the chunks overlapping that range for chunked rows.
+ */
+export interface SnapshotRange {
+  readonly snapshotId: number;
+  readonly snapshotHash: string;
+  readonly lineCount: number;
+  readonly startLine: number;
+  readonly bytes: Uint8Array;
+}
+
 export interface LineageStore {
   commitSnapshot(input: CommitSnapshotInput): MaterializedSnapshot;
   lineageFor(path: string, snapshotHash: string): LineageRow[];
@@ -97,6 +116,20 @@ export interface LineageStore {
   snapshotViewFor(path: string, snapshotHash: string): LoadedSnapshotView | undefined;
   /** The newest current-epoch snapshot stamped with an observed file stat identity (ADR-0043). */
   statSnapshotFor(path: string, statKey: string): LoadedSnapshotView | undefined;
+  /** Packed lineage bytes for one snapshot's inclusive line range, fetching only overlapping chunks. */
+  snapshotRangeFor(
+    path: string,
+    snapshotHash: string,
+    startLine: number,
+    endLine: number,
+  ): SnapshotRange | undefined;
+  /** Same range seam for the newest current-epoch snapshot stamped with `statKey`. */
+  statSnapshotRangeFor(
+    path: string,
+    statKey: string,
+    startLine: number,
+    endLine: number,
+  ): SnapshotRange | undefined;
   /** Restored anchors plus their packed anchor words, for word-membership undo checks (#464c). */
   anchorWordsFor(
     path: string,
@@ -114,6 +147,7 @@ interface SnapshotRow {
   snapshot_hash: string;
   line_count: number;
   lineage: Uint8Array | null;
+  lineage_mode: string | null;
   stat_key: string | null;
 }
 
@@ -141,11 +175,18 @@ export function ensureLineageTables(db: DatabaseSync): void {
       "created_at INTEGER NOT NULL, " +
       "committed INTEGER NOT NULL DEFAULT 1, " +
       "lineage BLOB, " +
+      "lineage_mode TEXT, " +
       "stat_key TEXT, " +
       "UNIQUE (path, snapshot_hash)" +
       ")",
   );
   db.exec("CREATE INDEX IF NOT EXISTS idx_snapshots_created ON file_snapshots (created_at)");
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS lineage_chunks (" +
+      "chunk_hash BLOB PRIMARY KEY, " +
+      "data BLOB NOT NULL" +
+      ")",
+  );
   const snapshotColumns = db.prepare("PRAGMA table_info(file_snapshots)").all() as {
     name: string;
   }[];
@@ -226,17 +267,22 @@ function pairLineIds(
   });
 }
 
+function resolvedSnapshotRowBytes(db: DatabaseSync, row: SnapshotRow): Uint8Array | null {
+  return resolveSnapshotLineageBytes(db, row.lineage_mode, row.lineage, row.line_count);
+}
+
 function diagnoseUnusableLineage(
   row: SnapshotRow,
   lineCount: number,
   path: string,
+  resolvedBytes: Uint8Array | null,
 ): LineageCorruptError | undefined {
   if (row.line_count !== lineCount) {
     return new LineageCorruptError(
       `commitSnapshot(${path}): stored lineage has ${row.line_count} lines for ${lineCount} lines`,
     );
   }
-  if (validateSnapshotLineageBlob(row.lineage, row.line_count) === null) {
+  if (resolvedBytes === null) {
     return new LineageCorruptError(
       `commitSnapshot(${path}): snapshot row has invalid packed lineage`,
     );
@@ -244,16 +290,54 @@ function diagnoseUnusableLineage(
   return undefined;
 }
 
-function rowView(row: SnapshotRow): LoadedSnapshotView | undefined {
+function rowView(db: DatabaseSync, row: SnapshotRow): LoadedSnapshotView | undefined {
+  const bytes = resolvedSnapshotRowBytes(db, row);
+  if (bytes === null) return undefined;
   return (
     makeLoadedSnapshotViewFromRow({
       path: row.path,
       snapshotId: row.snapshot_id,
       snapshotHash: row.snapshot_hash,
       lineCount: row.line_count,
-      lineage: row.lineage,
+      lineage: bytes,
     }) ?? undefined
   );
+}
+
+function rangeFromRow(
+  db: DatabaseSync,
+  row: SnapshotRow | undefined,
+  startLine: number,
+  endLine: number,
+): SnapshotRange | undefined {
+  if (row === undefined) return undefined;
+  if (!Number.isSafeInteger(row.line_count) || row.line_count < 0) return undefined;
+  if (
+    !Number.isSafeInteger(startLine) ||
+    !Number.isSafeInteger(endLine) ||
+    startLine < 1 ||
+    endLine < startLine
+  ) {
+    return undefined;
+  }
+  const startIndex = Math.min(startLine - 1, row.line_count);
+  const endIndexExclusive = Math.min(endLine, row.line_count);
+  const bytes = resolveSnapshotLineageRangeBytes(
+    db,
+    row.lineage_mode,
+    row.lineage,
+    row.line_count,
+    startIndex,
+    endIndexExclusive,
+  );
+  if (bytes === null) return undefined;
+  return {
+    snapshotId: row.snapshot_id,
+    snapshotHash: row.snapshot_hash,
+    lineCount: row.line_count,
+    startLine: startIndex + 1,
+    bytes,
+  };
 }
 
 function sqlBlob(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
@@ -274,16 +358,16 @@ function rowsOf(entries: readonly DecodedSnapshotLineageLine[]): LineageRow[] {
 export function createLineageStore(db: DatabaseSync): LineageStore {
   ensureLineageTables(db);
   const getSnapshotStmt = db.prepare(
-    "SELECT snapshot_id, path, snapshot_hash, line_count, lineage, stat_key " +
+    "SELECT snapshot_id, path, snapshot_hash, line_count, lineage, lineage_mode, stat_key " +
       "FROM file_snapshots WHERE path = ? AND snapshot_hash = ?",
   );
   const latestSnapshotStmt = db.prepare(
-    "SELECT snapshot_id, path, snapshot_hash, line_count, lineage, stat_key " +
+    "SELECT snapshot_id, path, snapshot_hash, line_count, lineage, lineage_mode, stat_key " +
       "FROM file_snapshots WHERE path = ? AND snapshot_hash LIKE ? " +
       "ORDER BY snapshot_id DESC LIMIT 1",
   );
   const statSnapshotStmt = db.prepare(
-    "SELECT snapshot_id, path, snapshot_hash, line_count, lineage, stat_key " +
+    "SELECT snapshot_id, path, snapshot_hash, line_count, lineage, lineage_mode, stat_key " +
       "FROM file_snapshots WHERE path = ? AND stat_key = ? AND committed = 1 " +
       "AND snapshot_hash LIKE ? ORDER BY created_at DESC, snapshot_id DESC LIMIT 1",
   );
@@ -294,11 +378,11 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
       "ON CONFLICT(path) DO UPDATE SET next_id = excluded.next_id",
   );
   const insertSnapshotStmt = db.prepare(
-    "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed, lineage, stat_key) " +
-      "VALUES (?, ?, ?, ?, 1, ?, ?)",
+    "INSERT INTO file_snapshots (path, snapshot_hash, line_count, created_at, committed, lineage, lineage_mode, stat_key) " +
+      "VALUES (?, ?, ?, ?, 1, ?, 'chunked', ?)",
   );
   const updateSnapshotLineageStmt = db.prepare(
-    "UPDATE file_snapshots SET lineage = ? WHERE snapshot_id = ?",
+    "UPDATE file_snapshots SET lineage = ?, lineage_mode = 'chunked' WHERE snapshot_id = ?",
   );
   const updateSnapshotStatKeyStmt = db.prepare(
     "UPDATE file_snapshots SET stat_key = ? WHERE snapshot_id = ?",
@@ -404,8 +488,19 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
   function latestEntries(path: string): DecodedSnapshotLineageLine[] {
     const latest = latestSnapshotStmt.get(path, currentEpochLike) as SnapshotRow | undefined;
     if (latest === undefined) return [];
-    if (validateSnapshotLineageBlob(latest.lineage, latest.line_count) === null) return [];
-    return decodeSnapshotLineage(latest.lineage);
+    const bytes = resolvedSnapshotRowBytes(db, latest);
+    if (bytes === null) return [];
+    return decodeSnapshotLineage(bytes);
+  }
+
+  function latestChunkedPredecessor(
+    path: string,
+  ): { manifest: Uint8Array | null; lineCount: number } | undefined {
+    const latest = latestSnapshotStmt.get(path, currentEpochLike) as SnapshotRow | undefined;
+    if (latest === undefined || latest.lineage_mode !== SNAPSHOT_LINEAGE_CHUNKED_MODE) {
+      return undefined;
+    }
+    return { manifest: latest.lineage, lineCount: latest.line_count };
   }
 
   return {
@@ -413,117 +508,140 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
       const snapshotHash = snapshotHashFor(input.content);
       const now = Date.now();
       let committed: MaterializedSnapshot | undefined;
-      withTransaction(db, () => {
-        const existingRow = getSnapshotStmt.get(input.path, snapshotHash) as
-          | SnapshotRow
-          | undefined;
-        let snapshotId: number | undefined;
-        let inserted = false;
-        let anchors: readonly string[] = input.hashes;
-        let lineIds: number[] = [];
-        let canonHashes: number[] = [];
-        if (existingRow !== undefined) {
-          const unusable = diagnoseUnusableLineage(existingRow, input.hashes.length, input.path);
-          if (unusable === undefined) {
-            snapshotId = existingRow.snapshot_id;
-            const storedBytes = existingRow.lineage as Uint8Array;
-            let blob = storedBytes;
-            if (!snapshotLineageAnchorsMatch(blob, input.hashes)) {
+      try {
+        withTransaction(db, () => {
+          const existingRow = getSnapshotStmt.get(input.path, snapshotHash) as
+            | SnapshotRow
+            | undefined;
+          let snapshotId: number | undefined;
+          let inserted = false;
+          let anchors: readonly string[] = input.hashes;
+          let lineIds: number[] = [];
+          let canonHashes: number[] = [];
+          if (existingRow !== undefined) {
+            const existingBytes = resolvedSnapshotRowBytes(db, existingRow);
+            const unusable = diagnoseUnusableLineage(
+              existingRow,
+              input.hashes.length,
+              input.path,
+              existingBytes,
+            );
+            if (unusable === undefined && existingBytes !== null) {
+              snapshotId = existingRow.snapshot_id;
+              let blob = existingBytes;
+              if (!snapshotLineageAnchorsMatch(blob, input.hashes)) {
+                const records = decodeSnapshotLineage(blob);
+                const nextBlob = encodeCheckedSnapshotLineageColumns(
+                  input.hashes,
+                  records.map((record) => record.lineId),
+                  records.map((record) => record.canonHash),
+                  records.map((record) => record.rawHash),
+                );
+                const predecessor =
+                  existingRow.lineage_mode === SNAPSHOT_LINEAGE_CHUNKED_MODE
+                    ? { manifest: existingRow.lineage, lineCount: existingRow.line_count }
+                    : undefined;
+                const manifest = persistLineageChunks(db, nextBlob, predecessor, {
+                  anchorsValidated: true,
+                });
+                const adoptedId = snapshotId;
+                withBusyRetry(() => {
+                  updateSnapshotLineageStmt.run(sqlBlob(manifest), adoptedId);
+                });
+                blob = nextBlob;
+              }
+              const statKey = input.statKey;
+              if (statKey !== undefined && existingRow.stat_key !== statKey) {
+                const adoptedId = snapshotId;
+                withBusyRetry(() => {
+                  updateSnapshotStatKeyStmt.run(statKey, adoptedId);
+                });
+              }
               const records = decodeSnapshotLineage(blob);
-              const nextBlob = encodeCheckedSnapshotLineageColumns(
-                input.hashes,
-                records.map((record) => record.lineId),
-                records.map((record) => record.canonHash),
-                records.map((record) => record.rawHash),
+              lineIds = records.map((record) => record.lineId);
+              canonHashes = records.map((record) => record.canonHash);
+            } else if (unusable !== undefined) {
+              emitPluginNotice(
+                `dsh-better-edit: repairing corrupt lineage for ${input.path} ` +
+                  `(snapshot ${snapshotHash}): ${unusable.message} — discarded the unusable ` +
+                  `family and re-materialized it fresh; leases on discarded identities retire.`,
               );
-              const adoptedId = snapshotId;
               withBusyRetry(() => {
-                updateSnapshotLineageStmt.run(sqlBlob(nextBlob), adoptedId);
-              });
-              blob = nextBlob;
-            }
-            const statKey = input.statKey;
-            if (statKey !== undefined && existingRow.stat_key !== statKey) {
-              const adoptedId = snapshotId;
-              withBusyRetry(() => {
-                updateSnapshotStatKeyStmt.run(statKey, adoptedId);
+                deleteSnapshotByIdStmt.run(existingRow.snapshot_id);
               });
             }
-            const records = decodeSnapshotLineage(blob);
-            lineIds = records.map((record) => record.lineId);
-            canonHashes = records.map((record) => record.canonHash);
-          } else {
-            emitPluginNotice(
-              `dsh-better-edit: repairing corrupt lineage for ${input.path} ` +
-                `(snapshot ${snapshotHash}): ${unusable.message} — discarded the unusable ` +
-                `family and re-materialized it fresh; leases on discarded identities retire.`,
-            );
+          }
+          if (snapshotId === undefined) {
+            const lines = splitLines(input.content);
+            if (input.hashes.length !== lines.length) {
+              throw new Error(
+                `commitSnapshot(${input.path}): ${input.hashes.length} hashes for ${lines.length} lines`,
+              );
+            }
+            const canonU32 = new Uint32Array(lines.length);
+            const rawU32 = new Uint32Array(lines.length);
+            fillLineDigests(lines, canonU32, rawU32);
+            const prev = latestEntries(input.path);
+            const inherited = pairLineIds(prev, canonU32, rawU32);
+            const counter = getCounterStmt.get(input.path) as CounterRow | undefined;
+            let fresh = counter === undefined ? 1 : counter.next_id;
+            const freshCount = inherited.filter((id) => id === null).length;
             withBusyRetry(() => {
-              deleteSnapshotByIdStmt.run(existingRow.snapshot_id);
+              upsertCounterStmt.run(input.path, fresh + freshCount);
             });
-          }
-        }
-        if (snapshotId === undefined) {
-          const lines = splitLines(input.content);
-          if (input.hashes.length !== lines.length) {
-            throw new Error(
-              `commitSnapshot(${input.path}): ${input.hashes.length} hashes for ${lines.length} lines`,
-            );
-          }
-          const canonU32 = new Uint32Array(lines.length);
-          const rawU32 = new Uint32Array(lines.length);
-          fillLineDigests(lines, canonU32, rawU32);
-          const prev = latestEntries(input.path);
-          const inherited = pairLineIds(prev, canonU32, rawU32);
-          const counter = getCounterStmt.get(input.path) as CounterRow | undefined;
-          let fresh = counter === undefined ? 1 : counter.next_id;
-          const freshCount = inherited.filter((id) => id === null).length;
-          withBusyRetry(() => {
-            upsertCounterStmt.run(input.path, fresh + freshCount);
-          });
-          lineIds = new Array<number>(lines.length);
-          for (let index = 0; index < lines.length; index++) {
-            let lineId = inherited[index];
-            if (lineId === null || lineId === undefined) {
-              lineId = fresh;
-              fresh += 1;
+            lineIds = new Array<number>(lines.length);
+            for (let index = 0; index < lines.length; index++) {
+              let lineId = inherited[index];
+              if (lineId === null || lineId === undefined) {
+                lineId = fresh;
+                fresh += 1;
+              }
+              lineIds[index] = lineId;
             }
-            lineIds[index] = lineId;
+            canonHashes = Array.from(canonU32);
+            const packed = encodeCheckedSnapshotLineageColumns(
+              input.hashes,
+              lineIds,
+              canonU32,
+              rawU32,
+            );
+            const manifest = persistLineageChunks(
+              db,
+              packed,
+              latestChunkedPredecessor(input.path),
+              { anchorsValidated: true },
+            );
+            const info = withBusyRetry(() =>
+              insertSnapshotStmt.run(
+                input.path,
+                snapshotHash,
+                lines.length,
+                now,
+                sqlBlob(manifest),
+                input.statKey ?? null,
+              ),
+            );
+            const bound = bindCheckedSnapshotLineage(packed, lines.length, {
+              snapshotId: Number(info.lastInsertRowid),
+              snapshotHash,
+            });
+            snapshotId = bound.snapshotId;
+            inserted = true;
           }
-          canonHashes = Array.from(canonU32);
-          const bound = encodeAndBindCheckedSnapshotLineageColumns(
-            input.hashes,
-            lineIds,
-            canonU32,
-            rawU32,
-            (bytes) => {
-              const info = withBusyRetry(() =>
-                insertSnapshotStmt.run(
-                  input.path,
-                  snapshotHash,
-                  lines.length,
-                  now,
-                  sqlBlob(bytes),
-                  input.statKey ?? null,
-                ),
-              );
-              return { snapshotId: Number(info.lastInsertRowid), snapshotHash };
-            },
-          );
-          if (bound === null) throw new Error("commitSnapshot: insert did not bind lineage");
-          snapshotId = bound.snapshotId;
-          inserted = true;
-        }
-        const lineIdSet = new Set(lineIds);
-        if (input.leases !== undefined) {
-          grantLeases(snapshotHash, input.path, input.leases, now, anchors, lineIds, canonHashes);
-        }
-        retireAbsentLeases(snapshotId, input.path, now, lineIdSet);
-        if (input.leases?.refreshRemaining === true) {
-          refreshRemainingLeases(snapshotHash, input.path, input.leases, now);
-        }
-        committed = { snapshotId, inserted };
-      });
+          const lineIdSet = new Set(lineIds);
+          if (input.leases !== undefined) {
+            grantLeases(snapshotHash, input.path, input.leases, now, anchors, lineIds, canonHashes);
+          }
+          retireAbsentLeases(snapshotId, input.path, now, lineIdSet);
+          if (input.leases?.refreshRemaining === true) {
+            refreshRemainingLeases(snapshotHash, input.path, input.leases, now);
+          }
+          committed = { snapshotId, inserted };
+        });
+      } catch (error) {
+        clearValidatedLineageChunkCache(db);
+        throw error;
+      }
       // SAFETY: withTransaction runs its callback exactly once and rethrows any failure (txn.ts).
       return committed!;
     },
@@ -531,19 +649,29 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
     snapshotViewFor(path, snapshotHash) {
       const row = getSnapshotStmt.get(path, snapshotHash) as SnapshotRow | undefined;
       if (row === undefined) return undefined;
-      return rowView(row);
+      return rowView(db, row);
     },
 
     statSnapshotFor(path, statKey) {
       const row = statSnapshotStmt.get(path, statKey, currentEpochLike) as SnapshotRow | undefined;
       if (row === undefined) return undefined;
-      return rowView(row);
+      return rowView(db, row);
+    },
+
+    snapshotRangeFor(path, snapshotHash, startLine, endLine) {
+      const row = getSnapshotStmt.get(path, snapshotHash) as SnapshotRow | undefined;
+      return rangeFromRow(db, row, startLine, endLine);
+    },
+
+    statSnapshotRangeFor(path, statKey, startLine, endLine) {
+      const row = statSnapshotStmt.get(path, statKey, currentEpochLike) as SnapshotRow | undefined;
+      return rangeFromRow(db, row, startLine, endLine);
     },
 
     anchorWordsFor(path, snapshotHash) {
       const row = getSnapshotStmt.get(path, snapshotHash) as SnapshotRow | undefined;
       if (row === undefined) return undefined;
-      const bytes = validateSnapshotLineageBlob(row.lineage, row.line_count);
+      const bytes = resolvedSnapshotRowBytes(db, row);
       if (bytes === null) return undefined;
       const words = snapshotLineageAnchorWords(bytes);
       if (words === null) return undefined;
@@ -554,15 +682,17 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
     lineageFor(path, snapshotHash) {
       const row = getSnapshotStmt.get(path, snapshotHash) as SnapshotRow | undefined;
       if (row === undefined) return [];
-      if (validateSnapshotLineageBlob(row.lineage, row.line_count) === null) return [];
-      return rowsOf(decodeSnapshotLineage(row.lineage));
+      const bytes = resolvedSnapshotRowBytes(db, row);
+      if (bytes === null) return [];
+      return rowsOf(decodeSnapshotLineage(bytes));
     },
 
     latestLineageFor(path) {
       const latest = latestSnapshotStmt.get(path, currentEpochLike) as SnapshotRow | undefined;
       if (latest === undefined) return undefined;
-      if (validateSnapshotLineageBlob(latest.lineage, latest.line_count) === null) return undefined;
-      const records = decodeSnapshotLineage(latest.lineage);
+      const bytes = resolvedSnapshotRowBytes(db, latest);
+      if (bytes === null) return undefined;
+      const records = decodeSnapshotLineage(bytes);
       if (records.length === 0) return undefined;
       const anchors = new Set<string>();
       for (const record of records) {
@@ -578,8 +708,9 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
         | undefined;
       if (current !== undefined) {
         const map = new Map<number, number>();
-        if (validateSnapshotLineageBlob(current.lineage, current.line_count) !== null) {
-          for (const row of decodeSnapshotLineage(current.lineage)) {
+        const bytes = resolvedSnapshotRowBytes(db, current);
+        if (bytes !== null) {
+          for (const row of decodeSnapshotLineage(bytes)) {
             map.set(row.lineId, row.lineNumber);
           }
         }
@@ -651,6 +782,7 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
         withBusyRetry(() => {
           deleteLeasesByPathStmt.run(path);
         });
+        reclaimUnreferencedLineageChunks(db);
       });
     },
   };

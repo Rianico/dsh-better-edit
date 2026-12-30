@@ -12,11 +12,17 @@
  */
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { LEASE_RETIRED_GRACE_MS, activeLeaseCutoff, retiredGraceCutoff } from "../lease-expiry.js";
-import { SNAPSHOT_LINEAGE_BYTES_PER_LINE } from "../snapshot-lineage.js";
 import {
-  SNAPSHOT_COMMITTED_BYTES_TABLE,
-  snapshotCommittedBytesPriceSql,
-} from "./committed-bytes.js";
+  SNAPSHOT_LINEAGE_BYTES_PER_LINE,
+  SNAPSHOT_LINEAGE_CHUNKED_MODE,
+  SNAPSHOT_LINEAGE_CHUNK_LINES,
+  chunkHashHex,
+  clearValidatedLineageChunkCache,
+  findUnreferencedLineageChunkHashes,
+  parseChunkManifest,
+  reclaimUnreferencedLineageChunks,
+} from "../snapshot-lineage.js";
+import { snapshotCommittedBytesPriceSql } from "./committed-bytes.js";
 import { withBusyRetry } from "../store-retry.js";
 import { withTransaction } from "./txn.js";
 import { emitPluginNotice } from "../notice-channel.js";
@@ -28,6 +34,15 @@ export const VACUUM_MAX_SNAPSHOTS_PER_PATH = 10;
 export const VACUUM_MIN_SNAPSHOTS_PER_PATH = 2;
 export const VACUUM_LINEAGE_BYTES_PER_LINE = SNAPSHOT_LINEAGE_BYTES_PER_LINE;
 export const VACUUM_RETIRED_PIN_MS = LEASE_RETIRED_GRACE_MS;
+
+const SNAPSHOT_CHUNK_BYTES_READ_SQL = "SELECT bytes FROM snapshot_chunk_bytes WHERE id = 1";
+const SNAPSHOT_COMMITTED_BYTES_READ_SQL = "SELECT bytes FROM snapshot_committed_bytes WHERE id = 1";
+const SNAPSHOT_COMMITTED_BYTES_RECONCILE_SQL =
+  "UPDATE snapshot_committed_bytes SET bytes = COALESCE(" +
+  "(SELECT SUM(" +
+  snapshotCommittedBytesPriceSql() +
+  ") FROM file_snapshots), 0) " +
+  "WHERE id = 1";
 
 /** Bounds for one vacuum pass; the policy values are the module-level production constants. */
 export interface VacuumOptions {
@@ -66,7 +81,15 @@ interface VacuumSnapshotRow {
   snapshot_hash: string;
   line_count: number;
   lineage_bytes: number | null;
+  lineage: Uint8Array | null;
+  lineage_mode: string | null;
   created_at: number;
+}
+
+interface VacuumNewestLineage {
+  lineage_bytes: number | null;
+  line_count: number;
+  lineage_mode: string | null;
 }
 
 interface VacuumStmts {
@@ -78,12 +101,24 @@ interface VacuumStmts {
   ) => { snapshot_id: number }[];
   deleteSnapshot: (snapshotId: number) => void;
   readCommittedBytes: () => number | undefined;
+  readChunkBytes: () => number | undefined;
+  listChunkLengths: () => Map<string, number> | undefined;
   snapshotPath: (snapshotId: number) => { path: string } | undefined;
   pathSnapshotCount: (path: string) => { n: number } | undefined;
-  pathNewestLineage: (
-    path: string,
-  ) => { lineage_bytes: number | null; line_count: number } | undefined;
+  pathNewestLineage: (path: string) => VacuumNewestLineage | undefined;
   reconcileCommittedBytes: (totalBytes: number) => void;
+}
+
+function expectedChunkBytes(lineCount: number, chunkIndex: number): number {
+  const lines = Math.min(
+    SNAPSHOT_LINEAGE_CHUNK_LINES,
+    lineCount - chunkIndex * SNAPSHOT_LINEAGE_CHUNK_LINES,
+  );
+  return Math.max(0, lines) * SNAPSHOT_LINEAGE_BYTES_PER_LINE;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 const vacuumStmtsCache = new WeakMap<DatabaseSync, VacuumStmts>();
@@ -103,7 +138,7 @@ function vacuumStmts(db: DatabaseSync): VacuumStmts {
 
 function buildVacuumStmts(db: DatabaseSync): VacuumStmts {
   const listStmt = db.prepare(
-    "SELECT snapshot_id, path, snapshot_hash, line_count, length(lineage) AS lineage_bytes, created_at " +
+    "SELECT snapshot_id, path, snapshot_hash, line_count, length(lineage) AS lineage_bytes, lineage, lineage_mode, created_at " +
       "FROM file_snapshots WHERE committed = 1 ORDER BY created_at ASC, snapshot_id ASC",
   );
   let pinnedStmt: StatementSync | undefined;
@@ -148,20 +183,33 @@ function buildVacuumStmts(db: DatabaseSync): VacuumStmts {
     "SELECT COUNT(*) AS n FROM file_snapshots WHERE path = ? AND committed = 1",
   );
   const pathNewestStmt = db.prepare(
-    "SELECT length(lineage) AS lineage_bytes, line_count FROM file_snapshots " +
+    "SELECT line_count, lineage_mode, length(lineage) AS lineage_bytes FROM file_snapshots " +
       "WHERE path = ? AND committed = 1 ORDER BY created_at DESC, snapshot_id DESC LIMIT 1",
   );
   let committedBytesStmt: StatementSync | undefined;
   let committedBytesUnavailable = false;
+  let chunkBytesStmt: StatementSync | undefined;
+  let chunkBytesUnavailable = false;
+  let chunkLengthsStmt: StatementSync | undefined;
   let reconcileStmt: StatementSync | undefined;
   let reconcileUnavailable = false;
+  const readChunkBytesRow = (): { bytes?: unknown } | undefined => {
+    if (chunkBytesUnavailable) return undefined;
+    if (chunkBytesStmt === undefined) {
+      try {
+        chunkBytesStmt = db.prepare(SNAPSHOT_CHUNK_BYTES_READ_SQL);
+      } catch {
+        chunkBytesUnavailable = true;
+        return undefined;
+      }
+    }
+    return chunkBytesStmt.get() as { bytes?: unknown } | undefined;
+  };
   const readCommittedBytesRow = (): { bytes?: unknown } | undefined => {
     if (committedBytesUnavailable) return undefined;
     if (committedBytesStmt === undefined) {
       try {
-        committedBytesStmt = db.prepare(
-          `SELECT bytes FROM ${SNAPSHOT_COMMITTED_BYTES_TABLE} WHERE id = 1`,
-        );
+        committedBytesStmt = db.prepare(SNAPSHOT_COMMITTED_BYTES_READ_SQL);
       } catch {
         committedBytesUnavailable = true;
         return undefined;
@@ -191,6 +239,33 @@ function buildVacuumStmts(db: DatabaseSync): VacuumStmts {
         ? bytes
         : undefined;
     },
+    readChunkBytes: () => {
+      const row = readChunkBytesRow();
+      if (row === undefined) return undefined;
+      const bytes = row.bytes;
+      return typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes >= 0
+        ? bytes
+        : undefined;
+    },
+    listChunkLengths: () => {
+      const lengths = new Map<string, number>();
+      try {
+        if (chunkLengthsStmt === undefined) {
+          chunkLengthsStmt = db.prepare("SELECT chunk_hash, length(data) AS n FROM lineage_chunks");
+        }
+        const rows = chunkLengthsStmt.all() as { chunk_hash: Uint8Array; n: number }[];
+        for (const row of rows) {
+          lengths.set(chunkHashHex(row.chunk_hash), row.n);
+        }
+      } catch (error) {
+        chunkLengthsStmt = undefined;
+        emitPluginNotice(
+          `dsh-better-edit: snapshot vacuum chunk length listing skipped: ${errorMessage(error)}`,
+        );
+        return undefined;
+      }
+      return lengths;
+    },
     reconcileCommittedBytes: (totalBytes) => {
       const row = readCommittedBytesRow();
       if (row === undefined) return;
@@ -198,11 +273,7 @@ function buildVacuumStmts(db: DatabaseSync): VacuumStmts {
       if (reconcileUnavailable) return;
       if (reconcileStmt === undefined) {
         try {
-          reconcileStmt = db.prepare(
-            `UPDATE ${SNAPSHOT_COMMITTED_BYTES_TABLE} SET bytes = COALESCE(` +
-              `(SELECT SUM(${snapshotCommittedBytesPriceSql()}) FROM file_snapshots), 0) ` +
-              "WHERE id = 1",
-          );
+          reconcileStmt = db.prepare(SNAPSHOT_COMMITTED_BYTES_RECONCILE_SQL);
         } catch {
           reconcileUnavailable = true;
           return;
@@ -222,11 +293,9 @@ function buildVacuumStmts(db: DatabaseSync): VacuumStmts {
     // SAFETY: `pathSnapshotCountStmt` selects only `n`; this cast names that projection.
     pathSnapshotCount: (...params) =>
       pathSnapshotCountStmt.get(...params) as unknown as { n: number } | undefined,
-    // SAFETY: `pathNewestStmt` selects exactly `lineage_bytes` and `line_count`.
+    // SAFETY: `pathNewestStmt` selects exactly `lineage_bytes`, `line_count` and `lineage_mode`.
     pathNewestLineage: (...params) =>
-      pathNewestStmt.get(...params) as unknown as
-        | { lineage_bytes: number | null; line_count: number }
-        | undefined,
+      pathNewestStmt.get(...params) as unknown as VacuumNewestLineage | undefined,
   };
 }
 
@@ -240,6 +309,13 @@ function lineageBytes(row: LineagePriceFields): number {
   const actual = Number(row.lineage_bytes ?? 0);
   if (Number.isFinite(actual) && actual > 0) return actual;
   return VACUUM_LINEAGE_BYTES_PER_LINE * Math.max(1, row.line_count);
+}
+
+function newestLineageBytes(row: VacuumNewestLineage): number {
+  if (row.lineage_mode === SNAPSHOT_LINEAGE_CHUNKED_MODE) {
+    return Math.max(0, Number(row.line_count)) * SNAPSHOT_LINEAGE_BYTES_PER_LINE;
+  }
+  return lineageBytes(row);
 }
 
 /**
@@ -327,8 +403,12 @@ function fastVacuumResult(
   stmts: VacuumStmts,
   protectIds: readonly number[],
 ): VacuumResult | undefined {
-  const totalBytes = stmts.readCommittedBytes();
-  if (totalBytes === undefined || totalBytes > VACUUM_GLOBAL_BUDGET_BYTES) return undefined;
+  const committedBytes = stmts.readCommittedBytes();
+  if (committedBytes === undefined) return undefined;
+  const chunkBytes = stmts.readChunkBytes();
+  if (chunkBytes === undefined) return undefined;
+  const totalBytes = committedBytes + chunkBytes;
+  if (totalBytes > VACUUM_GLOBAL_BUDGET_BYTES) return undefined;
   const touchedPaths = new Set<string>();
   for (const snapshotId of protectIds) {
     const row = stmts.snapshotPath(snapshotId);
@@ -339,10 +419,7 @@ function fastVacuumResult(
     const count = Number(stmts.pathSnapshotCount(path)?.n ?? 0);
     if (count <= VACUUM_MIN_SNAPSHOTS_PER_PATH) continue;
     const newest = stmts.pathNewestLineage(path);
-    const newestBytes =
-      newest === undefined
-        ? 0
-        : lineageBytes({ lineage_bytes: newest.lineage_bytes, line_count: newest.line_count });
+    const newestBytes = newest === undefined ? 0 : newestLineageBytes(newest);
     if (count > perPathRetention(newestBytes)) return undefined;
   }
   return {
@@ -397,21 +474,65 @@ export function vacuumSnapshots(db: DatabaseSync, options: VacuumOptions = {}): 
   };
   if (rows.length === 0) {
     stmts.reconcileCommittedBytes(0);
+    deleteVacuumSnapshots(db, stmts, [], true);
     return empty;
   }
 
+  const storedChunkLengths = stmts.listChunkLengths();
+  const chunkLengthByKey = new Map<string, number>();
+  const refcounts = new Map<string, number>();
+  const baseBySnapshot = new Map<number, number>();
+  const chunkKeysBySnapshot = new Map<number, string[]>();
   const newestBytes = new Map<string, number>();
   const pathCounts = new Map<string, number>();
-  const bytesBySnapshot = new Map<number, number>();
   let total = 0;
   for (const row of rows) {
-    const cost = lineageBytes(row);
-    bytesBySnapshot.set(row.snapshot_id, cost);
-    newestBytes.set(row.path, cost);
+    let base: number;
+    const keys: string[] = [];
+    if (row.lineage_mode === SNAPSHOT_LINEAGE_CHUNKED_MODE) {
+      base = row.lineage?.byteLength ?? Number(row.lineage_bytes ?? 0);
+      const parsedHashes = parseChunkManifest(row.lineage, row.line_count);
+      if (parsedHashes === null) {
+        emitPluginNotice(
+          `dsh-better-edit: snapshot ${row.snapshot_id} has a malformed chunked lineage ` +
+            "manifest; pricing manifest bytes only (chunk bytes undercounted, reclaim deferred)",
+        );
+      }
+      const hashes = parsedHashes ?? [];
+      const seen = new Set<string>();
+      hashes.forEach((hash, index) => {
+        const key = chunkHashHex(hash);
+        const length =
+          storedChunkLengths === undefined
+            ? expectedChunkBytes(row.line_count, index)
+            : (storedChunkLengths.get(key) ?? 0);
+        if (!chunkLengthByKey.has(key)) chunkLengthByKey.set(key, length);
+        if (!seen.has(key)) {
+          seen.add(key);
+          keys.push(key);
+          refcounts.set(key, (refcounts.get(key) ?? 0) + 1);
+        }
+      });
+    } else {
+      base = lineageBytes(row);
+    }
+    baseBySnapshot.set(row.snapshot_id, base);
+    chunkKeysBySnapshot.set(row.snapshot_id, keys);
+    newestBytes.set(
+      row.path,
+      row.lineage_mode === SNAPSHOT_LINEAGE_CHUNKED_MODE
+        ? Math.max(0, Number(row.line_count)) * SNAPSHOT_LINEAGE_BYTES_PER_LINE
+        : base,
+    );
     pathCounts.set(row.path, (pathCounts.get(row.path) ?? 0) + 1);
-    total += cost;
+    total += base;
   }
-  stmts.reconcileCommittedBytes(total);
+  for (const [key, length] of chunkLengthByKey) {
+    if (refcounts.has(key)) total += length;
+  }
+  let manifestTotal = 0;
+  for (const base of baseBySnapshot.values()) manifestTotal += base;
+  stmts.reconcileCommittedBytes(manifestTotal);
 
   let evictionNeeded = total > VACUUM_GLOBAL_BUDGET_BYTES;
   if (!evictionNeeded) {
@@ -439,27 +560,43 @@ export function vacuumSnapshots(db: DatabaseSync, options: VacuumOptions = {}): 
       .map((row) => row.snapshot_id),
   );
   for (const id of protectIds) pinned.add(id);
+  const pinnedRefcounts = new Map<string, number>();
+  for (const row of rows) {
+    if (!pinned.has(row.snapshot_id)) continue;
+    for (const key of chunkKeysBySnapshot.get(row.snapshot_id) ?? []) {
+      pinnedRefcounts.set(key, (pinnedRefcounts.get(key) ?? 0) + 1);
+    }
+  }
 
   const evict: number[] = [];
-  let pinnedBytes = 0;
   for (const row of rows) {
-    const cost = bytesBySnapshot.get(row.snapshot_id) ?? lineageBytes(row);
-    if (pinned.has(row.snapshot_id)) {
-      pinnedBytes += cost;
-      continue;
-    }
+    const cost = baseBySnapshot.get(row.snapshot_id) ?? 0;
+    if (pinned.has(row.snapshot_id)) continue;
     const retention = perPathRetention(newestBytes.get(row.path) ?? cost);
     const retained = pathCounts.get(row.path) ?? 0;
     if (total > VACUUM_GLOBAL_BUDGET_BYTES || retained > retention) {
       evict.push(row.snapshot_id);
-      total -= cost;
+      let freed = cost;
+      for (const key of chunkKeysBySnapshot.get(row.snapshot_id) ?? []) {
+        const remaining = (refcounts.get(key) ?? 1) - 1;
+        refcounts.set(key, remaining);
+        if (remaining === 0) freed += chunkLengthByKey.get(key) ?? 0;
+      }
+      total -= freed;
       pathCounts.set(row.path, retained - 1);
     }
   }
 
-  if (evict.length > 0) deleteVacuumSnapshots(db, stmts, evict);
+  deleteVacuumSnapshots(db, stmts, evict, true);
+  let pinnedBytes = 0;
+  for (const row of rows) {
+    if (pinned.has(row.snapshot_id)) pinnedBytes += baseBySnapshot.get(row.snapshot_id) ?? 0;
+  }
+  for (const [key, length] of chunkLengthByKey) {
+    if (pinnedRefcounts.has(key) && (refcounts.get(key) ?? 0) > 0) pinnedBytes += length;
+  }
   const deferredBytes = Math.max(0, total - VACUUM_GLOBAL_BUDGET_BYTES);
-  const result: VacuumResult = {
+  return {
     evicted: evict.length,
     totalBytes: total,
     pinnedBytes,
@@ -467,7 +604,18 @@ export function vacuumSnapshots(db: DatabaseSync, options: VacuumOptions = {}): 
     overSoftOverflow: deferredBytes > VACUUM_SOFT_OVERFLOW_BYTES - VACUUM_GLOBAL_BUDGET_BYTES,
     skippedInTransaction: false,
   };
-  return result;
+}
+
+function reclaimVacuumChunks(db: DatabaseSync): void {
+  try {
+    withBusyRetry(() => {
+      reclaimUnreferencedLineageChunks(db);
+    });
+  } catch (error) {
+    emitPluginNotice(
+      `dsh-better-edit: snapshot vacuum lineage chunk reclaim skipped: ${errorMessage(error)}`,
+    );
+  }
 }
 
 /**
@@ -477,10 +625,33 @@ export function vacuumSnapshots(db: DatabaseSync, options: VacuumOptions = {}): 
  * transaction" — nesting-safe, which is exactly why `vacuumSnapshots` refuses to run inside a
  * unit at all (M1: a joined sweep can be partially committed by its caller).
  */
-function deleteVacuumSnapshots(db: DatabaseSync, stmts: VacuumStmts, snapshotIds: number[]): void {
-  withTransaction(db, () => {
-    for (const id of snapshotIds) {
-      stmts.deleteSnapshot(id);
+function deleteVacuumSnapshots(
+  db: DatabaseSync,
+  stmts: VacuumStmts,
+  snapshotIds: number[],
+  reclaimOrphans = false,
+): void {
+  if (snapshotIds.length === 0 && !reclaimOrphans) return;
+  if (snapshotIds.length === 0) {
+    let hasOrphans = false;
+    try {
+      hasOrphans = findUnreferencedLineageChunkHashes(db).length > 0;
+    } catch (error) {
+      emitPluginNotice(
+        `dsh-better-edit: snapshot vacuum lineage chunk orphan scan skipped: ${errorMessage(error)}`,
+      );
     }
-  });
+    if (!hasOrphans) return;
+  }
+  try {
+    withTransaction(db, () => {
+      for (const id of snapshotIds) {
+        stmts.deleteSnapshot(id);
+      }
+      reclaimVacuumChunks(db);
+    });
+  } catch (error) {
+    clearValidatedLineageChunkCache(db);
+    throw error;
+  }
 }

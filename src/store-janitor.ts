@@ -13,6 +13,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import {
   activeLeaseCutoff,
+  danglingChunklessSnapshotIds,
   danglingLeaseDeletionPredicate,
   danglingSnapshotDeletionPredicate,
   expiredActiveLeaseDeletionPredicate,
@@ -21,6 +22,11 @@ import {
   retiredPastGraceLeaseDeletionPredicate,
   type SqlDeletionPredicate,
 } from "./lease-expiry.js";
+import {
+  clearValidatedLineageChunkCache,
+  reclaimUnreferencedLineageChunks,
+} from "./snapshot-lineage.js";
+import { withTransaction } from "./snapshot-store/txn.js";
 import { deepCheckDatabase } from "./store/deep-check.js";
 import { isCorruptionError } from "./store-corruption.js";
 import { emitPluginNotice, janitorNoticeMessage, sanitizeNoticeMessage } from "./notice-channel.js";
@@ -79,6 +85,10 @@ export interface JanitorStoreFace {
   getMeta(key: string): string | undefined;
   setMeta(key: string, value: string): void;
   deleteBatched(table: string, predicate: SqlDeletionPredicate, batchSize: number): number;
+  /** Delete chunked snapshot rows whose chunk payload is missing or corrupt, at most `batchSize`. */
+  deleteDanglingChunkedSnapshots?(batchSize: number): number;
+  /** Reclaim unreferenced lineage chunk bytes; absent on a face without a chunk family. */
+  reclaimLineageChunks?(): number;
   deepCheck(): boolean;
   /** Gated post-sweep compaction; absent on a face that cannot compact. `floorBytes` overrides the minimum free-bytes gate. */
   compact?(floorBytes?: number): CompactionOutcome;
@@ -103,6 +113,8 @@ export interface JanitorOutcome {
   ran: boolean;
   reason: JanitorReason;
   counts: JanitorCounts;
+  /** Lineage chunk bytes reclaimed by this pass; zero when no unreferenced chunk was removed. */
+  reclaimedLineageBytes: number;
   /** The deep check proved corruption (returned unhealthy, or threw a corruption-class error). */
   deepCheckFailed: boolean;
   /** The deep check threw a transient error: distinct from corruption — never healed, never `deepCheckFailed`. */
@@ -196,11 +208,13 @@ function outcome(
   compaction: CompactionOutcome = skippedCompactionOutcome(),
   deepCheckTransientError = false,
   error?: string,
+  reclaimedLineageBytes = 0,
 ): JanitorOutcome {
   return {
     ran,
     reason,
     counts,
+    reclaimedLineageBytes,
     deepCheckFailed,
     deepCheckTransientError,
     rebuilt,
@@ -231,6 +245,7 @@ function failureMessage(error: unknown): string {
 function emitPassNotice(
   deps: JanitorDeps,
   counts: JanitorCounts,
+  reclaimedLineageBytes: number,
   compaction: CompactionOutcome,
   deepCheckFailed: boolean,
   rebuilt: boolean,
@@ -238,6 +253,7 @@ function emitPassNotice(
   try {
     const message = janitorNoticeMessage({
       counts,
+      reclaimedLineageBytes,
       compactionReason: compaction.reason,
       bytesBefore: compaction.bytesBefore,
       reclaimedBytes: compaction.reclaimedBytes,
@@ -282,6 +298,27 @@ export async function runJanitorPass(
         counts[def.family] += deleted;
         if (deleted < batchSize) break;
       }
+      if (
+        def.family === "danglingSnapshots" &&
+        store.deleteDanglingChunkedSnapshots !== undefined
+      ) {
+        for (;;) {
+          const deleted = store.deleteDanglingChunkedSnapshots(batchSize);
+          counts.danglingSnapshots += deleted;
+          if (deleted < batchSize) break;
+        }
+      }
+    }
+
+    let reclaimedLineageBytes = 0;
+    if (store.reclaimLineageChunks !== undefined) {
+      try {
+        reclaimedLineageBytes = store.reclaimLineageChunks();
+      } catch (error) {
+        emitPluginNotice(
+          `dsh-better-edit: janitor lineage chunk reclaim skipped: ${sanitizeNoticeMessage(error)}`,
+        );
+      }
     }
 
     store.setMeta(JANITOR_LAST_RUN_META_KEY, String(now));
@@ -317,7 +354,7 @@ export async function runJanitorPass(
         compaction = { ...skippedCompactionOutcome(), reason: "failed" };
       }
     }
-    emitPassNotice(deps, counts, compaction, deepCheckFailed, rebuilt);
+    emitPassNotice(deps, counts, reclaimedLineageBytes, compaction, deepCheckFailed, rebuilt);
     return outcome(
       true,
       "ran",
@@ -326,6 +363,8 @@ export async function runJanitorPass(
       rebuilt,
       compaction,
       deepCheckTransientError,
+      undefined,
+      reclaimedLineageBytes,
     );
   } catch (error) {
     const message = failureMessage(error);
@@ -369,10 +408,51 @@ export function createDbJanitorStoreFace(db: DatabaseSync): JanitorStoreFace {
     "INSERT INTO meta (key, value) VALUES (?, ?) " +
       "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
   );
+  let lineageChunkReclaimAvailable: boolean | undefined;
+  const canReclaimLineageChunks = (): boolean => {
+    if (lineageChunkReclaimAvailable !== undefined) return lineageChunkReclaimAvailable;
+    try {
+      const chunksTable = db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'lineage_chunks'")
+        .get();
+      const snapshotColumns = db.prepare("PRAGMA table_info(file_snapshots)").all() as {
+        name?: unknown;
+      }[];
+      lineageChunkReclaimAvailable =
+        chunksTable !== undefined &&
+        snapshotColumns.some((column) => column.name === "lineage_mode");
+    } catch {
+      lineageChunkReclaimAvailable = false;
+    }
+    return lineageChunkReclaimAvailable;
+  };
   const compactionFace = createDbCompactionFace(db);
   return {
     flightKey: db,
     compact: (floorBytes) => compactStore(compactionFace, floorBytes),
+    reclaimLineageChunks: () =>
+      canReclaimLineageChunks()
+        ? withBusyRetry(() => reclaimUnreferencedLineageChunks(db).bytes)
+        : 0,
+    deleteDanglingChunkedSnapshots: (batchSize) => {
+      if (!Number.isSafeInteger(batchSize) || batchSize < 1) return 0;
+      const ids = withBusyRetry(() => danglingChunklessSnapshotIds(db, batchSize));
+      if (ids.length === 0) return 0;
+      const deleteStmt = db.prepare("DELETE FROM file_snapshots WHERE snapshot_id = ?");
+      let deleted = 0;
+      try {
+        withTransaction(db, () => {
+          for (const id of ids) {
+            const info = withBusyRetry(() => deleteStmt.run(id));
+            deleted += Number(info.changes);
+          }
+        });
+      } catch (error) {
+        clearValidatedLineageChunkCache(db);
+        throw error;
+      }
+      return deleted;
+    },
     getMeta: (key) =>
       withBusyRetry(() => {
         const row = getMetaStmt.get(key) as { value?: string } | undefined;

@@ -37,4 +37,4 @@ export {
   VACUUM_RETIRED_PIN_MS,
   REPORT_CONTEXT_CAP,
 } from "./vacuum.js";
-export type { LineageRow } from "./lineage-store.js";
+export type { LineageRow, SnapshotRange } from "./lineage-store.js";

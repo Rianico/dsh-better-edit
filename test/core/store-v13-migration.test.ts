@@ -90,7 +90,7 @@ describe("store v15 — packed lineage migration and covering lease pin index", 
 
       expect(indexNames).toContain("idx_leases_file_snapshot");
       expect(stamp.value).toBe(String(HASH_STORE_VERSION));
-      expect(HASH_STORE_VERSION).toBe(15);
+      expect(HASH_STORE_VERSION).toBe(16);
       expect(lease).toBeDefined();
       expect(lease?.retiredAt).toBeNull();
       expect(lineage.map((row) => row.anchor)).toEqual(hashes);
@@ -124,16 +124,16 @@ describe("store v15 — packed lineage migration and covering lease pin index", 
       };
       const rows = check
         .prepare(
-          "SELECT COUNT(*) AS n, COALESCE(SUM(length(lineage)), 0) AS bytes FROM file_snapshots WHERE path = ?",
+          "SELECT COUNT(*) AS n, COALESCE(SUM(length(lineage)), 0) AS bytes, MIN(lineage_mode) AS mode FROM file_snapshots WHERE path = ?",
         )
-        .get(file) as { n: number; bytes: number };
+        .get(file) as { n: number; bytes: number; mode: string | null };
       const legacy = check
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'line_lineage'")
         .get();
       check.close();
 
       expect(stamp.value).toBe(String(HASH_STORE_VERSION));
-      expect(rows).toEqual({ n: 1, bytes: 3 * 16 });
+      expect(rows).toEqual({ n: 1, bytes: 8, mode: "chunked" });
       expect(legacy).toBeUndefined();
     });
   });

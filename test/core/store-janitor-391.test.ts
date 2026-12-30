@@ -595,4 +595,30 @@ describe("maintenance notice formatter (#391)", () => {
         "compaction=completed bytesBefore=8388608 reclaimedBytes=2097152; heal=rebuilt",
     );
   });
+
+  it("reports reclaimed lineage bytes when non-zero and omits them at zero", () => {
+    const omitted = janitorNoticeMessage({
+      counts: zeroCounts,
+      reclaimedLineageBytes: 0,
+      compactionReason: "no-free-pages",
+      reclaimedBytes: 0,
+      bytesBefore: 8192,
+      rebuilt: false,
+      deepCheckFailed: false,
+    });
+    expect(omitted).toBeUndefined();
+    const line = janitorNoticeMessage({
+      counts: { ...zeroCounts, foreignGenerationSnapshots: 1 },
+      reclaimedLineageBytes: 16384,
+      compactionReason: "no-free-pages",
+      reclaimedBytes: 0,
+      bytesBefore: 8192,
+      rebuilt: false,
+      deepCheckFailed: false,
+    });
+    expect(line).toBe(
+      "dsh-better-edit: janitor pass deleted foreignGenerationSnapshots=1; " +
+        "reclaimedLineageBytes=16384; compaction=no-free-pages bytesBefore=8192",
+    );
+  });
 });

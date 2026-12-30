@@ -24,6 +24,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { HASH_STORE_VERSION } from "../../src/constants.js";
 import { initHasher } from "../../src/hashline/hash-assign.js";
 import { ensureLineageTables } from "../../src/snapshot-store/lineage-store.js";
 import {
@@ -620,7 +621,9 @@ describe("production wiring against a real store (#392)", () => {
     const dir = join(storePath, "..");
     const quarantined = readdirSync(dir).filter((f) => f.includes(".corrupt-"));
     expect(quarantined.length).toBeGreaterThanOrEqual(1);
-    expect(quarantined.some((f) => f.startsWith("hash-store-v15.sqlite.corrupt-"))).toBe(true);
+    expect(
+      quarantined.some((f) => f.startsWith(`hash-store-v${HASH_STORE_VERSION}.sqlite.corrupt-`)),
+    ).toBe(true);
 
     const reopened = openDatabaseAtPath(storePath)!;
     expect(reopened).toBeDefined();

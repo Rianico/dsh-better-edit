@@ -23,6 +23,7 @@ import { snapshotEpochKey } from "../../src/snapshot-store/epoch.js";
 import {
   decodeSnapshotLineage,
   migrateLineageToPackedColumns,
+  resolveSnapshotLineageBytes,
 } from "../../src/snapshot-lineage.js";
 import { hashStorePath, storeFileNameFor, storeFileNameVersion } from "../../src/store-tenancy.js";
 import { getWritableTempRoot } from "../support/fixtures.js";
@@ -323,13 +324,15 @@ describe("store v14 — fresh schema", () => {
 
       const db = new DatabaseSync(hashStorePath());
       try {
-        expect(metaVersion(db)).toBe("15");
-        expect(HASH_STORE_VERSION).toBe(15);
+        expect(metaVersion(db)).toBe("16");
+        expect(HASH_STORE_VERSION).toBe(16);
         const tables = tableNames(db);
         for (const expected of [
           "file_snapshots",
           "line_id_counters",
+          "lineage_chunks",
           "served_leases",
+          "snapshot_chunk_bytes",
           "snapshot_committed_bytes",
         ]) {
           expect(tables).toContain(expected);
@@ -355,6 +358,9 @@ describe("store v14 — fresh schema", () => {
         ]);
         expect(indexNames(db)).toContain("idx_snapshots_path_stat");
         expect(triggerNames(db)).toEqual([
+          "trg_snapshot_chunk_bytes_delete",
+          "trg_snapshot_chunk_bytes_insert",
+          "trg_snapshot_chunk_generation_update",
           "trg_snapshot_committed_bytes_delete",
           "trg_snapshot_committed_bytes_insert",
           "trg_snapshot_committed_bytes_update",
@@ -415,7 +421,7 @@ describe("store v14 — v13 copy-forward migration", () => {
       let firstLineage: Uint8Array | undefined;
       let firstSnapshots: unknown[] | undefined;
       try {
-        expect(metaVersion(v14)).toBe("15");
+        expect(metaVersion(v14)).toBe("16");
         const tables = tableNames(v14);
         expect(tables).not.toContain("line_lineage");
         expect(columnNames(v14, "file_snapshots")).toEqual(
@@ -425,7 +431,7 @@ describe("store v14 — v13 copy-forward migration", () => {
 
         const snapshotRows = v14
           .prepare(
-            "SELECT snapshot_id, path, snapshot_hash, line_count, lineage, stat_key " +
+            "SELECT snapshot_id, path, snapshot_hash, line_count, lineage, lineage_mode, stat_key " +
               "FROM file_snapshots ORDER BY snapshot_id",
           )
           .all() as {
@@ -434,6 +440,7 @@ describe("store v14 — v13 copy-forward migration", () => {
           snapshot_hash: string;
           line_count: number;
           lineage: Uint8Array;
+          lineage_mode: string | null;
           stat_key: string | null;
         }[];
         expect(snapshotRows).toHaveLength(1);
@@ -442,7 +449,15 @@ describe("store v14 — v13 copy-forward migration", () => {
         expect(snapshotRows[0]!.snapshot_hash).toBe(seeded.snapshotHash);
         expect(snapshotRows[0]!.line_count).toBe(3);
         expect(snapshotRows[0]!.stat_key).toBeNull();
-        expectedDecodedLineage(snapshotRows[0]!.lineage, seeded);
+        expect(snapshotRows[0]!.lineage_mode).toBe("chunked");
+        const resolvedLineage = resolveSnapshotLineageBytes(
+          v14,
+          snapshotRows[0]!.lineage_mode,
+          snapshotRows[0]!.lineage,
+          snapshotRows[0]!.line_count,
+        );
+        expect(resolvedLineage).not.toBeNull();
+        expectedDecodedLineage(resolvedLineage!, seeded);
         firstLineage = Uint8Array.from(snapshotRows[0]!.lineage);
         firstSnapshots = snapshotRows.map((row) => ({
           snapshot_id: row.snapshot_id,
@@ -453,7 +468,7 @@ describe("store v14 — v13 copy-forward migration", () => {
         }));
         expect(
           v14.prepare("SELECT bytes FROM snapshot_committed_bytes WHERE id = 1").get(),
-        ).toEqual({ bytes: 3 * 16 });
+        ).toEqual({ bytes: 8 });
 
         expect(
           v14
@@ -539,7 +554,7 @@ describe("store v14 — v13 copy-forward migration", () => {
 
       const after = new DatabaseSync(hashStorePath());
       try {
-        expect(metaVersion(after)).toBe("15");
+        expect(metaVersion(after)).toBe("16");
         expect(tableNames(after)).not.toContain("line_lineage");
         expect(indexNames(after)).toContain("idx_snapshots_path_stat");
         const snapshotRows = after
@@ -810,7 +825,7 @@ describe("store v14 — corrupt v13 digests fail closed", () => {
 
       const active = new DatabaseSync(hashStorePath(), { readOnly: true });
       try {
-        expect(metaVersion(active)).toBe("15");
+        expect(metaVersion(active)).toBe("16");
         expect(tableNames(active)).not.toContain("line_lineage");
         expect(
           (active.prepare("SELECT COUNT(*) AS n FROM file_snapshots").get() as { n: number }).n,
@@ -871,9 +886,9 @@ describe("store v14 — downgraded stamp replay", () => {
       };
 
       const before = capture();
-      expect(before.version).toBe("15");
+      expect(before.version).toBe("16");
       expect(before.tables).not.toContain("line_lineage");
-      expect(before.lineageBytes).toBe(3 * 16 + 4 * 16);
+      expect(before.lineageBytes).toBe(8 + 8);
       expect(before.snapshots).toHaveLength(2);
 
       const downgraded = new DatabaseSync(hashStorePath());
@@ -893,7 +908,7 @@ describe("store v14 — downgraded stamp replay", () => {
       shutdownHashStore();
 
       const after = capture();
-      expect(after.version).toBe("15");
+      expect(after.version).toBe("16");
       expect(after.tables).not.toContain("line_lineage");
       expect(after.tables).toEqual(before.tables);
       expect(after.snapshots).toEqual(before.snapshots);
