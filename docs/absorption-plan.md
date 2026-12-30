@@ -665,6 +665,14 @@ Cursor UNCHANGED (`0b1934c`).
 - **Phase 4 — CoW lineage (schema v16):** `#465` `lineage_chunks` + manifest + dual-seed chunk hash + generation-keyed ABA-safe cache + chunk-aware vacuum/janitor/lease-expiry predicates. Gate: chunk migration/rollback tests, dirty-chunk write measurement, janitor chunk-family tests.
 - **Phase 5 — record:** update `docs/absorption-plan.md`, `docs/divergence-from-upstream.md`, ADRs, `CHANGELOG.md` `[Unreleased]`; cursor stays `0b1934c` unless a full-sync decision is made.
 
+### T0 record 2026-12-30 (#403, prerequisites for spec #402)
+
+- **ADR-0070** filed (`docs/adr/0070-perf-absorption-schema-chain-and-digest-migration.md`): schema chain v14 → v15 → v16 (or one guarded `13 → 14` bump), decimal-TEXT → packed uint32 fail-closed digest migration, `line_lineage` DDL gating/ordering fix, and `danglingSnapshotDeletionPredicate` replacement. `HASH_STORE_VERSION` stays 13 in T0.
+- **ADR-0071** filed (`docs/adr/0071-pairing-skips-forced-unchanged-boundary.md`) and implemented in `src/snapshot-store/pairing.ts` — port of upstream `80bc8d2` ADR-0044 (upstream ADR-0044 number collides with downstream Windows-smoke ADR-0044): forced unique common prefix/suffix trim, `trim?: false` differential reference, preserved scan-budget accounting, differential corpus in `test/core/pairing-trim.test.ts`. No schema change.
+- **Runtime baseline:** `benchmark/runtime.mjs` added (`pnpm run benchmark:runtime`) covering warm read, large edit, pairing, hashing, vacuum; baseline captured on `55711340` at `benchmark/baselines/55711340-darwin-arm64-node26.json` (methodology in `benchmark/README.md`).
+- **Ledger notes:** `#445` (`12f9989`) is Phase 1 work onward to T1 — defer `splitLines`/canon hashing until after adopt-existing, fail closed on fresh snapshot mismatch; not implemented in T0. `#444` (`5e43d24`) is ALREADY COVERED / DIVERGENT via D-37 (`DIFF_REMOVED_CAP` in `src/edit-response.ts`) — ledger note only, no port.
+- Cursor UNCHANGED (`0b1934c`); no schema bump.
+
 ## Checkpoint history & targeted-port ledger (archived from `AGENTS.md`)
 
 Moved out of `AGENTS.md` on 2026-12-03 so turn-0 context stays lean; `AGENTS.md` keeps the live cursor SHA (`0b1934ccd39dbabcb97ea9957e84b08d730391e7`) and links the sync procedure in `docs/agents/upstream-sync.md`, while this section preserves every prior checkpoint and targeted port verbatim.
@@ -681,6 +689,7 @@ Moved out of `AGENTS.md` on 2026-12-03 so turn-0 context stays lean; `AGENTS.md`
 
 ### Targeted ports outside cursor `0b1934c` (newest first)
 
+- **2026-12-30 (`perf-absorb`, spec #402, T0 #403)**: upstream `80bc8d2` ADR-0044 pairing boundary trim ported to `src/snapshot-store/pairing.ts` (ADR-0071), runtime benchmark baseline captured on `55711340`, and ADR-0070 schema-chain record filed; `HASH_STORE_VERSION` stays 13, cursor unchanged.
 - **2026-12-28 (`janitor`, spec #362, #389–#393)**: upstream `8c2504a` (PR #90/#103, ADR-0037) + `80bc8d2` ADR-0045/0046 (declined by #361, owned here) + `1673eb2` warning refinement — shared lease expiry, throttled batched pass with deep check, gated post-sweep `VACUUM`, one maintenance notice, `Agent.runMaintenance()`/teardown lifecycle wiring, yaml+env config seam; no schema bump, cursor unchanged.
 - **2026-12-13 (`store-vacuum`, #361)**: upstream `80bc8d2` (PR #166, ADR-0042) — retention runs only on fresh snapshot commits; covering lease pin index (`HASH_STORE_VERSION = 13`, ADR-0068).
 - **2026-12-13 (`codepoints`, spec #355)**: upstream `abc732f5` (PR #234) — edit-path invisible-codepoint disclosure: frozen classifier derived from the trim-only canon, caret sub-rows on both diff surfaces, muted card chrome with honest decline (ADR-0067).
