@@ -12,7 +12,6 @@ export {
   HASH_SPACE,
   USABLE_HASH_SPACE,
   HASH_PROBE_STRIDE,
-  HASH_CACHE_MAX,
   MAX_HASH_LINES,
   SERVED_MAX_LINES,
   HASH_LEN,
@@ -26,7 +25,6 @@ export {
   canon,
   idxToHash,
   hashAt,
-  hashCacheSize,
   anchorSeedForPath,
   lineBaseIndex,
   lineHashesPure,
@@ -34,6 +32,7 @@ export {
   mapStableHashes,
   initHasher,
   contentChecksum,
+  xxh32Ascii,
 } from "./hash-assign.js";
 
 export { lineHashes } from "./hash.js";

@@ -13,7 +13,13 @@
 import xxhash from "xxhash-wasm";
 import { splitLines } from "../utils.js";
 import { DomainError } from "../domain-errors.js";
-import { findFreeSlot, isSlotUsed, markSlot, occupancyFrom } from "./anchor-space.js";
+import {
+  findFreeSlotTracked,
+  isOccupied,
+  markOccupied,
+  occupancyFrom,
+  type Occupancy,
+} from "./anchor-space.js";
 import {
   ALPH,
   ANCHOR_LEN,
@@ -65,8 +71,110 @@ const hasherP: Promise<Hasher> = xxhash()
 export function initHasher(): Promise<Hasher> {
   return hasherP;
 }
+const XXH32_P1 = 2654435761;
+const XXH32_P2 = 2246822519;
+const XXH32_P3 = 3266489917;
+const XXH32_P4 = 668265263;
+const XXH32_P5 = 374761393;
+
+function rotl32(x: number, r: number): number {
+  return (x << r) | (x >>> (32 - r)) | 0;
+}
+
+/**
+ * Pure-JS XXH32 over ASCII only, bit-exact with xxhash-wasm `h32` (unsigned). Returns -1 when
+ * any UTF-16 code unit exceeds 0x7f so the caller falls back to wasm; lane and tail reads check
+ * the loaded code units directly.
+ */
+export function xxh32Ascii(input: string, seed = 0): number {
+  const len = input.length;
+  const s = seed >>> 0;
+  let p = 0;
+  let h: number;
+  if (len >= 16) {
+    let v1 = (s + XXH32_P1 + XXH32_P2) | 0;
+    let v2 = (s + XXH32_P2) | 0;
+    let v3 = s | 0;
+    let v4 = (s - XXH32_P1) | 0;
+    const limit = len - 16;
+    do {
+      let a = input.charCodeAt(p);
+      let b = input.charCodeAt(p + 1);
+      let c = input.charCodeAt(p + 2);
+      let d = input.charCodeAt(p + 3);
+      if ((a | b | c | d) > 0x7f) return -1;
+      v1 = Math.imul(
+        rotl32((v1 + Math.imul(a | (b << 8) | (c << 16) | (d << 24), XXH32_P2)) | 0, 13),
+        XXH32_P1,
+      );
+      p += 4;
+      a = input.charCodeAt(p);
+      b = input.charCodeAt(p + 1);
+      c = input.charCodeAt(p + 2);
+      d = input.charCodeAt(p + 3);
+      if ((a | b | c | d) > 0x7f) return -1;
+      v2 = Math.imul(
+        rotl32((v2 + Math.imul(a | (b << 8) | (c << 16) | (d << 24), XXH32_P2)) | 0, 13),
+        XXH32_P1,
+      );
+      p += 4;
+      a = input.charCodeAt(p);
+      b = input.charCodeAt(p + 1);
+      c = input.charCodeAt(p + 2);
+      d = input.charCodeAt(p + 3);
+      if ((a | b | c | d) > 0x7f) return -1;
+      v3 = Math.imul(
+        rotl32((v3 + Math.imul(a | (b << 8) | (c << 16) | (d << 24), XXH32_P2)) | 0, 13),
+        XXH32_P1,
+      );
+      p += 4;
+      a = input.charCodeAt(p);
+      b = input.charCodeAt(p + 1);
+      c = input.charCodeAt(p + 2);
+      d = input.charCodeAt(p + 3);
+      if ((a | b | c | d) > 0x7f) return -1;
+      v4 = Math.imul(
+        rotl32((v4 + Math.imul(a | (b << 8) | (c << 16) | (d << 24), XXH32_P2)) | 0, 13),
+        XXH32_P1,
+      );
+      p += 4;
+    } while (p <= limit);
+    h = (rotl32(v1, 1) + rotl32(v2, 7) + rotl32(v3, 12) + rotl32(v4, 18)) | 0;
+  } else {
+    h = (s + XXH32_P5) | 0;
+  }
+  h = (h + len) | 0;
+  while (p + 4 <= len) {
+    const a = input.charCodeAt(p);
+    const b = input.charCodeAt(p + 1);
+    const c = input.charCodeAt(p + 2);
+    const d = input.charCodeAt(p + 3);
+    if ((a | b | c | d) > 0x7f) return -1;
+    h = Math.imul(
+      rotl32((h + Math.imul(a | (b << 8) | (c << 16) | (d << 24), XXH32_P3)) | 0, 17),
+      XXH32_P4,
+    );
+    p += 4;
+  }
+  while (p < len) {
+    const c = input.charCodeAt(p);
+    if (c > 0x7f) return -1;
+    h = Math.imul(rotl32((h + Math.imul(c, XXH32_P5)) | 0, 11), XXH32_P1);
+    p++;
+  }
+  h ^= h >>> 15;
+  h = Math.imul(h, XXH32_P2);
+  h ^= h >>> 13;
+  h = Math.imul(h, XXH32_P3);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
 export function xxh32(input: string, seed = 0): number {
-  return getH().h32(input, seed) >>> 0;
+  const hasher = getH();
+  const ascii = xxh32Ascii(input, seed);
+  if (ascii >= 0) return ascii;
+  return hasher.h32(input, seed) >>> 0;
 }
 export function contentChecksum(content: string): string {
   return getH().h64ToString(content);
@@ -99,10 +207,11 @@ export function anchorSeedForPath(canonicalAbsolutePath: string): number {
 export const DIGIT_RESERVED_INDICES: readonly number[] = buildDigitReservedIndices();
 
 const DIGIT_RESERVED_BITS = occupancyFrom(HASH_SPACE, DIGIT_RESERVED_INDICES);
+const DIGIT_RESERVED_COUNT = DIGIT_RESERVED_INDICES.length;
 
 /** The ONE occupancy initializer every allocation path uses. */
-function newOccupancy(): Uint32Array {
-  return DIGIT_RESERVED_BITS.slice();
+function newOccupancy(): Occupancy {
+  return { bits: DIGIT_RESERVED_BITS.slice(), count: DIGIT_RESERVED_COUNT };
 }
 
 function buildDigitReservedIndices(): number[] {
@@ -168,31 +277,34 @@ export function isPromotableAnchorSpaceExhaustion(e: unknown): boolean {
   return e instanceof Error && e.message.includes("probing failed over");
 }
 
+if (HASH_LEN !== 4) {
+  throw new Error(`Anchor materialization hardcodes four digits; HASH_LEN is ${HASH_LEN}.`);
+}
+const ALPH_CODES = Uint8Array.from(ALPH, (char, index) => {
+  const code = char.charCodeAt(0);
+  if (code > 0xff) {
+    throw new Error(
+      `Anchor materialization packs char codes into a Uint8Array; ALPH[${index}] is above U+00FF.`,
+    );
+  }
+  return code;
+});
+
 export function idxToHash(idx: number): string {
-  let out = "";
-  for (let j = 0; j < HASH_LEN; j++) {
-    out = ALPH[idx % ALPH.length]! + out;
-    idx = Math.floor(idx / ALPH.length);
-  }
-  return out;
-}
-/** The anchor cache ceiling: the read path never retains more spellings than it may serve. */
-export const HASH_CACHE_MAX = SERVED_MAX_LINES;
-const hashCache = new Map<number, string>();
-
-/** Observability for the bound; the cache itself is private. */
-export function hashCacheSize(): number {
-  return hashCache.size;
+  const base = ALPH.length;
+  const d0 = ALPH_CODES[idx % base]!;
+  idx = (idx / base) | 0;
+  const d1 = ALPH_CODES[idx % base]!;
+  idx = (idx / base) | 0;
+  const d2 = ALPH_CODES[idx % base]!;
+  idx = (idx / base) | 0;
+  const d3 = ALPH_CODES[idx % base]!;
+  return String.fromCharCode(d3, d2, d1, d0);
 }
 
+/** Direct materialization; the former spelling memo is retired with the char-code table (#384). */
 export function hashAt(idx: number): string {
-  let hash = hashCache.get(idx);
-  if (hash === undefined) {
-    if (hashCache.size >= HASH_CACHE_MAX) hashCache.clear();
-    hash = idxToHash(idx);
-    hashCache.set(idx, hash);
-  }
-  return hash;
+  return idxToHash(idx);
 }
 
 export const HL_PREFIX_PLUS_RE = new RegExp(`^\\+${HASH_CLASS}│`);
@@ -280,19 +392,19 @@ function getCanon(cache: Map<string, string>, line: string): string {
  * cursor wraps, which is quadratic (#327). Keyed by base, the walk starts at that base's own chain
  * position and stays O(1) amortized.
  */
-function assignHash(used: Uint32Array, baseIdx: number, probeCursors: Map<number, number>): string {
-  if (!isSlotUsed(used, baseIdx)) {
-    markSlot(used, baseIdx);
+function assignHash(used: Occupancy, baseIdx: number, probeCursors: Map<number, number>): string {
+  if (!isOccupied(used, baseIdx)) {
+    markOccupied(used, baseIdx);
     return hashAt(baseIdx);
   }
   const start = probeCursors.get(baseIdx) ?? baseIdx;
-  const nextIdx = findFreeSlot(HASH_SPACE, HASH_PROBE_STRIDE, used, start);
+  const nextIdx = findFreeSlotTracked(HASH_SPACE, HASH_PROBE_STRIDE, used, start);
   if (nextIdx === undefined) {
     throw new Error(
       `Anchor space exhausted — probing failed over ${MAX_HASH_LINES} slots (reserved full).`,
     );
   }
-  markSlot(used, nextIdx);
+  markOccupied(used, nextIdx);
   probeCursors.set(baseIdx, nextIdx + HASH_PROBE_STRIDE);
   return hashAt(nextIdx);
 }
@@ -430,7 +542,7 @@ export function mapStableHashes(
     const hash = oldHashes[i]!;
     oldHashIndex.set(hash, i);
     const idx = hashToIndex(hash);
-    if (idx >= 0) markSlot(used, idx);
+    if (idx >= 0) markOccupied(used, idx);
   }
   const removedIndexes = new Set<number>();
   for (const hash of removed) {
@@ -488,7 +600,7 @@ export function mapStableHashes(
   return newHashes;
 }
 
-function markHashUsed(used: Uint32Array, hash: string): void {
+function markHashUsed(used: Occupancy, hash: string): void {
   const idx = hashToIndex(hash);
-  if (idx >= 0) markSlot(used, idx);
+  if (idx >= 0) markOccupied(used, idx);
 }
