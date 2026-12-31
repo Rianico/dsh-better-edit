@@ -8,6 +8,10 @@ export const MAX_CANONICAL_PATH_MEMO_ENTRIES = 1024;
 export const CANONICAL_PATH_MEMO_TTL_MS = 60_000;
 
 export const HASH_STORE_BUSY_TIMEOUT = 1000;
+export const BUSY_MAX_ATTEMPTS = 4;
+export const BUSY_BACKOFF_BASE_MS = 100;
+export const BUSY_BACKOFF_CAP_MS = 100;
+export const BUSY_BACKOFF_JITTER_MS = 0;
 export const HASH_STORE_VERSION = 16;
 export const EDITS_MAX_ITEMS = 32;
 /** @deprecated batch_edit seam removed (ADR-0003) — use EDITS_MAX_ITEMS */

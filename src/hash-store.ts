@@ -14,7 +14,7 @@
 import { randomBytes } from "node:crypto";
 import { link, open, rename, mkdir, stat, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { format } from "node:util";
 import {
   hashStorePath,
@@ -49,7 +49,7 @@ import {
   vacuumSnapshots as runVacuumSnapshots,
   type VacuumResult,
 } from "./snapshot-store/index.js";
-import { withBusyRetry } from "./store-retry.js";
+import { resolveBusyBudget, withBusyRetry, type BusyBudget } from "./store-retry.js";
 import { emitPluginNotice, sanitizeNoticeMessage, sanitizeNoticeText } from "./notice-channel.js";
 import {
   createLineageStore,
@@ -520,11 +520,14 @@ export function loadServedStore(cwd?: string): Promise<ServedPersistence> {
   return loadHashStore(cwd) as unknown as Promise<ServedPersistence>;
 }
 
-function openDbWithBusyRetry(storePath: string): {
+function openDbWithBusyRetry(
+  storePath: string,
+  budget?: BusyBudget,
+): {
   db: DatabaseSync;
   stmts: Prepared;
 } {
-  return withBusyRetry(() => openDb(storePath));
+  return withBusyRetry(() => openDb(storePath, budget), budget);
 }
 
 /**
@@ -629,10 +632,263 @@ setStoresGetter(
 );
 configureStoreLifecycle({ close: closeStoreAtPath, isOpen: isStoreOpenAtPath });
 
-function openDb(storePath: string): { db: DatabaseSync; stmts: Prepared } {
-  const db = new DatabaseSync(storePath, {
-    timeout: HASH_STORE_BUSY_TIMEOUT,
+const NO_OWN_OVERRIDE = Symbol("noOwnOverride");
+
+type PropertyValue =
+  | Function
+  | string
+  | number
+  | boolean
+  | bigint
+  | symbol
+  | null
+  | undefined
+  | object;
+
+interface OwnOverrideBinding {
+  override: PropertyValue;
+  bound: PropertyValue;
+}
+
+function readProperty(
+  target: DatabaseSync | StatementSync | NodeJS.Iterator<unknown> | Record<string, PropertyValue>,
+  property: string | symbol,
+): PropertyValue {
+  // SAFETY: property is a guarded method name or an own-property access on a DatabaseSync/StatementSync/iterator.
+  return (target as unknown as Record<string | symbol, PropertyValue>)[property];
+}
+
+const useTimeHeal = new Map<string, { generation: DatabaseSync; promise: Promise<void> }>();
+
+function newOwnOverrideBinding(): OwnOverrideBinding {
+  return { override: NO_OWN_OVERRIDE, bound: undefined };
+}
+
+function bindOwnOverride(
+  target: DatabaseSync | StatementSync,
+  property: string,
+  binding: OwnOverrideBinding,
+): PropertyValue {
+  const override = readProperty(target, property);
+  if (binding.override !== override) {
+    binding.override = override;
+    binding.bound = typeof override === "function" ? override.bind(target) : override;
+  }
+  return binding.bound;
+}
+
+function livePrototypeMethod(
+  target: DatabaseSync | StatementSync,
+  property: string,
+): (...args: unknown[]) => unknown {
+  // SAFETY: target is a DatabaseSync or StatementSync whose prototype method exists by contract.
+  const prototype = Object.getPrototypeOf(target) as Record<string, PropertyValue>;
+  const method = readProperty(prototype, property);
+  if (typeof method !== "function") {
+    throw new Error(`Missing method ${property} on ${target.constructor.name}`);
+  }
+  // SAFETY: typeof check narrowed method to the callable shape of a prototype method.
+  return method as (...args: unknown[]) => unknown;
+}
+
+function guardDatabaseHandle(raw: DatabaseSync, storePath: string): DatabaseSync {
+  let guarded!: DatabaseSync;
+  let cachedPrepare: ((sql: string) => StatementSync) | undefined;
+  let cachedExec: ((sql: string) => void) | undefined;
+  let ownPrepareBinding: OwnOverrideBinding | undefined;
+  let ownExecBinding: OwnOverrideBinding | undefined;
+  guarded = new Proxy(raw, {
+    get(target, property) {
+      if (property === "prepare" || property === "exec") {
+        if (Object.prototype.hasOwnProperty.call(target, property)) {
+          return bindOwnOverride(
+            target,
+            property,
+            property === "prepare"
+              ? (ownPrepareBinding ??= newOwnOverrideBinding())
+              : (ownExecBinding ??= newOwnOverrideBinding()),
+          );
+        }
+        if (property === "prepare") {
+          return (cachedPrepare ??= (sql: string) => {
+            let statement: StatementSync;
+            try {
+              // SAFETY: livePrototypeMethod("prepare") resolves DatabaseSync.prepare and returns a StatementSync for valid SQL.
+              statement = livePrototypeMethod(target, "prepare").apply(target, [
+                sql,
+              ]) as StatementSync;
+            } catch (error) {
+              triggerUseTimeHeal(guarded, storePath, error);
+              throw error;
+            }
+            return guardStatement(statement, guarded, storePath);
+          });
+        }
+        return (cachedExec ??= (sql: string) => {
+          try {
+            livePrototypeMethod(target, "exec").apply(target, [sql]);
+          } catch (error) {
+            triggerUseTimeHeal(guarded, storePath, error);
+            throw error;
+          }
+        });
+      }
+      const value = readProperty(target, property);
+      if (typeof value !== "function") return value;
+      // SAFETY: typeof check narrowed value to Function, which owns bind.
+      return (value as Function).bind(target);
+    },
   });
+  return guarded;
+}
+
+function makeGuardedMethod(
+  target: StatementSync,
+  property: string,
+  generation: DatabaseSync,
+  storePath: string,
+): (...args: unknown[]) => unknown {
+  if (property === "iterate") {
+    return (...args: unknown[]) => {
+      try {
+        // SAFETY: livePrototypeMethod("iterate") resolves StatementSync.iterate, whose result is a NodeJS.Iterator.
+        return guardIterator(
+          livePrototypeMethod(target, property).apply(target, args) as NodeJS.Iterator<unknown>,
+          generation,
+          storePath,
+        );
+      } catch (error) {
+        triggerUseTimeHeal(generation, storePath, error);
+        throw error;
+      }
+    };
+  }
+  return (...args: unknown[]) => {
+    try {
+      return livePrototypeMethod(target, property).apply(target, args);
+    } catch (error) {
+      triggerUseTimeHeal(generation, storePath, error);
+      throw error;
+    }
+  };
+}
+
+function guardStatement(
+  statement: StatementSync,
+  generation: DatabaseSync,
+  storePath: string,
+): StatementSync {
+  let cachedGet: ((...args: unknown[]) => unknown) | undefined;
+  let cachedAll: ((...args: unknown[]) => unknown) | undefined;
+  let cachedRun: ((...args: unknown[]) => unknown) | undefined;
+  let cachedIterate: ((...args: unknown[]) => unknown) | undefined;
+  let ownGetBinding: OwnOverrideBinding | undefined;
+  let ownAllBinding: OwnOverrideBinding | undefined;
+  let ownRunBinding: OwnOverrideBinding | undefined;
+  let ownIterateBinding: OwnOverrideBinding | undefined;
+  return new Proxy(statement, {
+    get(target, property) {
+      if (
+        property === "get" ||
+        property === "all" ||
+        property === "run" ||
+        property === "iterate"
+      ) {
+        if (Object.prototype.hasOwnProperty.call(target, property)) {
+          if (property === "get")
+            return bindOwnOverride(target, property, (ownGetBinding ??= newOwnOverrideBinding()));
+          if (property === "all")
+            return bindOwnOverride(target, property, (ownAllBinding ??= newOwnOverrideBinding()));
+          if (property === "run")
+            return bindOwnOverride(target, property, (ownRunBinding ??= newOwnOverrideBinding()));
+          return bindOwnOverride(target, property, (ownIterateBinding ??= newOwnOverrideBinding()));
+        }
+        if (property === "get")
+          return (cachedGet ??= makeGuardedMethod(target, property, generation, storePath));
+        if (property === "all")
+          return (cachedAll ??= makeGuardedMethod(target, property, generation, storePath));
+        if (property === "run")
+          return (cachedRun ??= makeGuardedMethod(target, property, generation, storePath));
+        return (cachedIterate ??= makeGuardedMethod(target, property, generation, storePath));
+      }
+      const value = readProperty(target, property);
+      if (typeof value !== "function") return value;
+      // SAFETY: typeof check narrowed value to Function, which owns bind.
+      return (value as Function).bind(target);
+    },
+  });
+}
+
+function guardIterator(
+  iterator: NodeJS.Iterator<unknown>,
+  generation: DatabaseSync,
+  storePath: string,
+): NodeJS.Iterator<unknown> {
+  // SAFETY: NodeJS.Iterator.next is a bound method callable with the same arguments.
+  const rawNext = iterator.next.bind(iterator) as (...args: unknown[]) => unknown;
+  let guarded!: NodeJS.Iterator<unknown>;
+  let cachedIteratorMethod: (() => NodeJS.Iterator<unknown>) | undefined;
+  guarded = new Proxy(iterator, {
+    get(target, property) {
+      if (property === Symbol.iterator) {
+        return (cachedIteratorMethod ??= () => guarded);
+      }
+      if (property === "next" && Object.prototype.hasOwnProperty.call(target, property)) {
+        const override = readProperty(target, property);
+        return typeof override === "function" ? override.bind(target) : override;
+      }
+      const value = readProperty(target, property);
+      if (typeof value !== "function") return value;
+      if (property !== "next") {
+        // SAFETY: typeof check narrowed value to Function, which owns bind.
+        return (value as Function).bind(target);
+      }
+      return (...args: unknown[]) => {
+        try {
+          return rawNext(...args);
+        } catch (error) {
+          triggerUseTimeHeal(generation, storePath, error);
+          throw error;
+        }
+      };
+    },
+  });
+  return guarded;
+}
+
+function triggerUseTimeHeal(generation: DatabaseSync, storePath: string, error: unknown): void {
+  if (!isCorruptionError(error)) return;
+  if (useTimeHeal.has(storePath)) return;
+  const cached = stores.get(storePath);
+  if (cached === undefined || cached.db !== generation) return;
+  const promise = runUseTimeHeal(storePath, generation);
+  useTimeHeal.set(storePath, { generation, promise });
+}
+
+function runUseTimeHeal(storePath: string, generation: DatabaseSync): Promise<void> {
+  return (async () => {
+    try {
+      await Promise.resolve();
+      const cached = stores.get(storePath);
+      if (cached === undefined || cached.db !== generation) return;
+      await rebuildStoreAtPath(storePath);
+    } catch (error) {
+      emitPluginNotice(
+        `dsh-better-edit: use-time quarantine failed for ${sanitizeNoticeText(storePath)}: ${sanitizeNoticeMessage(error)}`,
+      );
+    } finally {
+      const armed = useTimeHeal.get(storePath);
+      if (armed !== undefined && armed.generation === generation) useTimeHeal.delete(storePath);
+    }
+  })();
+}
+function openDb(storePath: string, budget?: BusyBudget): { db: DatabaseSync; stmts: Prepared } {
+  const timeoutMs =
+    budget === undefined ? HASH_STORE_BUSY_TIMEOUT : resolveBusyBudget(budget).timeoutMs;
+  const raw = new DatabaseSync(storePath, {
+    timeout: timeoutMs,
+  });
+  const db = guardDatabaseHandle(raw, storePath);
   try {
     return buildStore(db, storePath);
   } catch (error) {
@@ -2505,25 +2761,25 @@ async function statMissing(rows: { path: string }[]): Promise<string[]> {
   return missing;
 }
 
-async function openStore(storePath: string): Promise<HashStore> {
+async function openStore(storePath: string, budget?: BusyBudget): Promise<HashStore> {
   await initHasher();
   await mkdir(dirname(storePath), { recursive: true });
   let adoptedFrom = adoptIfNeeded(storePath);
   let opened: { db: DatabaseSync; stmts: Prepared };
   try {
-    opened = openDbWithBusyRetry(storePath);
+    opened = openDbWithBusyRetry(storePath, budget);
   } catch (error) {
     if (!isCorruptionError(error)) throw error;
     console.error("Hash store failed to open, rebuilding:", error);
     await quarantineStore(storePath);
     adoptedFrom = adoptIfNeeded(storePath, adoptedFrom);
-    opened = openDbWithBusyRetry(storePath);
+    opened = openDbWithBusyRetry(storePath, budget);
   }
   if (!isHealthy(opened.db)) {
     shutdownDb(opened.db);
     await quarantineStore(storePath);
     adoptIfNeeded(storePath, adoptedFrom);
-    opened = openDbWithBusyRetry(storePath);
+    opened = openDbWithBusyRetry(storePath, budget);
   }
   const { db, stmts } = opened;
 
@@ -2546,13 +2802,18 @@ function storePathFor(cwd?: string): string {
  * the shared `$DSH_HOME` store outside a tool call.
  * @param cwd - optional explicit workspace root; defaults to the active workspace.
  */
-export function loadHashStore(cwd?: string): Promise<HashStore> {
-  return loadHashStoreAtPath(storePathFor(cwd));
+export function loadHashStore(cwd?: string, budget?: BusyBudget): Promise<HashStore> {
+  return loadHashStoreAtPath(storePathFor(cwd), budget);
 }
 
-async function loadHashStoreAtPath(storePath: string): Promise<HashStore> {
+async function loadHashStoreAtPath(storePath: string, budget?: BusyBudget): Promise<HashStore> {
   const epoch = releaseEpochFor(storePath);
   await awaitDrainingClose(storePath);
+  const healing = useTimeHeal.get(storePath);
+  if (healing !== undefined && !isStoreRebuildExclusive(storePath)) {
+    await healing.promise;
+    return loadHashStoreAtPath(storePath, budget);
+  }
   const cached = stores.get(storePath);
   if (cached && cached.db.isOpen) return cached.store;
   const existing = openings.get(storePath);
@@ -2564,21 +2825,21 @@ async function loadHashStoreAtPath(storePath: string): Promise<HashStore> {
     existing !== undefined &&
     isStoreRebuildExclusive(storePath) &&
     openingMeta.get(storePath)?.begun !== true;
-  if (existing && !waitingOnHold) return reopenIfDrained(existing, storePath, epoch);
+  if (existing && !waitingOnHold) return reopenIfDrained(existing, storePath, epoch, budget);
   const meta: OpeningMeta = { begun: false };
   let promise!: Promise<HashStore>;
   promise = withStoreScope(storePath, async () => {
     meta.begun = true;
     const nowCached = stores.get(storePath);
     if (nowCached?.db.isOpen) return nowCached.store;
-    return openStore(storePath);
+    return openStore(storePath, budget);
   }).finally(() => {
     if (openings.get(storePath) === promise) openings.delete(storePath);
     if (openingMeta.get(storePath) === meta) openingMeta.delete(storePath);
   });
   openings.set(storePath, promise);
   openingMeta.set(storePath, meta);
-  return reopenIfDrained(promise, storePath, epoch);
+  return reopenIfDrained(promise, storePath, epoch, budget);
 }
 
 /**
@@ -2591,13 +2852,14 @@ async function reopenIfDrained(
   opened: Promise<HashStore>,
   storePath: string,
   epoch: number,
+  budget?: BusyBudget,
 ): Promise<HashStore> {
   const store = await opened;
   if (isStoreOpenAtPath(storePath)) return store;
   await awaitDrainingClose(storePath);
   if (epoch !== releaseEpochFor(storePath))
     throw new Error("hash store: released while the store was opening");
-  return loadHashStoreAtPath(storePath);
+  return loadHashStoreAtPath(storePath, budget);
 }
 
 /** The cached store entry for the active workspace (or the shared-home fallback), if open. */
