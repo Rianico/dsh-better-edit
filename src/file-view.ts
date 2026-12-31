@@ -13,6 +13,7 @@
 import { stat as fsStat } from "fs/promises";
 import { MAX_READ_LINE_BYTES, eLargeFileMsg } from "./constants.js";
 import { lineHashes, fmtRegion, canon, HASH_SEP } from "./hashline/index.js";
+import type { HashAlignmentOptions } from "./hashline/hash.js";
 import { ANCHOR_LEN } from "./hashline/geometry.js";
 import type { LeaseSpanSource } from "./hashline/served-evidence.js";
 import { SERVED_MAX_LINES } from "./hashline/hash-assign.js";
@@ -201,6 +202,8 @@ export interface NormFile {
    * read path persists them as session-retired anchors so fresh allocation cannot re-issue one.
    */
   retiredHashes?: string[];
+  /** Inherited line identities from the checksum-miss alignment, `null` for an unpaired line. */
+  lineIds?: (number | null)[];
   hadUtf8DecodeErrors: boolean;
 }
 
@@ -294,6 +297,17 @@ export async function normFromText(input: {
   const previous = mirrorHolds ? input.previous : undefined;
   const alignedRetired = new Set<string>();
   const windowOutput: { ranges?: WindowAnchorRange[]; snapshotHash?: string } = {};
+  const alignment: HashAlignmentOptions | undefined =
+    input.alignOnMiss === true
+      ? {
+          enabled: true,
+          retired: alignedRetired,
+          ...(input.statKey === undefined ? {} : { statKey: input.statKey }),
+          lineCount: splitLineCount,
+          ...(warmRanges === undefined ? {} : { warmWindows: warmRanges, windowOutput }),
+          canWarmStatWindow,
+        }
+      : undefined;
   const fileHashes =
     input.hashless === true
       ? []
@@ -305,16 +319,7 @@ export async function normFromText(input: {
           input.noPersist !== true,
           input.reservedHashes,
           input.retiredHashes,
-          input.alignOnMiss === true
-            ? {
-                enabled: true,
-                retired: alignedRetired,
-                ...(input.statKey === undefined ? {} : { statKey: input.statKey }),
-                lineCount: splitLineCount,
-                ...(warmRanges === undefined ? {} : { warmWindows: warmRanges, windowOutput }),
-                canWarmStatWindow,
-              }
-            : undefined,
+          alignment,
         );
   return {
     absolutePath,
@@ -329,6 +334,7 @@ export async function normFromText(input: {
       ? {}
       : { statSnapshotHash: windowOutput.snapshotHash }),
     ...(alignedRetired.size > 0 ? { retiredHashes: [...alignedRetired] } : {}),
+    ...(alignment?.lineIds === undefined ? {} : { lineIds: alignment.lineIds }),
     hadUtf8DecodeErrors: input.hadUtf8DecodeErrors === true,
   };
 }
@@ -1401,6 +1407,8 @@ export interface FileView {
   noteFailure?: SelectionNoteFailure;
   /** Anchors this read's alignment retired; `read-and-serve` persists them after the serve write. */
   retiredHashes?: string[];
+  /** Inherited line identities from the checksum-miss alignment, `null` for an unpaired line. */
+  lineIds?: (number | null)[];
   /** Observed file version this read handed to the snapshot lookup; `read-and-serve` stamps it. */
   statKey?: string;
   /** Visible-line count of `normalized` (0 for an empty file). */
@@ -1541,6 +1549,7 @@ export async function readView(
     windowAnchors,
     statSnapshotHash,
     retiredHashes,
+    lineIds,
     hadUtf8DecodeErrors,
     bom,
     originalEnding,
@@ -1611,6 +1620,7 @@ export async function readView(
     normalized,
     lineCount,
     ...(retiredHashes === undefined ? {} : { retiredHashes }),
+    ...(lineIds === undefined ? {} : { lineIds }),
     ...(statKey === undefined ? {} : { statKey }),
   };
 }

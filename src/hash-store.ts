@@ -316,7 +316,8 @@ export interface HashStore {
    * Materialize the v7 snapshot family for a path. `content` is REQUIRED: the legacy `snapshots`
    * shell is a v6 shell and is never written by v7, so a contentless write has nothing to store.
    * `checksum`/`lineCount` stay in the signature for call-site compatibility; the epoch key is
-   * derived from `content`.
+   * derived from `content`. `lineIds` carries alignment-derived identities for `content` so
+   * materialization persists them instead of pairing the content a second time.
    */
   upsertSnapshot(
     path: string,
@@ -325,6 +326,7 @@ export interface HashStore {
     hashes: string[],
     content?: string,
     statKey?: string,
+    lineIds?: readonly (number | null)[],
   ): void;
   /**
    * The newest committed lineage for a path, in line order — the evidence a checksum-miss read
@@ -1177,9 +1179,9 @@ interface ServedMetaColumnInfo {
 }
 
 function servedMetaIntrospection(db: DatabaseSync): ServedMetaColumnInfo[] {
-  return db
-    .prepare("PRAGMA table_info(served_session_meta)")
-    .all() as unknown as ServedMetaColumnInfo[];
+  const rows = db.prepare("PRAGMA table_info(served_session_meta)").all();
+  // SAFETY: PRAGMA table_info rows carry name and notnull; node:sqlite returns untyped records.
+  return rows as unknown as ServedMetaColumnInfo[];
 }
 
 function isServedMetaTargetShape(columns: readonly ServedMetaColumnInfo[]): boolean {
@@ -1266,12 +1268,14 @@ function migrateLegacyServedMirrors(db: DatabaseSync): void {
   const ownedTransaction = !db.isTransaction;
   if (ownedTransaction) db.exec("BEGIN IMMEDIATE");
   try {
-    const rows = db
+    const legacyRows = db
       .prepare(
         "SELECT session_id, file_path, hashes FROM served_session_meta " +
           "WHERE mirror_mode IS NULL AND hashes IS NOT NULL",
       )
-      .all() as unknown as LegacyMirrorRow[];
+      .all();
+    // SAFETY: the SELECT lists exactly session_id, file_path and hashes; node:sqlite rows are untyped.
+    const rows = legacyRows as unknown as LegacyMirrorRow[];
     if (rows.length > 0) {
       const update = db.prepare(
         "UPDATE served_session_meta SET hashes = ?, mirror_mode = 'spans', " +
@@ -1299,10 +1303,9 @@ function migrateLegacyServedMirrors(db: DatabaseSync): void {
         if (parsed === undefined) continue;
         let bound = false;
         if (snapshotStmt !== undefined && parsed.length > 0) {
-          const candidates = snapshotStmt.all(
-            row.file_path,
-            epochLike,
-          ) as unknown as MirrorBindingCandidate[];
+          const rawCandidates = snapshotStmt.all(row.file_path, epochLike);
+          // SAFETY: the SELECT lists exactly snapshot_id, snapshot_hash, line_count, lineage and lineage_mode; node:sqlite rows are untyped.
+          const candidates = rawCandidates as unknown as MirrorBindingCandidate[];
           for (const candidate of candidates) {
             if (candidate.line_count !== parsed.length) continue;
             const bytes = resolveSnapshotLineageBytes(
@@ -1434,14 +1437,16 @@ function sweepForeignAnchorGeneration(db: DatabaseSync): void {
   try {
     db.exec("BEGIN IMMEDIATE");
     sweepOpen = true;
-    db.prepare(`DELETE FROM file_snapshots WHERE ${foreignSnapshots.sql}`).run(
+    db.prepare("DELETE FROM file_snapshots WHERE snapshot_hash NOT LIKE ?").run(
       ...foreignSnapshots.params,
     );
     reclaimUnreferencedLineageChunks(db);
-    db.prepare(`DELETE FROM served_leases WHERE ${foreignLeases.sql}`).run(...foreignLeases.params);
+    db.prepare("DELETE FROM served_leases WHERE served_snapshot_hash NOT LIKE ?").run(
+      ...foreignLeases.params,
+    );
     db.prepare("DELETE FROM served_session_meta").run();
     invalidateServedMirrorCache(db);
-    db.prepare(`DELETE FROM file_undo WHERE snapshot_hash IS NULL OR ${foreignSnapshots.sql}`).run(
+    db.prepare("DELETE FROM file_undo WHERE snapshot_hash IS NULL OR snapshot_hash NOT LIKE ?").run(
       ...foreignSnapshots.params,
     );
     db.prepare("DELETE FROM cut_intent").run();
@@ -2213,7 +2218,7 @@ function makeDomainStore(
     anchorWordsFor(path, snapshotHash) {
       return lineageStore.anchorWordsFor(path, snapshotHash);
     },
-    upsertSnapshot(path, _checksum, _lineCount, hashes, content, statKey) {
+    upsertSnapshot(path, _checksum, _lineCount, hashes, content, statKey, lineIds) {
       if (content === undefined) {
         throw new Error(
           "upsertSnapshot requires content: the legacy snapshots shell is not written by v7",
@@ -2224,6 +2229,7 @@ function makeDomainStore(
         content,
         hashes,
         ...(statKey === undefined ? {} : { statKey }),
+        ...(lineIds === undefined ? {} : { lineIds }),
       });
       vacuumAfterMaterialization(path, materialized);
     },
@@ -2954,7 +2960,8 @@ export async function upsertSnapshotFor(
   hashes: string[],
   content?: string,
   statKey?: string,
+  lineIds?: readonly (number | null)[],
 ): Promise<void> {
   const store = await loadHashStore();
-  store.upsertSnapshot(path, checksum, lineCount, hashes, content, statKey);
+  store.upsertSnapshot(path, checksum, lineCount, hashes, content, statKey, lineIds);
 }

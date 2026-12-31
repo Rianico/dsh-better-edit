@@ -44,6 +44,7 @@ export interface HashSnapshotIO {
     hashes: string[],
     content?: string,
     statKey?: string,
+    lineIds?: readonly (number | null)[],
   ): Promise<void>;
   /**
    * The newest current-epoch snapshot stamped with this observed file version, or a miss. A
@@ -77,8 +78,8 @@ export function snapshotIOFor(store?: HashStore): HashSnapshotIO | undefined {
     return {
       get: (path, content, deleteCorrupt) =>
         Promise.resolve(store.getSnapshot(path, content, deleteCorrupt)),
-      upsert: (path, checksum, lineCount, hashes, content?, statKey?) => {
-        store.upsertSnapshot(path, checksum, lineCount, hashes, content, statKey);
+      upsert: (path, checksum, lineCount, hashes, content?, statKey?, lineIds?) => {
+        store.upsertSnapshot(path, checksum, lineCount, hashes, content, statKey, lineIds);
         return Promise.resolve();
       },
       statSnapshot: async (path, statKey) => store.statSnapshotFor(path, statKey),
@@ -93,9 +94,9 @@ export function snapshotIOFor(store?: HashStore): HashSnapshotIO | undefined {
         const s = await loadHashStore();
         return s.getSnapshot(path, content, deleteCorrupt);
       },
-      upsert: async (path, checksum, lineCount, hashes, content?, statKey?) => {
+      upsert: async (path, checksum, lineCount, hashes, content?, statKey?, lineIds?) => {
         const s = await loadHashStore();
-        s.upsertSnapshot(path, checksum, lineCount, hashes, content, statKey);
+        s.upsertSnapshot(path, checksum, lineCount, hashes, content, statKey, lineIds);
       },
       statSnapshot: async (path, statKey) => {
         const s = await loadHashStore();
@@ -131,6 +132,8 @@ export async function fileAnchorSeed(absolutePath: string): Promise<number> {
 }
 export interface LineageAlignment {
   hashes: string[];
+  /** Inherited identities the same pairing yielded, parallel to `hashes`; `null` for fresh lines. */
+  lineIds: (number | null)[];
   /** Prior anchors the alignment retired: the line they named paired with nothing in `content`. */
   retired: Set<string>;
 }
@@ -173,9 +176,12 @@ export function alignToLatestLineage(
   const isPaired = (lineNumber: number): boolean =>
     pairedFlags !== undefined ? pairedFlags[lineNumber] === 1 : pairedSet!.has(lineNumber);
   const carried = new Map<number, string>();
+  const lineIds: (number | null)[] = Array.from({ length: lines.length }, () => null);
   for (const [prevLine, currLine] of pairing) {
     const row = contiguous ? latest[prevLine - 1] : byLineNumber!.get(prevLine);
-    if (row === undefined || !HASH_RE.test(row.anchor)) continue;
+    if (row === undefined) continue;
+    lineIds[currLine - 1] = row.lineId;
+    if (!HASH_RE.test(row.anchor)) continue;
     carried.set(currLine, row.anchor);
     markPaired(prevLine);
   }
@@ -202,6 +208,7 @@ export function alignToLatestLineage(
 
   return {
     hashes: lineHashesAligned(content, carried, blocked, reservedCount, servedCount, seed),
+    lineIds,
     retired,
   };
 }
@@ -236,6 +243,8 @@ export interface HashAlignmentOptions {
   enabled: boolean;
   /** OUT: prior anchors the alignment retired — the session layer persists them as retirement markers. */
   retired?: Set<string>;
+  /** OUT: alignment-derived line identities, `null` for an unpaired line; present only when alignment ran. */
+  lineIds?: (number | null)[];
   /** Observed file version of an authoritative read; absent on edit and undo re-derivations. */
   statKey?: string;
   /** Split-compatible line count from the decode pass; warm windows compare it to the snapshot row. */
@@ -418,6 +427,7 @@ export async function lineHashes(
   /** Opt in to (and collect from) the checksum-miss lineage alignment; absent means fresh allocation. */
   alignment?: HashAlignmentOptions,
 ): Promise<string[]> {
+  if (alignment !== undefined) alignment.lineIds = undefined;
   await initHasher();
   if (!path) return lineHashesPure(content, reservedHashes);
   const seed = await fileAnchorSeed(path);
@@ -513,6 +523,9 @@ export async function lineHashes(
   if (aligned !== undefined && alignment?.retired !== undefined) {
     for (const hash of aligned.retired) alignment.retired.add(hash);
   }
+  if (aligned !== undefined && alignment !== undefined) {
+    alignment.lineIds = aligned.lineIds;
+  }
   const newHashes =
     aligned?.hashes ?? lineHashesPure(content, reservedHashes, retiredHashes.size, 0, seed);
   if (persist !== false && io) {
@@ -524,6 +537,7 @@ export async function lineHashes(
         newHashes,
         content,
         alignment?.statKey,
+        aligned?.lineIds,
       );
     } catch (e) {
       console.error("Failed to persist hash snapshot:", e);
