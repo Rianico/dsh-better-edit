@@ -1,0 +1,84 @@
+{
+  "meta": {
+    "capturedAt": "2026-12-31T15:38:24.163Z",
+    "hostname": "zhengs-MacBook-Pro.local",
+    "platform": "darwin",
+    "arch": "arm64",
+    "osRelease": "24.1.0",
+    "osVersion": "Darwin Kernel Version 24.1.0: Thu Oct 10 21:03:15 PDT 2024; root:xnu-11215.41.3~2/RELEASE_ARM64_T6000",
+    "node": "v26.14.0",
+    "pnpm": "12.10.0",
+    "commit": "baa4d4494a785258e6634c66fcf69ff9540c371f",
+    "command": "node benchmark/runtime.mjs --out benchmark/baselines/baa4d449-darwin-arm64-node26.json",
+    "iterations": 5,
+    "heapStoreVersion": 16
+  },
+  "scenarios": {
+    "warmRead": {
+      "lines": 1000,
+      "contentBytes": 34890,
+      "coldMs": 36.572,
+      "warmMsSamples": [18.659, 14.744, 17.758, 17.505, 13.58],
+      "warmMsMedian": 17.505,
+      "rssMiB": 57.7
+    },
+    "warmWindowRead": {
+      "lines": 20000,
+      "contentBytes": 688890,
+      "pageOffset": 10000,
+      "pageLimit": 200,
+      "coldMs": 82.914,
+      "warmMsSamples": [8.925, 16.295, 8.576, 8.337, 8.463],
+      "warmMsMedian": 8.576,
+      "rssMiB": 111.9
+    },
+    "largeEdit": {
+      "fileLines": 1200,
+      "replacedLines": 100,
+      "editMsSamples": [59.751, 39.564, 34.009, 31.669, 30.417],
+      "editMsMedian": 34.009,
+      "rssMiB": 142
+    },
+    "pairing": {
+      "lines": 20000,
+      "changedLines": 1,
+      "defaultMsSamples": [8.612, 5.332, 4.7, 4.127, 3.899],
+      "defaultMsMedian": 4.7,
+      "trimOffMsSamples": [34.014, 39.473, 25.93, 27.273, 29.774],
+      "trimOffMsMedian": 29.774,
+      "identical": true,
+      "rssMiB": 240
+    },
+    "hashing": {
+      "lines": 20000,
+      "contentBytes": 648890,
+      "pureMsSamples": [7.644, 5.266, 5.203, 5.478, 5.241],
+      "pureMsMedian": 5.266,
+      "lineHashesMs": 4.439,
+      "rssMiB": 247.4
+    },
+    "vacuum": {
+      "paths": 4,
+      "versionsPerPath": 14,
+      "snapshotsSeeded": 56,
+      "evicted": 16,
+      "ms": 0.689,
+      "totalBytesAfter": 128000,
+      "pinnedBytes": 0,
+      "pageBytesBefore": 380928,
+      "pageBytesAfter": 380928,
+      "fileBytesBefore": 560328,
+      "fileBytesAfter": 622128,
+      "rssMiB": 247.5
+    }
+  },
+  "store": {
+    "path": "/var/folders/xc/3kv3plm91bs8vnt31q4zyb7c0000gn/T/dsh-better-edit-runtime-bench-VfDkoJ/.dsh/plugins/dsh-better-edit/runtime/workspace-a030cd9f/hash-store-v16.sqlite",
+    "pageCount": 2846,
+    "pageSize": 4096,
+    "pageBytes": 11657216,
+    "mainBytes": 9900032,
+    "walBytes": 5623832,
+    "fileBytes": 15523864
+  }
+}

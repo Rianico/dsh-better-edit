@@ -753,7 +753,7 @@ Cursor UNCHANGED (`0b1934c`).
   - `#457` implemented in the 2026-12-31 follow-up (#418, ADR-0072, D-45): guarded SQLite handle/statement/iterator use-time quarantine, cached wrappers with lazy own-override bindings, and a precomputed contention budget whose fast path allocates nothing; `#425`/`#468` implemented in the 2026-12-31 #417 follow-up (outline chain-level row headers with memoized level names; ADR-0076, D-49): `OutlineChainLevel` chains, TypeScript/TSX type aliases and re-exports, Markdown heading outline routing, per-row `[L…]` headers, and WeakMap-memoized sanitized level names.
   - `#413` prompt pruning deferred: prompt-token budget, not runtime perf; needs its own prompt parity audit.
   - `#394` batch-insert subsumed by `#441`/T2.
-  - Baseline JSON (`benchmark/baselines/55711340-darwin-arm64-node26.json`) not refreshed for v16/`warmWindowRead`; follow-up after merge.
+  - Baseline JSON (`benchmark/baselines/55711340-darwin-arm64-node26.json`) not refreshed for v16/`warmWindowRead`; resolved by the 2026-12-31 #422 refresh (`benchmark/baselines/baa4d449-darwin-arm64-node26.json`; see Ticket #422 record).
 - **Docs:** divergence register schema row stays `HASH_STORE_VERSION = 16`; D-40–D-44 finalized (D-41/D-42 future-generation wording updated, D-43 = T3, D-44 = T4); ADR-0070 status finalized as Accepted/Implemented (v16 final, no v17 planned); ADR-0071 status confirmed Accepted/Implemented; `CHANGELOG.md` `[Unreleased]` gains one unattributed end-to-end perf summary bullet beside the attributed per-PR entries. No `src/` or `test/` behavior changes.
 - Cursor UNCHANGED (`0b1934c`).
 
@@ -795,6 +795,47 @@ Cursor UNCHANGED (`0b1934c`).
 - **Memoization:** `sanitizeHeaderName` streams code points and stops at 60 output code points; `outline-row-header.ts` caches sanitized names in `WeakMap<OutlineChainLevel, string>` keyed by reused level object identity (AST ancestor spread; Markdown stack `self`), so skipped-heavy titles are sanitized once per level with byte-identical output.
 - **Tests:** `test/core/outline-row-header.test.ts` (row-header grammar and sanitization), `test/tools/read-markdown-outline.test.ts` (heading scan, strict unclosed-frontmatter refusal vs tolerant `findMarkdownSection`, Markdown outline, provider routing, read-mode headers, sanitizer table, huge-title and skipped-heavy <1 s regressions), `test/tools/read-selection-note.test.ts` (tolerant unclosed-frontmatter note scan), plus updated/ported `test/tools/ast-provider-outline.test.ts` (`export type *` forms and import-attribute exclusion), `test/tools/ast-decorated-lines.test.ts` and `test/tools/read-outline.test.ts` coverage (8 focused files, 129 tests).
 - **Docs:** ADR-0076 filed; divergence D-49 added; triage rows `#425`/`#468` moved to IMPLEMENTED and the deferred note updated. No schema bump; cursor UNCHANGED (`0b1934c`).
+
+### Ticket #422 record 2026-12-31 — runtime benchmark baseline refresh for schema v16 and `warmWindowRead`
+
+- **Baseline:** `benchmark/baselines/baa4d449-darwin-arm64-node26.json` — machine-captured against `origin/main` HEAD `baa4d4494a785258e6634c66fcf69ff9540c371f` (schema v16) after `pnpm run build`; host `zhengs-MacBook-Pro.local` (macOS 15.1.1 / Darwin 24.1.0, arm64), Node v26.14.0, pnpm 12.10.0, default `BENCH_ITERATIONS` (5), command `node benchmark/runtime.mjs --out benchmark/baselines/baa4d449-darwin-arm64-node26.json`, captured `2026-12-31T15:38:24.163Z`. The JSON carries `meta.capturedAt`, `hostname`, `platform`, `arch`, `osRelease`, `osVersion`, `node`, `pnpm`, `commit`, `command`, `iterations`, `heapStoreVersion` (16), scenarios `warmRead`, `warmWindowRead`, `largeEdit`, `pairing`, `hashing`, `vacuum`, and `store` metrics. The `benchmark/runtime.mjs` change is benchmark-only `meta` collection; no `src/` change. The previous baseline `benchmark/baselines/55711340-darwin-arm64-node26.json` (v13) is retained as the pre-absorption reference.
+- **Reproducibility:** three consecutive default-iteration runs on this host (run 1 committed; runs 2-3 written to `/tmp`, not committed). Medians (run 1 / run 2 / run 3): `warmRead` 17.505 / 14.675 / 16.458 ms; `warmWindowRead` 8.576 / 8.649 / 9.621 ms; `largeEdit` 34.009 / 33.420 / 33.119 ms; `pairing` default 4.700 / 5.785 / 5.436 ms and trim-off 29.774 / 26.992 / 30.554 ms; `hashing` pure 5.266 / 5.384 / 5.385 ms and `lineHashesMs` 4.439 / 6.281 / 4.223 ms; `vacuum` 0.689 / 0.835 / 0.762 ms. Deterministic fields matched (`pairing.identical` true, 16 vacuum evictions, `totalBytesAfter` 128000, vacuum page/file bytes, line/content-byte counts); `store` page counts varied by 1-3 pages.
+- **Comparison vs previous committed baseline (`55711340`, v13 -> `baa4d449`, v16):**
+
+| Scenario         | Metric          | Previous (v13, `55711340`) | Fresh (v16, `baa4d449`) | Change             |
+| ---------------- | --------------- | -------------------------- | ----------------------- | ------------------ |
+| `warmRead`       | warmMsMedian    | 15.537                     | 17.505                  | +12.7%             |
+| `warmRead`       | coldMs          | 33.936                     | 36.572                  | +7.8%              |
+| `warmRead`       | rssMiB          | 56.8                       | 57.7                    | +1.6%              |
+| `warmWindowRead` | warmMsMedian    | — (no prior baseline)      | 8.576                   | new scenario       |
+| `warmWindowRead` | coldMs          | — (no prior baseline)      | 82.914                  | new scenario       |
+| `warmWindowRead` | rssMiB          | — (no prior baseline)      | 111.9                   | new scenario       |
+| `largeEdit`      | editMsMedian    | 52.401                     | 34.009                  | -35.1%             |
+| `largeEdit`      | rssMiB          | 89.1                       | 142.0                   | +59.4%             |
+| `pairing`        | defaultMsMedian | 30.503                     | 4.700                   | -84.6%             |
+| `pairing`        | trimOffMsMedian | 24.605                     | 29.774                  | +21.0%             |
+| `pairing`        | identical       | true                       | true                    | unchanged          |
+| `pairing`        | rssMiB          | 258.6                      | 240.0                   | -7.2%              |
+| `hashing`        | pureMsMedian    | 4.165                      | 5.266                   | +26.4% (n=5 noisy) |
+| `hashing`        | lineHashesMs    | 7.318                      | 4.439                   | -39.3%             |
+| `hashing`        | rssMiB          | 272.6                      | 247.4                   | -9.2%              |
+| `vacuum`         | ms              | 2.338                      | 0.689                   | -70.5%             |
+| `vacuum`         | evicted         | 16                         | 16                      | unchanged          |
+| `vacuum`         | totalBytesAfter | 416000                     | 128000                  | -69.2%             |
+| `vacuum`         | pageBytesBefore | 901120                     | 380928                  | -57.7%             |
+| `vacuum`         | pageBytesAfter  | 901120                     | 380928                  | -57.7%             |
+| `vacuum`         | fileBytesBefore | 1067088                    | 560328                  | -47.5%             |
+| `vacuum`         | fileBytesAfter  | 1322528                    | 622128                  | -53.0%             |
+| `vacuum`         | rssMiB          | 273.1                      | 247.5                   | -9.4%              |
+| `store`          | pageCount       | 2381                       | 2846                    | +19.5%             |
+| `store`          | pageSize        | 4096                       | 4096                    | unchanged          |
+| `store`          | pageBytes       | 9,752,576                  | 11,657,216              | +19.5%             |
+| `store`          | mainBytes       | 9,703,424                  | 9,900,032               | +2.0%              |
+| `store`          | walBytes        | 5,475,512                  | 5,623,832               | +2.7%              |
+| `store`          | fileBytes       | 15,178,936                 | 15,523,864              | +2.3%              |
+
+- **Methodology cautions:** the v13 -> v16 schema evolution confounds `store`, `vacuum`, and `largeEdit`/RSS rows (as in the T5 table); the previous baseline is same OS/arch/Node family but single-host and not a normalized benchmark farm. n=5 single-run medians are noisy (`warmRead` 17.505 ms in the committed run vs 14.675/16.458 in the repeats; one-shot `lineHashesMs` 4.439 vs 6.281/4.223; sub-ms `vacuum`), so treat small deltas as noise unless reproduced. `store.path` is a temp path and page counts varied by 1-3 pages. **`warmWindowRead` has no prior committed baseline** — the scenario was added by #414 and reshaped by #419, so `55711340` has no such key and no historical number was backfilled; `baa4d449` is the first committed reference (8.576 ms warm / 82.914 ms cold / 111.9 MiB RSS for 20k lines, page offset 10000 limit 200).
+- **Prior PR/ADR notes (historical, not baseline):** #419 recorded `warmWindowRead` 23.183 ms -> 8.532 ms (cold 77.846 -> 75.752 ms, RSS 168.4 -> 135.7 MiB); #420 recorded `largeEdit` 37.148 ms -> 32.280 ms (RSS 170.6 -> 169.3 MiB); #421 recorded `largeEdit` 33.581 ms -> 32.619 ms (RSS 154.2 -> 169.1 MiB, noisy) plus an ad-hoc checksum-miss alignment 34.640 ms -> 23.581 ms; the T5 final run recorded `warmWindowRead` 24.607 ms warm / 78.121 ms cold. These are different runs from distinct branches/implementers and are not deltas against `55711340`.
 
 ## Checkpoint history & targeted-port ledger (archived from `AGENTS.md`)
 

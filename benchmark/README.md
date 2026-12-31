@@ -172,9 +172,9 @@ tighter 1.5× retention bound per mode.
 warm served read, a warm paged window read of a 20k-line file (`warmWindowRead`, #463a), a
 100-line edit on a 1200-line file, pairing (one changed line in a 20k-line corpus, default vs
 `trim: false`), pure line hashing (20k lines), and a snapshot vacuum pass evicting 16 of 56 seeded
-versions. Each run isolates `HOME`/`DSH_HOME` under a temp directory and
-reports wall-clock samples/medians, process RSS, SQLite page bytes and store file bytes. It needs a
-prior build because it imports `lib/`:
+versions. Each run isolates `HOME`/`DSH_HOME` under a temp directory and reports wall-clock
+samples/medians, process RSS, SQLite page bytes and store file bytes. It needs a prior build
+because it imports `lib/`:
 
 ```sh
 pnpm run build
@@ -182,10 +182,55 @@ pnpm run benchmark:runtime [-- --out result.json]
 # BENCH_ITERATIONS=7 overrides the default 5 timed samples
 ```
 
-The baseline captured for the 2026-12-30 perf absorption (spec #402 / ticket #403) is
-`benchmark/baselines/55711340-darwin-arm64-node26.json`. **How it was captured:** `55711340` was
-extracted with `git archive 55711340` into a temp directory, this script was copied in, `pnpm run
+JSONs written by the current `runtime.mjs` carry capture provenance under `meta`: `capturedAt`
+(UTC ISO timestamp), `hostname`, `platform`, `arch`, `osRelease`, `osVersion`, `node`, `pnpm`,
+`commit` (`git rev-parse HEAD`), `command`, `iterations`, and `heapStoreVersion`. `iterations`
+records the resolved `BENCH_ITERATIONS` value (default 5), so env overrides appear there rather than
+in `command`. `pnpm` and `commit` are `null` when the command fails or cannot resolve (for example
+`git` outside a repo, or a Windows `pnpm.cmd` shim not executable without a shell). The retained
+v13 baseline `55711340` predates these fields and carries only `node`, `platform`, `arch`,
+`iterations`, and `heapStoreVersion`. The store `path` is a per-run temp path; compare the numeric
+store metrics, not the path.
+
+Baseline files are named
+`benchmark/baselines/<first-8-of-commit>-<platform>-<arch>-node<major>.json` and are captured by
+building `lib/` from the target commit and running `node benchmark/runtime.mjs --out` once on the
+capture host; numbers are never hand-edited. The committed JSON is normalized with the repo's
+`oxfmt` formatting, which may change only whitespace/array layout, never values.
+
+- **Current baseline (schema v16):** `benchmark/baselines/baa4d449-darwin-arm64-node26.json`,
+  captured 2026-12-31 on `zhengs-MacBook-Pro.local` (macOS 15.1.1, Darwin 24.1.0, arm64), Node
+  v26.14.0, pnpm 12.10.0, commit `baa4d4494a785258e6634c66fcf69ff9540c371f` (`origin/main`), with
+  `BENCH_ITERATIONS` unset (default 5) and command
+  `node benchmark/runtime.mjs --out benchmark/baselines/baa4d449-darwin-arm64-node26.json`. It
+  covers `warmRead`, `warmWindowRead`, `largeEdit`, `pairing`, `hashing`, `vacuum`, and `store`.
+  `lib/` was built from `baa4d449`; the only script difference from that commit is the added
+  `meta` fields (scenario bodies are unchanged).
+- **Previous baseline (schema v13):** `benchmark/baselines/55711340-darwin-arm64-node26.json`,
+  captured 2026-12-30 for the perf absorption (spec #402 / ticket #403); kept as the pre-absorption
+  reference. It predates the `warmWindowRead` scenario. **How it was captured:** `55711340` was
+  extracted with `git archive 55711340` into a temp directory, this script was copied in, `pnpm run
 build` built `lib/` from that commit's source, and `node benchmark/runtime.mjs --out ...` ran on
-macOS arm64 with Node 26.14.0 (the baseline commit has the same source as the T0 branch parent
-`355e7149`, which only adds `docs/absorption-plan.md`). Timings are single-host measurements; treat
-the JSON as a before/after reference for the same machine, not an absolute budget.
+  macOS arm64 with Node 26.14.0 (the baseline commit has the same source as the T0 branch parent
+  `355e7149`, which only adds `docs/absorption-plan.md`).
+
+**`warmWindowRead` gate semantics.** `55711340` has no `warmWindowRead` entry because the scenario
+was added later (#414, reshaped by #419), so there is no earlier committed baseline for that
+scenario and no retroactive baseline delta to claim. `baa4d449` is the first committed
+`warmWindowRead` reference; the 23.183 ms → 8.532 ms before/after in ADR-0073 and the T5 final-run
+24.607 ms are historical PR/ADR notes, not baseline comparisons. Future runs gate `warmWindowRead`
+against `baa4d449` on the same platform/arch/node family.
+
+The `baa4d449` JSON is the first of three consecutive runs on the capture host (same benchmark
+invocation, default iterations; only the `--out` path differed); the other two wrote to `/tmp` and
+were not committed. Medians across the three runs: `warmRead` 17.505 / 14.675 / 16.458 ms,
+`warmWindowRead` 8.576 / 8.649 / 9.621 ms,
+`largeEdit` 34.009 / 33.420 / 33.119 ms, `pairing` default 4.700 / 5.785 / 5.436 ms and trim-off
+29.774 / 26.992 / 30.554 ms, `hashing` pure 5.266 / 5.384 / 5.385 ms and `lineHashesMs`
+4.439 / 6.281 / 4.223 ms, `vacuum` 0.689 / 0.835 / 0.762 ms. Deterministic outputs matched across
+runs (`pairing.identical` true, 16 vacuum evictions, 128000 `totalBytesAfter`, vacuum page/file
+bytes, line and content-byte counts); `store` page counts varied by 1-3 pages. Single-sample
+medians on n=5 are noisy, especially `warmRead`, one-shot `lineHashesMs`, and sub-millisecond
+`vacuum`; treat small deltas as noise unless they reproduce across runs. Timings are single-host
+measurements; treat the JSON as a before/after reference for the same machine, not an absolute
+budget.
