@@ -6,7 +6,7 @@
 
 import { readFile } from "node:fs/promises";
 import type { Context } from "@deepseek-ai/cordis";
-import type { FileSystem, FsTarget } from "@deepseek-ai/dsh-fs";
+import type { FileSystem, FsTarget, FsWriteIntent, FsWriteOutcome } from "@deepseek-ai/dsh-fs";
 import type { ToolExecution } from "@deepseek-ai/dsh-tools";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 import { writeAtomic } from "./fs-write.js";
@@ -230,7 +230,62 @@ async function probePathKind(
   return info?.type;
 }
 
+/** Create-mode permission for new text files on dsh 0.4.1+, per the file-creation-mode upgrade guide. */
+const TEXT_CREATE_MODE = 0o644;
+
+/**
+ * The third argument of dsh 0.4.1's `FileSystem.writeText`: a required creation mode plus the
+ * optional legacy write guard in `expected`. The pinned 0.2.x dev types predate this shape, so the
+ * bridge types it structurally and adapts at the single `ctx.fs.writeText` call site.
+ */
+interface FsWriteOptionsArg {
+  readonly createMode: number;
+  readonly expected?: FsWriteIntent;
+}
+
+/** dsh 0.4.1 `FileSystem.writeText` shape with the required options argument. */
+type WriteTextWithOptions = (
+  this: FileSystem,
+  target: FsTarget,
+  content: string,
+  options: FsWriteOptionsArg,
+  signal?: AbortSignal,
+  sandboxPolicy?: SandboxExecutionPolicy,
+) => Promise<FsWriteOutcome>;
+
+/** Which `ctx.fs.writeText` contract this bridge has observed: pre-0.4.1 intent or 0.4.1 options. */
+type WriteContract = "legacy" | "options";
+
+/** True only for the dsh 0.4.1 host's createMode validation refusal, raised before any write. */
+function isWriteOptionsContractError(error: unknown): boolean {
+  return (
+    errCode(error) === "FS_INVALID_ARGUMENT" &&
+    error instanceof Error &&
+    error.message.includes("set createMode to an integer from 0o000 through 0o777")
+  );
+}
+
+function writeTextWithOptions(
+  fs: FileSystem,
+  target: FsTarget,
+  content: string,
+  options: FsWriteOptionsArg,
+  signal?: AbortSignal,
+  sandboxPolicy?: SandboxExecutionPolicy,
+): Promise<FsWriteOutcome> {
+  // SAFETY: the pinned dsh-fs 0.2.x types declare writeText's third argument as FsWriteIntent; dsh 0.4.1 accepts FsWriteOptions through this call.
+  return (fs.writeText as unknown as WriteTextWithOptions).call(
+    fs,
+    target,
+    content,
+    options,
+    signal,
+    sandboxPolicy,
+  );
+}
+
 export function ctxFsIO(fs: FileSystem, ctx: Context): FileIO {
+  let writeContract: WriteContract | undefined;
   return {
     async resolve(path, cwd, signal) {
       const target = await fs.resolve(path, {
@@ -332,13 +387,36 @@ export function ctxFsIO(fs: FileSystem, ctx: Context): FileIO {
         );
         const effectiveIntent =
           guard?.createIfAbsent === true ? ({ kind: "createIfAbsent" } as const) : intent;
-        const outcome = await fs.writeText(
-          target,
-          prep.textToWrite,
-          effectiveIntent,
-          signal,
-          sandboxPolicy,
-        );
+        const optionsForWrite: FsWriteOptionsArg =
+          effectiveIntent === undefined
+            ? { createMode: TEXT_CREATE_MODE }
+            : { createMode: TEXT_CREATE_MODE, expected: effectiveIntent };
+        const writeLegacy = () =>
+          fs.writeText(target, prep.textToWrite, effectiveIntent, signal, sandboxPolicy);
+        const writeWithOptions = () =>
+          writeTextWithOptions(
+            fs,
+            target,
+            prep.textToWrite,
+            optionsForWrite,
+            signal,
+            sandboxPolicy,
+          );
+        let outcome: FsWriteOutcome;
+        if (writeContract === "options") {
+          outcome = await writeWithOptions();
+        } else if (writeContract === "legacy") {
+          outcome = await writeLegacy();
+        } else {
+          try {
+            outcome = await writeLegacy();
+            writeContract = "legacy";
+          } catch (error) {
+            if (!isWriteOptionsContractError(error)) throw error;
+            writeContract = "options";
+            outcome = await writeWithOptions();
+          }
+        }
         ctx.emit("fs/observed", target, { kind: "present", version: outcome.version }, exec);
         if (prep.newState) {
           const written: FileEncodingState = {
