@@ -2204,6 +2204,9 @@ function makeDomainStore(
     statSnapshotRangeFor(path, statKey, startLine, endLine) {
       return lineageStore.statSnapshotRangeFor(path, statKey, startLine, endLine);
     },
+    adoptStatWindow(input) {
+      return lineageStore.adoptStatWindow(input);
+    },
     snapshotViewFor(path, snapshotHash) {
       return lineageStore.snapshotViewFor(path, snapshotHash);
     },

@@ -21,11 +21,13 @@ import { emitPluginNotice } from "../notice-channel.js";
 import { isExpiredActiveLease } from "../lease-expiry.js";
 import { SERVED_LEASE_REFRESH_INTERVAL_MS } from "../constants.js";
 import {
+  SNAPSHOT_LINEAGE_BYTES_PER_LINE,
   SNAPSHOT_LINEAGE_CHUNKED_MODE,
   anchorWordOf,
   bindCheckedSnapshotLineage,
   clearValidatedLineageChunkCache,
   decodeSnapshotLineage,
+  decodeSnapshotLineageRange,
   encodeCheckedSnapshotLineageColumns,
   makeLoadedSnapshotViewFromRow,
   persistLineageChunks,
@@ -99,6 +101,29 @@ export interface LeaseRow {
  * `bytes` carry packed 16-byte records for lines `[startLine, startLine + bytes.length / 16)`,
  * fetched from only the chunks overlapping that range for chunked rows.
  */
+export interface WindowAnchorRange {
+  readonly startLine: number;
+  readonly endLine: number;
+  readonly hashes: readonly string[];
+}
+
+export interface StatWindowContext {
+  readonly snapshotHash: string;
+  readonly statKey: string;
+  readonly lineCount: number;
+  readonly ranges: readonly WindowAnchorRange[];
+}
+
+export interface StatWindowAdoption {
+  readonly path: string;
+  readonly statKey: string;
+  readonly snapshotHash: string;
+  readonly lineCount: number;
+  readonly ranges: readonly WindowAnchorRange[];
+  readonly leases: CommitLeases;
+  readonly now?: number;
+}
+
 export interface SnapshotRange {
   readonly snapshotId: number;
   readonly snapshotHash: string;
@@ -130,6 +155,8 @@ export interface LineageStore {
     startLine: number,
     endLine: number,
   ): SnapshotRange | undefined;
+  /** Grant leases for a stat-matched window against the existing committed snapshot, without full anchor assembly. */
+  adoptStatWindow(input: StatWindowAdoption): boolean;
   /** Restored anchors plus their packed anchor words, for word-membership undo checks (#464c). */
   anchorWordsFor(
     path: string,
@@ -666,6 +693,80 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
     statSnapshotRangeFor(path, statKey, startLine, endLine) {
       const row = statSnapshotStmt.get(path, statKey, currentEpochLike) as SnapshotRow | undefined;
       return rangeFromRow(db, row, startLine, endLine);
+    },
+
+    adoptStatWindow(input) {
+      let adopted = false;
+      try {
+        withTransaction(db, () => {
+          const row = statSnapshotStmt.get(input.path, input.statKey, currentEpochLike) as
+            | SnapshotRow
+            | undefined;
+          if (
+            row === undefined ||
+            row.snapshot_hash !== input.snapshotHash ||
+            row.line_count !== input.lineCount
+          ) {
+            return;
+          }
+          const anchors: string[] = [];
+          const lineIds: number[] = [];
+          const canonHashes: number[] = [];
+          const seen = new Set<string>();
+          for (const range of input.ranges) {
+            const expected = range.endLine - range.startLine + 1;
+            if (
+              !Number.isSafeInteger(range.startLine) ||
+              !Number.isSafeInteger(range.endLine) ||
+              range.startLine < 1 ||
+              range.endLine < range.startLine ||
+              range.endLine > input.lineCount ||
+              range.hashes.length !== expected
+            ) {
+              return;
+            }
+            const snapshotRange = rangeFromRow(db, row, range.startLine, range.endLine);
+            if (
+              snapshotRange === undefined ||
+              snapshotRange.startLine !== range.startLine ||
+              snapshotRange.bytes.byteLength !== expected * SNAPSHOT_LINEAGE_BYTES_PER_LINE
+            ) {
+              return;
+            }
+            const records = decodeSnapshotLineageRange(snapshotRange.bytes, 1, expected);
+            if (records.length !== expected) return;
+            for (let index = 0; index < records.length; index++) {
+              const record = records[index]!;
+              const anchor = range.hashes[index]!;
+              if (record.anchor !== anchor || !HASH_RE.test(anchor) || seen.has(anchor)) {
+                return;
+              }
+              seen.add(anchor);
+              anchors.push(anchor);
+              lineIds.push(record.lineId);
+              canonHashes.push(record.canonHash);
+            }
+          }
+          const now = input.now ?? Date.now();
+          grantLeases(
+            input.snapshotHash,
+            input.path,
+            input.leases,
+            now,
+            anchors,
+            lineIds,
+            canonHashes,
+          );
+          if (input.leases.refreshRemaining === true) {
+            refreshRemainingLeases(input.snapshotHash, input.path, input.leases, now);
+          }
+          adopted = true;
+        });
+        return adopted;
+      } catch (error) {
+        clearValidatedLineageChunkCache(db);
+        throw error;
+      }
     },
 
     anchorWordsFor(path, snapshotHash) {

@@ -26,7 +26,7 @@ import { fmtServedRows, moreRowsHint, servedPositionsOf } from "./hashline/serve
 import type { ResolvedRange } from "./hashline/served-evidence.js";
 import { emitPluginNotice } from "./notice-channel.js";
 import { splitLines } from "./utils.js";
-import { snapshotHashFor } from "./snapshot-store/lineage-store.js";
+import { snapshotHashFor, type StatWindowContext } from "./snapshot-store/lineage-store.js";
 
 export { servedPositionsOf };
 
@@ -258,6 +258,8 @@ export interface ServeContext {
    * `null` or an empty list clears it; a list writes the 1-based gaps. A full read always clears.
    */
   outlineFolds?: readonly OutlineFoldRange[] | null;
+  /** Warm stat-window anchors; when present, leases are adopted against the existing snapshot. */
+  statWindow?: StatWindowContext;
   /** Observed file version of the authoritative read; the serve snapshot stamps it. */
   statKey?: string;
   /**
@@ -322,11 +324,28 @@ function grantServeLeases(
   statKey?: string,
   leaseRows?: readonly ServedEntry[],
   refreshRemaining?: boolean,
+  statWindow?: StatWindowContext,
 ): void {
-  if (content === undefined || hashes === undefined) return;
-  if (splitLines(content).length !== hashes.length) return;
   // SAFETY: loadServedStore returns the makeDomainStore object, which implements
   const internal = store as unknown as InternalHashStore;
+  if (statWindow !== undefined) {
+    const adopted = internal.adoptStatWindow({
+      path,
+      statKey: statWindow.statKey,
+      snapshotHash: statWindow.snapshotHash,
+      lineCount: statWindow.lineCount,
+      ranges: statWindow.ranges,
+      leases: {
+        sessionKey,
+        rows: leaseRows ?? rows,
+        ...(refreshRemaining === true ? { refreshRemaining: true } : {}),
+      },
+    });
+    if (!adopted) throw new Error(`stat-window lease adoption failed for ${path}`);
+    return;
+  }
+  if (content === undefined || hashes === undefined) return;
+  if (splitLines(content).length !== hashes.length) return;
   internal.commitSnapshot({
     path,
     content,
@@ -394,7 +413,9 @@ export async function recordServed(
     const store = await loadServedStore();
     const isFullRead = full?.fullRead === true;
     if (isFullRead && full !== undefined) warnOnNonDenseFullReadMirror(path, rows, full);
-    const snapshotHash = full?.content === undefined ? undefined : snapshotHashFor(full.content);
+    const snapshotHash =
+      full?.statWindow?.snapshotHash ??
+      (full?.content === undefined ? undefined : snapshotHashFor(full.content));
     withStore(() => {
       writeOutlineFolds(store, sessionKey, path, full);
       const mirrorState = store.getServedMirrorState(sessionKey, path);
@@ -449,6 +470,7 @@ export async function recordServed(
           full?.statKey,
           full?.leaseRows,
           full?.refreshRemaining,
+          full?.statWindow,
         );
       }
     });

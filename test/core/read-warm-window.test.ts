@@ -191,7 +191,17 @@ describe("stat-hit warm window reads (#463a)", () => {
       for (const request of pageRequests) {
         const cold = await readView(localIO(), "warm-window.txt", cwd, request);
         const warm = await readView(localIO(), "warm-window.txt", cwd, request);
-        expect(warm.hashes, JSON.stringify(request)).toEqual(expected);
+        const startLine = request.offset ?? 1;
+        const endLine = Math.min(
+          request.limit === undefined ? 80 : startLine - 1 + request.limit,
+          80,
+        );
+        expect(warm.hashes, JSON.stringify(request)).toEqual(
+          expected.slice(startLine - 1, endLine),
+        );
+        expect(warm.statWindow?.ranges, JSON.stringify(request)).toEqual([
+          { startLine, endLine, hashes: expected.slice(startLine - 1, endLine) },
+        ]);
         expect(warm.text, JSON.stringify(request)).toBe(cold.text);
         expect(warm.served, JSON.stringify(request)).toEqual(cold.served);
         expect(warm.shown, JSON.stringify(request)).toEqual(cold.shown);
@@ -205,7 +215,11 @@ describe("stat-hit warm window reads (#463a)", () => {
           { offset: 40, limit: 2 },
         ],
       });
-      expect(windowed.hashes).toEqual(expected);
+      expect(windowed.hashes).toEqual([...expected.slice(9, 12), ...expected.slice(39, 41)]);
+      expect(windowed.statWindow?.ranges.map((range) => [range.startLine, range.endLine])).toEqual([
+        [10, 12],
+        [40, 41],
+      ]);
       expect(windowed.served).toHaveLength(5);
     });
   });
@@ -328,7 +342,7 @@ describe("stat-hit warm window reads (#463a)", () => {
         offset: 15,
         limit: 11,
       });
-      expect(page.hashes).toEqual(await seededHashes(content, path));
+      expect(page.hashes).toEqual((await seededHashes(content, path)).slice(14, 25));
       expect(page.text).toContain("canon line 15");
     });
   });
@@ -349,7 +363,7 @@ describe("stat-hit warm window reads (#463a)", () => {
       const first = await readView(localIO(), "warm-bom.txt", cwd, {});
       expect(first.lineCount).toBe(12);
       const page = await readView(localIO(), "warm-bom.txt", cwd, { offset: 3, limit: 2 });
-      expect(page.hashes).toEqual(await seededHashes(bom.slice(1), path));
+      expect(page.hashes).toEqual((await seededHashes(bom.slice(1), path)).slice(2, 4));
       expect(page.text).toContain("bom 3");
       expect(page.text).not.toContain("bom 5");
     });

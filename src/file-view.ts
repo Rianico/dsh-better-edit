@@ -24,6 +24,7 @@ import { resolveTarget } from "./paths.js";
 import type { FileIO } from "./fs-bridge.js";
 import type { ServedRow } from "./hashline/anchor-pipeline.js";
 import type { HashStore } from "./hash-store.js";
+import type { StatWindowContext, WindowAnchorRange } from "./snapshot-store/lineage-store.js";
 import {
   selectionRangeNote,
   type SelectionNoteFailure,
@@ -54,15 +55,33 @@ export interface TruncationResult {
   maxBytes: number;
 }
 
-function warmWindowFor(
-  requested: { startLine: number; endLine: number } | undefined,
+function normalizeWarmRanges(
+  requested: readonly { startLine: number; endLine: number }[] | undefined,
   lineCount: number,
-): { startLine: number; endLine: number } | undefined {
-  if (requested === undefined || lineCount === 0) return undefined;
-  const startLine = requested.startLine;
-  const endLine = Math.min(requested.endLine, lineCount);
-  if (!Number.isSafeInteger(startLine) || startLine < 1 || endLine < startLine) return undefined;
-  return { startLine, endLine };
+): { startLine: number; endLine: number }[] | undefined {
+  if (requested === undefined || requested.length === 0 || lineCount === 0) return undefined;
+  const intervals: { startLine: number; endLine: number }[] = [];
+  for (const range of requested) {
+    if (!Number.isSafeInteger(range.startLine) || !Number.isSafeInteger(range.endLine)) {
+      return undefined;
+    }
+    if (range.startLine < 1) return undefined;
+    if (range.startLine > lineCount) continue;
+    if (range.endLine < range.startLine) return undefined;
+    intervals.push({ startLine: range.startLine, endLine: Math.min(range.endLine, lineCount) });
+  }
+  if (intervals.length === 0) return undefined;
+  intervals.sort((left, right) => left.startLine - right.startLine);
+  const merged: { startLine: number; endLine: number }[] = [];
+  for (const interval of intervals) {
+    const last = merged.at(-1);
+    if (last !== undefined && interval.startLine <= last.endLine + 1) {
+      last.endLine = Math.max(last.endLine, interval.endLine);
+    } else {
+      merged.push({ ...interval });
+    }
+  }
+  return merged;
 }
 
 function splitLinesForCounting(content: string): string[] {
@@ -172,6 +191,10 @@ export interface NormFile {
   /** Visible-line count of `normalized` (0 for an empty file); split-compatible via `decodeTextPassCounts`. */
   lineCount: number;
   fileHashes: string[];
+  /** Window-scoped anchors when a stat-hit page/window read validated chunk ranges without full assembly. */
+  windowAnchors?: readonly WindowAnchorRange[];
+  /** Snapshot identity the warm range anchors were validated against. */
+  statSnapshotHash?: string;
   /**
    * Anchors the checksum-miss alignment retired on this load — lines the latest committed lineage
    * held and this content does not. Absent when the alignment did not run or retired nothing; the
@@ -231,6 +254,13 @@ export async function normFromText(input: {
   statKey?: string;
   /** Requested page window for the stat-hit read; resolved against the decoded line count here. */
   warmWindow?: { startLine: number; endLine: number };
+  /** Requested page/window ranges for the stat-hit read; resolved against the decoded line count here. */
+  warmWindows?: readonly { startLine: number; endLine: number }[];
+  /** Resolve window ranges after decode, for anchor windows that need the lease source. */
+  resolveWarmWindows?: (
+    normalized: string,
+    lineCount: number,
+  ) => Promise<readonly { startLine: number; endLine: number }[] | undefined>;
   /** Verbatim reads: no anchor allocation, no reservation, no retirement (hashless end to end). */
   hashless?: boolean;
 }): Promise<NormFile> {
@@ -243,7 +273,12 @@ export async function normFromText(input: {
   if (input.maxLines !== undefined && lineCount > input.maxLines) {
     throw new Error(eLargeFileMsg(displayPath, lineCount, input.maxLines, input.largeFileContext));
   }
-  const warmWindow = warmWindowFor(input.warmWindow, lineCount);
+  const warmRanges = normalizeWarmRanges(
+    input.resolveWarmWindows !== undefined
+      ? await input.resolveWarmWindows(normalized, lineCount)
+      : (input.warmWindows ?? (input.warmWindow === undefined ? undefined : [input.warmWindow])),
+    lineCount,
+  );
   const canWarmStatWindow =
     bom === "" &&
     endingCounts.crlf === 0 &&
@@ -258,6 +293,7 @@ export async function normFromText(input: {
         .join("\n");
   const previous = mirrorHolds ? input.previous : undefined;
   const alignedRetired = new Set<string>();
+  const windowOutput: { ranges?: WindowAnchorRange[]; snapshotHash?: string } = {};
   const fileHashes =
     input.hashless === true
       ? []
@@ -275,7 +311,7 @@ export async function normFromText(input: {
                 retired: alignedRetired,
                 ...(input.statKey === undefined ? {} : { statKey: input.statKey }),
                 lineCount: splitLineCount,
-                ...(warmWindow === undefined ? {} : { warmWindow }),
+                ...(warmRanges === undefined ? {} : { warmWindows: warmRanges, windowOutput }),
                 canWarmStatWindow,
               }
             : undefined,
@@ -288,6 +324,10 @@ export async function normFromText(input: {
     endingCounts,
     lineCount,
     fileHashes,
+    ...(windowOutput.ranges === undefined ? {} : { windowAnchors: windowOutput.ranges }),
+    ...(windowOutput.snapshotHash === undefined
+      ? {}
+      : { statSnapshotHash: windowOutput.snapshotHash }),
     ...(alignedRetired.size > 0 ? { retiredHashes: [...alignedRetired] } : {}),
     hadUtf8DecodeErrors: input.hadUtf8DecodeErrors === true,
   };
@@ -930,7 +970,7 @@ async function buildWindowedPreview(params: {
   /** Anchor-miss warnings, rendered as one leading block in request order. */
   warnings: readonly string[];
   allLines: string[];
-  allHashes: string[];
+  hashesForRange: (startLine: number, endLine: number) => string[];
   totalLines: number;
   /** The full single-read line cap, shared with every section's intrinsic oversized check. */
   maxLineBytes: number;
@@ -948,7 +988,7 @@ async function buildWindowedPreview(params: {
   note?: string;
   noteFailure?: SelectionNoteFailure;
 }> {
-  const { windows, warnings, allLines, allHashes, totalLines, maxLineBytes, maxTruncLines } =
+  const { windows, warnings, allLines, hashesForRange, totalLines, maxLineBytes, maxTruncLines } =
     params;
   const blocks: string[] = warnings.length > 0 ? [warnings.join("\n\n")] : [];
   const sections: string[] = [];
@@ -974,7 +1014,7 @@ async function buildWindowedPreview(params: {
     }
     const header = windowHeader(plan.startLine, plan.endLine, totalLines);
     const selected = allLines.slice(plan.startLine - 1, plan.endLine);
-    const selectedHashes = allHashes.slice(plan.startLine - 1, plan.endLine);
+    const selectedHashes = hashesForRange(plan.startLine, plan.endLine);
     if (remainingBytes <= 0 || remainingLines <= 0) {
       sections.push(
         `${header}\n[Read budget exhausted; this section is not shown. Re-read it on its own.]`,
@@ -1149,6 +1189,26 @@ async function buildOutlinePage(
   };
 }
 
+function slicePrecomputedHashes(
+  hashRanges: readonly WindowAnchorRange[] | undefined,
+  hashes: readonly string[] | undefined,
+  startLine: number,
+  endLine: number,
+): string[] | undefined {
+  if (hashRanges !== undefined) {
+    const out: string[] = [];
+    for (const range of hashRanges) {
+      const from = Math.max(startLine, range.startLine);
+      const to = Math.min(endLine, range.endLine);
+      if (from > to) continue;
+      const offset = from - range.startLine;
+      out.push(...range.hashes.slice(offset, offset + (to - from + 1)));
+    }
+    return out;
+  }
+  return hashes === undefined ? undefined : hashes.slice(startLine - 1, endLine);
+}
+
 export async function fmtReadPreview(
   text: string,
   options: {
@@ -1165,6 +1225,8 @@ export async function fmtReadPreview(
     verbatim?: boolean;
     /** Precomputed visible-line total of `text`; skips the preview's own full line split. */
     lineCount?: number;
+    /** Window-scoped anchors for a warm stat read; slices replace complete `precomputedHashes`. */
+    hashRanges?: readonly WindowAnchorRange[];
   },
   precomputedHashes?: string[],
   path?: string,
@@ -1230,14 +1292,19 @@ export async function fmtReadPreview(
   }
   if (plan?.windows) {
     const allLines = visLines(text);
-    const allHashes =
-      precomputedHashes ??
-      (verbatim ? [] : await (path ? lineHashes(text, path) : lineHashes(text)));
+    const hashRanges = options.hashRanges;
+    const fullHashes =
+      hashRanges !== undefined
+        ? undefined
+        : (precomputedHashes ??
+          (verbatim ? [] : await (path ? lineHashes(text, path) : lineHashes(text))));
+    const hashesForRange = (startLine: number, endLine: number): string[] =>
+      slicePrecomputedHashes(hashRanges, fullHashes, startLine, endLine) ?? [];
     return buildWindowedPreview({
       windows: plan.windows,
       warnings: leading,
       allLines,
-      allHashes,
+      hashesForRange,
       totalLines,
       maxLineBytes,
       maxTruncLines,
@@ -1256,9 +1323,13 @@ export async function fmtReadPreview(
   const limit = normPosInt(options.limit, "limit");
   const endIdx = limit ? Math.min(startLine - 1 + limit, totalLines) : totalLines;
   const selected = sliceVisLines(text, startLine - 1, endIdx);
+  const hashRanges = options.hashRanges;
   const allHashes =
-    precomputedHashes ?? (verbatim ? [] : await (path ? lineHashes(text, path) : lineHashes(text)));
-  const selectedHashes = allHashes.slice(startLine - 1, endIdx);
+    hashRanges !== undefined
+      ? undefined
+      : (precomputedHashes ??
+        (verbatim ? [] : await (path ? lineHashes(text, path) : lineHashes(text))));
+  const selectedHashes = slicePrecomputedHashes(hashRanges, allHashes, startLine, endIdx) ?? [];
   const formatted = fmtLines(selectedHashes, selected, verbatim);
   const maxBytes = maxLineBytes;
   const rowSizes = selected.map((line, index) => ({
@@ -1311,7 +1382,13 @@ export async function fmtReadPreview(
 
 export interface FileView {
   text: string;
+  /**
+   * Anchors this read resolved: all lines for full/cold reads, or the requested window ranges only
+   * when `statWindow` is present (warm stat-hit chunk-range output).
+   */
   hashes: string[];
+  /** Present when `hashes` were validated from chunk range bytes against an existing stat snapshot. */
+  statWindow?: StatWindowContext;
   served: ServedRow[];
   /** The rows the page rendered, post-cap and position-sorted — the card source for both modes. */
   shown: ShownRow[];
@@ -1421,10 +1498,48 @@ export async function readView(
     ? undefined
     : (opts.statKey ?? (await observedStatKey(io, absolutePath, signal)));
   const rawText = await io.readText(absolutePath, signal, opts.encoding);
-  const warmWindow = warmWindowRequestFor(opts, modeName, verbatim);
+  const baseLeaseSource = opts.leaseSource;
+  let cachedLeaseNormalized: string | undefined;
+  let cachedLeasePromise: Promise<LeaseSpanSource | undefined> | undefined;
+  const leaseSource: LeaseSpanSourceFactory | undefined =
+    baseLeaseSource === undefined
+      ? undefined
+      : (targetPath, normalized) => {
+          if (cachedLeasePromise === undefined || cachedLeaseNormalized !== normalized) {
+            cachedLeaseNormalized = normalized;
+            cachedLeasePromise = baseLeaseSource(targetPath, normalized);
+          }
+          return cachedLeasePromise;
+        };
+  const resolveWarmWindows =
+    modeName === "outline" || verbatim
+      ? undefined
+      : async (
+          normalized: string,
+          lineCount: number,
+        ): Promise<readonly { startLine: number; endLine: number }[] | undefined> => {
+          const requested = admitWindows(opts.windows);
+          if (hasRequestedWindows(requested)) {
+            const plan = await resolveWindows(requested, {
+              normalized,
+              totalLines: lineCount,
+              path: absolutePath,
+              leaseSource,
+            });
+            if (plan.omittedAll || plan.windows === undefined) return undefined;
+            return plan.windows.map((window) => ({
+              startLine: window.offset,
+              endLine: Math.min(window.offset - 1 + window.limit, lineCount),
+            }));
+          }
+          const single = warmWindowRequestFor(opts, modeName, verbatim);
+          return single === undefined ? undefined : [single];
+        };
   const {
     normalized,
     fileHashes,
+    windowAnchors,
+    statSnapshotHash,
     retiredHashes,
     hadUtf8DecodeErrors,
     bom,
@@ -1443,7 +1558,7 @@ export async function readView(
     alignOnMiss: true,
     previous: opts.previous,
     ...(statKey === undefined ? {} : { statKey }),
-    ...(warmWindow === undefined ? {} : { warmWindow }),
+    ...(resolveWarmWindows === undefined ? {} : { resolveWarmWindows }),
     hashless: verbatim,
   });
   const outline =
@@ -1456,9 +1571,10 @@ export async function readView(
       offset: opts.offset,
       limit: opts.limit,
       windows: opts.windows,
-      leaseSource: opts.leaseSource,
+      leaseSource,
       verbatim,
       lineCount,
+      ...(windowAnchors === undefined ? {} : { hashRanges: windowAnchors }),
       ...(note === undefined ? {} : { note }),
       ...(outline === undefined ? {} : { outline }),
     },
@@ -1472,9 +1588,14 @@ export async function readView(
     opts.limit === undefined &&
     !hasRequestedWindows(admitted) &&
     !r.truncation?.truncated;
+  const statWindow =
+    windowAnchors === undefined || statSnapshotHash === undefined || statKey === undefined
+      ? undefined
+      : { snapshotHash: statSnapshotHash, statKey, lineCount, ranges: windowAnchors };
   return {
     text: r.text,
     hashes: fileHashes,
+    ...(statWindow === undefined ? {} : { statWindow }),
     served: r.served,
     shown: r.shown,
     absolutePath,
