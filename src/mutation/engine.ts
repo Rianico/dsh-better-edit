@@ -32,8 +32,9 @@ import {
 import type { OutlineFoldRange } from "../outline-folds.js";
 import { applyEdit, resEdit, type HEdit, type NEdit } from "../hashline/anchor-pipeline.js";
 import type { LeaseSpanSource } from "../hashline/served-evidence.js";
-import { lineHashes } from "../hashline/hash.js";
+import { lineHashes, snapshotIOFor } from "../hashline/hash.js";
 import {
+  contentChecksum,
   isPromotableAnchorSpaceExhaustion,
   MAX_HASH_LINES,
   SERVED_MAX_LINES,
@@ -989,7 +990,6 @@ export async function runFileEdits(
   let unionEndLine = -Infinity;
   let unionStartHash = "";
   let unionEndHash = "";
-  let lastApplied: { content: string; hashes: string[]; removedHashes: Set<string> } | undefined;
   const newlyRetired = new Set<string>(loadRetiredHashes ?? []);
   const rejectionRecord = {
     sessionKey: opts.sessionKey,
@@ -1162,6 +1162,7 @@ export async function runFileEdits(
         absolutePath,
         displayPath: item.file,
         signal: opts.signal,
+        sessionKey: opts.sessionKey,
         warnings,
         countHashes: originalHashes,
         persist: false,
@@ -1253,11 +1254,6 @@ export async function runFileEdits(
     }
     totalAddedLines += applied.totalAddedLines;
     totalRemovedLines += applied.totalRemovedLines;
-    lastApplied = {
-      content: currentContent,
-      hashes: currentHashes,
-      removedHashes,
-    };
     currentContent = applied.result;
     if (currentIds !== undefined) {
       currentIds = spliceWorkingBufferIds(
@@ -1280,45 +1276,21 @@ export async function runFileEdits(
   }
 
   const result = currentContent;
-  let resultHashes = currentHashes;
-  if (appliedCount > 0 && lastApplied) {
-    try {
-      resultHashes = await lineHashes(
-        result,
-        absolutePath,
-        {
-          content: lastApplied.content,
-          hashes: lastApplied.hashes,
-          removedHashes: lastApplied.removedHashes,
-        },
-        undefined,
-        opts.dryRun !== true,
-        reservedHashes,
-        perSessionRetired,
-      );
-    } catch (e: unknown) {
-      if (!isPromotableAnchorSpaceExhaustion(e)) throw e;
-      resultHashes = await retryLineHashesWithPromotion(
-        opts.sessionKey,
-        absolutePath,
-        perSessionRetired,
-        served,
-        warnings,
-        (recomputed, emptyRetired) =>
-          lineHashes(
-            result,
-            absolutePath,
-            {
-              content: lastApplied.content,
-              hashes: lastApplied.hashes,
-              removedHashes: lastApplied.removedHashes,
-            },
-            undefined,
-            opts.dryRun !== true,
-            recomputed,
-            emptyRetired,
-          ),
-      );
+  const resultHashes = currentHashes;
+  if (appliedCount > 0 && opts.dryRun !== true) {
+    const io = snapshotIOFor(undefined);
+    if (io) {
+      try {
+        await io.upsert(
+          absolutePath,
+          contentChecksum(result),
+          splitLines(result).length,
+          resultHashes,
+          result,
+        );
+      } catch (e) {
+        console.error("Failed to persist hash snapshot:", e);
+      }
     }
   }
 
