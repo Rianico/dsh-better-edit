@@ -11,7 +11,7 @@
 import { abortIf } from "./utils.js";
 import { readView } from "./file-view.js";
 import { canon } from "./hashline/hash-assign.js";
-import { splitLines } from "./utils.js";
+import { sliceVisLines, splitLines } from "./utils.js";
 import { getAutoGuessFooter } from "./fs-bridge.js";
 import { MAX_HASH_LINES, isPromotableAnchorSpaceExhaustion } from "./hashline/hash-assign.js";
 import { formatReadWarning } from "./domain-errors.js";
@@ -229,26 +229,28 @@ export async function readAndServe(
     modeName === "outline" ? outlineFoldRangesOf(view.served.map((row) => row.position + 1)) : null;
   let servedLanded = true;
   if (view.served.length > 0 || outlineFolds !== null) {
-    const canons = splitLines(view.normalized).map((l) => canon(l));
     const fullCanons: (string | null)[] = [];
-    for (let i = 0; i < view.hashes.length; i++) {
-      fullCanons.push(canons[i] ?? null);
+    if (view.statWindow !== undefined) {
+      for (const range of view.statWindow.ranges) {
+        const lines = sliceVisLines(view.normalized, range.startLine - 1, range.endLine);
+        for (const line of lines) fullCanons.push(canon(line));
+      }
+    } else {
+      const canons = splitLines(view.normalized).map((l) => canon(l));
+      for (let i = 0; i < view.hashes.length; i++) {
+        fullCanons.push(canons[i] ?? null);
+      }
     }
-    servedLanded = await recordServed(
-      sessionKey,
-      view.absolutePath,
-      view.served,
-      view.hashes.length,
-      {
-        hashes: view.hashes,
-        canons: fullCanons,
-        content: view.normalized,
-        fullRead: view.fullRead,
-        outlineFolds,
-        ...(view.retiredHashes === undefined ? {} : { retiredHashes: view.retiredHashes }),
-        ...(view.statKey === undefined ? {} : { statKey: view.statKey }),
-      },
-    );
+    servedLanded = await recordServed(sessionKey, view.absolutePath, view.served, view.lineCount, {
+      hashes: view.hashes,
+      canons: fullCanons,
+      ...(view.statWindow === undefined ? { content: view.normalized } : {}),
+      fullRead: view.fullRead,
+      outlineFolds,
+      ...(view.retiredHashes === undefined ? {} : { retiredHashes: view.retiredHashes }),
+      ...(view.statKey === undefined ? {} : { statKey: view.statKey }),
+      ...(view.statWindow === undefined ? {} : { statWindow: view.statWindow }),
+    });
   }
   if (view.fullRead && !verbatim) await clearDriftReported(sessionKey, view.absolutePath);
   const autoFooter = getAutoGuessFooter(view.absolutePath) ?? "";

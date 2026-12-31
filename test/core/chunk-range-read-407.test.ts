@@ -197,9 +197,9 @@ describe("warm stat window range validation (#407)", () => {
     await withTempFile("range-warm-ok.txt", CONTENT, async ({ path }) => {
       const { io, rangeCalls, statSnapshotCalls } = ioWithRange({ range: rangeFor(1, 2) });
       const hashes = await adopt(io, path);
-      expect(hashes).toEqual(ANCHORS);
+      expect(hashes).toEqual(ANCHORS.slice(0, 2));
       expect(rangeCalls).toEqual([[1, 2]]);
-      expect(statSnapshotCalls()).toBe(1);
+      expect(statSnapshotCalls()).toBe(0);
     });
   });
 
@@ -283,7 +283,7 @@ describe("warm stat window range validation (#407)", () => {
               warmWindow: { startLine: 1, endLine: 10 },
             },
           );
-          expect(result).toEqual(hashes);
+          expect(result).toEqual(hashes.slice(0, 10));
           expect(rangeCalls).toEqual([[1, 10]]);
           expect(rangeFetches).toEqual([SNAPSHOT_LINEAGE_CHUNK_BYTES]);
         } finally {
