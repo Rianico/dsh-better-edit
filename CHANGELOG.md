@@ -13,7 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
-* **read,outline:** render compact chain-level row headers before each anchored outline row — outline symbols carry visibility, decorated spans, shared enclosing chain levels and TypeScript/TSX `type`/`re-export` rows, Markdown headings route through the outline seam, and each chain-level sanitized name is memoized per reused level object with byte-identical output; banner wording, anchors, leases, fold gate and selection note are unchanged. (ADR-0076)
+* **read,outline:** render compact chain-level row headers before each anchored outline row — outline symbols carry visibility, decorated spans, shared enclosing chain levels and TypeScript/TSX `type`/`re-export` rows, Markdown headings route through the outline seam, and each chain-level sanitized name is memoized per reused level object with byte-identical output; banner wording, anchors, leases, fold gate and selection note are unchanged. (ADR-0076) (#429)
 
 ## [1.10.2] - 2026-12-31
 
