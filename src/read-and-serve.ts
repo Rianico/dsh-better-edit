@@ -248,6 +248,7 @@ export async function readAndServe(
       fullRead: view.fullRead,
       outlineFolds,
       ...(view.retiredHashes === undefined ? {} : { retiredHashes: view.retiredHashes }),
+      ...(view.lineIds === undefined ? {} : { lineIds: view.lineIds }),
       ...(view.statKey === undefined ? {} : { statKey: view.statKey }),
       ...(view.statWindow === undefined ? {} : { statWindow: view.statWindow }),
     });

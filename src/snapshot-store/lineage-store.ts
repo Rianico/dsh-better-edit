@@ -64,6 +64,12 @@ export interface CommitSnapshotInput {
   content: string;
   /** Anchors, parallel to splitLines(content). */
   hashes: string[];
+  /**
+   * Alignment-derived identities for `content`, parallel to `splitLines(content)` with `null`
+   * for an unpaired line. Valid evidence skips the second pairing; absent or malformed evidence
+   * falls back to authoritative pairing.
+   */
+  lineIds?: readonly (number | null)[];
   leases?: CommitLeases;
   /** Observed file-version identity; stamped only by authoritative reads (ADR-0043). */
   statKey?: string;
@@ -292,6 +298,18 @@ function pairLineIds(
     if (prevLine === undefined) return null;
     return prevById.get(prevLine) ?? null;
   });
+}
+
+function alignedLineIdsFor(
+  lineIds: readonly (number | null)[] | undefined,
+  lineCount: number,
+): readonly (number | null)[] | undefined {
+  if (lineIds === undefined || lineIds.length !== lineCount) return undefined;
+  for (const lineId of lineIds) {
+    if (lineId === null) continue;
+    if (!Number.isSafeInteger(lineId) || lineId < 0 || lineId > 0xffffffff) return undefined;
+  }
+  return lineIds;
 }
 
 function resolvedSnapshotRowBytes(db: DatabaseSync, row: SnapshotRow): Uint8Array | null {
@@ -608,8 +626,8 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
             const canonU32 = new Uint32Array(lines.length);
             const rawU32 = new Uint32Array(lines.length);
             fillLineDigests(lines, canonU32, rawU32);
-            const prev = latestEntries(input.path);
-            const inherited = pairLineIds(prev, canonU32, rawU32);
+            const supplied = alignedLineIdsFor(input.lineIds, lines.length);
+            const inherited = supplied ?? pairLineIds(latestEntries(input.path), canonU32, rawU32);
             const counter = getCounterStmt.get(input.path) as CounterRow | undefined;
             let fresh = counter === undefined ? 1 : counter.next_id;
             const freshCount = inherited.filter((id) => id === null).length;

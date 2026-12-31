@@ -253,6 +253,8 @@ export interface ServeContext {
    * can never hand one out. Independent of `fullRead`: a partial page still proves the deletion.
    */
   retiredHashes?: Iterable<string>;
+  /** Inherited line identities from the checksum-miss alignment, `null` for an unpaired line. */
+  lineIds?: readonly (number | null)[];
   /**
    * The outline fold record this serve owns. `undefined` leaves the column untouched;
    * `null` or an empty list clears it; a list writes the 1-based gaps. A full read always clears.
@@ -325,6 +327,7 @@ function grantServeLeases(
   leaseRows?: readonly ServedEntry[],
   refreshRemaining?: boolean,
   statWindow?: StatWindowContext,
+  lineIds?: readonly (number | null)[],
 ): void {
   // SAFETY: loadServedStore returns the makeDomainStore object, which implements
   const internal = store as unknown as InternalHashStore;
@@ -356,6 +359,7 @@ function grantServeLeases(
       ...(refreshRemaining === true ? { refreshRemaining: true } : {}),
     },
     ...(statKey === undefined ? {} : { statKey }),
+    ...(lineIds === undefined ? {} : { lineIds }),
   });
 }
 
@@ -471,6 +475,7 @@ export async function recordServed(
           full?.leaseRows,
           full?.refreshRemaining,
           full?.statWindow,
+          full?.lineIds,
         );
       }
     });
