@@ -17,7 +17,7 @@ All notable changes to this project will be documented in this file.
 
 ### Miscellaneous Chores
 
-* **bench:** refresh the runtime benchmark baseline for schema v16 — capture `benchmark/baselines/baa4d449-darwin-arm64-node26.json` with host, commit and command metadata and the `warmWindowRead` scenario, document methodology, gate semantics and reproducibility in `benchmark/README.md`, and record the comparison against the previous v13 baseline in `docs/absorption-plan.md`.
+* **bench:** refresh the runtime benchmark baseline for schema v16 — capture `benchmark/baselines/baa4d449-darwin-arm64-node26.json` with host, commit and command metadata and the `warmWindowRead` scenario, document methodology, gate semantics and reproducibility in `benchmark/README.md`, and record the comparison against the previous v13 baseline in `docs/absorption-plan.md`. (#430)
 
 ## [1.10.2] - 2026-12-31
 
