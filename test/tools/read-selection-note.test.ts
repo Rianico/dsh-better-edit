@@ -459,6 +459,13 @@ describe("selection-range note: line-scan providers", () => {
     });
   });
 
+  it("keeps the tolerant scan for unclosed leading frontmatter", async () => {
+    await withTempFile("unclosed.md", "---\n# Real\ntail\n", async ({ cwd }) => {
+      const { text } = await reader()(cwd, { path: "unclosed.md", offset: 2, limit: 1 });
+      expect(noteLines(text)[0]).toBe('◤ in section "Real" · span 2-3');
+    });
+  });
+
   it("names a paragraph's extent without inventing a name", async () => {
     await withTempFile("note.txt", "one\ntwo\n\nthree\nfour\n", async ({ cwd }) => {
       const oneLine = await reader()(cwd, { path: "note.txt", offset: 1, limit: 1 });

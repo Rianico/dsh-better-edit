@@ -1,11 +1,5 @@
 /**
  * Fence-aware ATX heading sections for Markdown reads.
- *
- * Deliberately hand-written: a Markdown dependency would add a parser for one boundary shape. The
- * scan is conservative — an unclosed fence or any Setext heading refuses the whole file, so the
- * read stays exact instead of guessing a section boundary. Setext detection is file-wide and may
- * also refuse a list item or blockquote followed by `---`; that is safer than guessing. A leading
- * YAML `---` frontmatter block is skipped so its closing delimiter is not read as a Setext underline.
  * @module dsh-better-edit/selection-note/markdown-section
  */
 
@@ -20,10 +14,15 @@ interface MarkdownSection {
   readonly title: string;
 }
 
-interface Heading {
+/** One ATX heading in 1-indexed visible-line terms, with its section end. */
+export interface MarkdownHeading {
+  /** 1-indexed heading line. */
   readonly line: number;
   readonly level: number;
+  /** Heading text, or `(untitled)` for an empty ATX heading. */
   readonly title: string;
+  /** 1-indexed last line before the next equal-or-higher heading, or EOF. */
+  readonly endLine: number;
 }
 
 interface Fence {
@@ -31,16 +30,49 @@ interface Fence {
   readonly length: number;
 }
 
-const ATX = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/;
 const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
+/**
+ * Parse one ATX heading line with index scanning (CommonMark: 0-3 leading spaces, 1-6 `#`,
+ * then end-of-line or space/tab before the title). Hand-scanned instead of a regex so a crafted
+ * huge-whitespace line stays linear; closing-hash cleanup mirrors the trailing-hash rule.
+ */
 function atxHeading(line: string): { level: number; title: string } | null {
-  const match = ATX.exec(line);
-  if (match === null) return null;
-  const title = (match[2] ?? "").replace(/[ \t]+#+[ \t]*$/, "").trim();
-  return { level: match[1]!.length, title: title === "" ? "(untitled)" : title };
+  let index = 0;
+  while (line[index] === " ") index++;
+  if (index > 3) return null;
+  const levelStart = index;
+  while (line[index] === "#") index++;
+  const level = index - levelStart;
+  if (level < 1 || level > 6) return null;
+  if (index === line.length) return { level, title: "(untitled)" };
+  if (line[index] !== " " && line[index] !== "\t") return null;
+  while (line[index] === " " || line[index] === "\t") index++;
+  const titleStart = index;
+  let titleEnd = line.length;
+  while (titleEnd > titleStart && (line[titleEnd - 1] === " " || line[titleEnd - 1] === "\t")) {
+    titleEnd--;
+  }
+  let hashStart = titleEnd;
+  while (hashStart > titleStart && line[hashStart - 1] === "#") hashStart--;
+  if (
+    hashStart < titleEnd &&
+    hashStart > titleStart &&
+    (line[hashStart - 1] === " " || line[hashStart - 1] === "\t")
+  ) {
+    let closingStart = hashStart;
+    while (
+      closingStart > titleStart &&
+      (line[closingStart - 1] === " " || line[closingStart - 1] === "\t")
+    ) {
+      closingStart--;
+    }
+    titleEnd = closingStart;
+  }
+  const title = line.slice(titleStart, titleEnd).trim();
+  return { level, title: title === "" ? "(untitled)" : title };
 }
 
 function fenceOpen(line: string): Fence | null {
@@ -70,26 +102,31 @@ function hasSetextHeading(lines: readonly string[], index: number): boolean {
 }
 
 /**
- * The deepest ATX section containing the requested 1-indexed window, or null when the file has no
- * usable section (no heading, Setext heading, unclosed fence, pre-heading probe, or a request that
- * spans sections).
+ * Every ATX heading outside fences and leading YAML frontmatter, in line order, or null when the
+ * strict outline scan refuses the file (a Setext heading anywhere, an unclosed fence, or unclosed
+ * leading frontmatter). A file with no ATX heading scans to an empty list. Each heading carries its
+ * section end: the last line before the next equal-or-higher heading, or EOF.
  */
-export function findMarkdownSection(
-  text: string,
-  requestedStart: number,
-  requestedEnd: number,
-): MarkdownSection | null {
+export function listMarkdownHeadings(text: string): readonly MarkdownHeading[] | null {
   const lines = splitVisibleLines(text);
-  if (requestedStart < 1 || requestedEnd < requestedStart || requestedEnd > lines.length)
-    return null;
+  return scanMarkdownHeadings(lines, true);
+}
 
+function scanMarkdownHeadings(
+  lines: readonly string[],
+  strictFrontmatter: boolean,
+): readonly MarkdownHeading[] | null {
   let scanStart = 0;
   if (lines[0]?.trim() === "---") {
     const close = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
-    if (close > 0) scanStart = close + 1;
+    if (close > 0) {
+      scanStart = close + 1;
+    } else if (strictFrontmatter) {
+      return null;
+    }
   }
 
-  const headings: Heading[] = [];
+  const found: Array<{ line: number; level: number; title: string }> = [];
   let fence: Fence | null = null;
   for (let index = scanStart; index < lines.length; index++) {
     const line = lines[index]!;
@@ -104,21 +141,42 @@ export function findMarkdownSection(
     }
     if (hasSetextHeading(lines, index)) return null;
     const heading = atxHeading(line);
-    if (heading !== null) headings.push({ line: index, ...heading });
+    if (heading !== null) found.push({ line: index + 1, ...heading });
   }
-  if (fence !== null || headings.length === 0) return null;
+  if (fence !== null) return null;
 
-  let best: MarkdownSection | null = null;
-  for (let index = 0; index < headings.length; index++) {
-    const heading = headings[index]!;
-    let end = lines.length;
-    for (let next = index + 1; next < headings.length; next++) {
-      if (headings[next]!.level <= heading.level) {
-        end = headings[next]!.line;
+  return found.map((heading, index) => {
+    let endLine = lines.length;
+    for (let next = index + 1; next < found.length; next++) {
+      if (found[next]!.level <= heading.level) {
+        endLine = found[next]!.line - 1;
         break;
       }
     }
-    const section = { start: heading.line + 1, end, title: heading.title };
+    return { ...heading, endLine };
+  });
+}
+
+/**
+ * The deepest ATX section containing the requested 1-indexed window, or null when the file has no
+ * usable section (no heading, Setext heading, unclosed fence, pre-heading probe, or a request that
+ * spans sections). A leading `---` with no closing delimiter scans from line 1, preserving the
+ * selection-range note's pre-outline tolerance; the outline heading lister refuses that file.
+ */
+export function findMarkdownSection(
+  text: string,
+  requestedStart: number,
+  requestedEnd: number,
+): MarkdownSection | null {
+  const lines = splitVisibleLines(text);
+  if (requestedStart < 1 || requestedEnd < requestedStart || requestedEnd > lines.length)
+    return null;
+  const headings = scanMarkdownHeadings(lines, false);
+  if (headings === null || headings.length === 0) return null;
+
+  let best: MarkdownSection | null = null;
+  for (const heading of headings) {
+    const section = { start: heading.line, end: heading.endLine, title: heading.title };
     if (section.start > requestedStart || section.end < requestedEnd) continue;
     if (
       best === null ||

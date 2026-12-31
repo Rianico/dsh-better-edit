@@ -19,8 +19,8 @@ export type ReadSpanProviderOptions = AstSpanProviderOptions;
 
 /**
  * The composed provider plus the optional outline/prefetch seams. `outline` stays off the shared
- * `SpanProvider` contract: only the grammar provider can answer it, and the prose providers keep
- * compiling unchanged.
+ * `SpanProvider` contract: the grammar and Markdown providers answer it, and the remaining prose
+ * providers keep compiling unchanged.
  */
 export interface OutlineCapableProvider extends SpanProvider {
   outline(file: string): Promise<readonly OutlineSymbol[]>;
@@ -42,7 +42,7 @@ export function providerSourceFor(file: string): SpanSource | undefined {
 }
 
 /** The optional outline seam: one declaration answer per path, when a provider carries one. */
-export type OutlineSeam = (file: string) => Promise<readonly { line: number }[]>;
+export type OutlineSeam = (file: string) => Promise<readonly OutlineSymbol[]>;
 
 /** The composed provider's outline answer, or undefined when this provider has no such seam. */
 export function outlineSeamOf(provider: SpanProvider | undefined): OutlineSeam | undefined {
@@ -73,7 +73,7 @@ export function createReadSpanProvider(
       return ast.enclosingChain(file, window);
     },
     outline(file) {
-      return ast.outline(file);
+      return isMarkdownPath(file) ? markdown.outline(file) : ast.outline(file);
     },
   };
 }
