@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.10.2] - 2026-12-31
+
 ### Bug Fixes
 
 * **fs:** write through dsh 0.4.1's required `FsWriteOptions` (`createMode: 0o644` with the legacy intent in `expected`), retrying the write once only on the host's createMode refusal so pre-0.4.1 hosts keep their bare-intent write guards. (#412)
