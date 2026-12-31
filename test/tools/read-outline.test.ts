@@ -11,6 +11,7 @@ import { loadServed } from "../../src/session-view.js";
 import { _resetConfigCache } from "../../src/store-config.js";
 import { withWorkspace } from "../../src/workspace-context.js";
 import type { SpanProvider } from "../../src/selection-note/provider-contract.js";
+import type { OutlineSymbol } from "../../src/selection-note/ast-provider.js";
 import { makeExec, makeTestSandbox, withTempBytes, withTempFile } from "../support/fixtures.js";
 
 beforeAll(async () => {
@@ -33,12 +34,42 @@ export function create(): number {
 }
 `;
 
-const SYMBOLS = [
-  { name: "VERSION", kind: "constant" as const, line: 1 },
-  { name: "helper", kind: "function" as const, line: 2 },
-  { name: "Rectangle", kind: "class" as const, line: 5 },
-  { name: "area", kind: "method" as const, line: 6 },
-  { name: "create", kind: "function" as const, line: 10 },
+function outlineLevel(
+  name: string,
+  kind: OutlineSymbol["kind"],
+  startLine: number,
+  endLine: number,
+  exported = false,
+) {
+  return { name, kind, startLine, endLine, exported };
+}
+
+function outlineRow(
+  name: string,
+  kind: OutlineSymbol["kind"],
+  line: number,
+  endLine = line,
+  exported = false,
+  enclosing?: ReturnType<typeof outlineLevel>,
+): OutlineSymbol {
+  const self = outlineLevel(name, kind, line, endLine, exported);
+  return {
+    name,
+    kind,
+    line,
+    startLine: line,
+    endLine,
+    exported,
+    chain: enclosing === undefined ? [self] : [enclosing, self],
+  };
+}
+
+const SYMBOLS: readonly OutlineSymbol[] = [
+  outlineRow("VERSION", "constant", 1),
+  outlineRow("helper", "function", 2, 4),
+  outlineRow("Rectangle", "class", 5, 9, true),
+  outlineRow("area", "method", 6, 8, false, outlineLevel("Rectangle", "class", 5, 9, true)),
+  outlineRow("create", "function", 10, 12, true),
 ];
 
 type OutlineFake = SpanProvider & {
@@ -102,6 +133,13 @@ describe("outline mode: admission and rows", () => {
         "  area(): number {",
         "export function create(): number {",
       ]);
+      expect(text.split("\n").filter((line) => line.startsWith("[L"))).toEqual([
+        "[L1 · constant VERSION]",
+        "[L2 · function helper (2-4)]",
+        "[L5 · export class Rectangle (5-9)]",
+        "[L6 · export class Rectangle > method area (6-8)]",
+        "[L10 · export function create (10-12)]",
+      ]);
       expect(rowsOf(text)).not.toContain("  return VERSION;");
       expect(text).not.toMatch(/^[A-Za-z0-9]{4}│\}/m);
       const hashes = hashesOf(text);
@@ -139,11 +177,82 @@ describe("outline mode: admission and rows", () => {
     await withTempFile("sample.ts", SAMPLE, async ({ cwd }) => {
       const { text } = await reader({
         spanProvider: makeProvider({
-          symbols: [{ line: 5 }, { line: 5 }, { line: 10 }],
+          symbols: [
+            outlineRow("Rectangle", "class", 5, 9, true),
+            outlineRow(
+              "T",
+              "typeParameter",
+              5,
+              5,
+              false,
+              outlineLevel("Rectangle", "class", 5, 9, true),
+            ),
+            outlineRow("create", "function", 10, 12, true),
+          ],
         }),
       })(cwd, { path: "sample.ts", mode: "outline" });
       expect(rowsOf(text)).toHaveLength(2);
       expect(text).toContain("3 symbols in 12 lines");
+      expect(
+        text.split("\n").filter((line) => line.startsWith("[L5 · export class Rectangle")),
+      ).toHaveLength(1);
+    });
+  });
+
+  it("renders a row header for a single-symbol outline", async () => {
+    await withTempFile("sample.ts", SAMPLE, async ({ cwd }) => {
+      const { text } = await reader({
+        spanProvider: makeProvider({ symbols: [outlineRow("VERSION", "constant", 1)] }),
+      })(cwd, { path: "sample.ts", mode: "outline" });
+      expect(text).toContain("[L1 · constant VERSION]\n");
+      expect(rowsOf(text)).toHaveLength(1);
+    });
+  });
+
+  it("renders symbol-driven headers for re-exports, type aliases, visibility, and chains", async () => {
+    const source = [
+      "export {",
+      "  alpha,",
+      "  beta,",
+      '} from "./dep.js";',
+      "type RangeBox = { from: number; to: number };",
+      "export type PublicBox = RangeBox;",
+      "type ToolDef = {",
+      "  cancelArmedPreview(): void;",
+      "};",
+      "export function buildToolDef() {",
+      "  return { async execute() {} };",
+      "}",
+      "",
+    ].join("\n");
+    const symbols: readonly OutlineSymbol[] = [
+      outlineRow("", "re-export", 1, 4, true),
+      outlineRow("RangeBox", "typeAlias", 5),
+      outlineRow("PublicBox", "typeAlias", 6, 6, true),
+      outlineRow("ToolDef", "typeAlias", 7, 9),
+      outlineRow(
+        "cancelArmedPreview",
+        "method",
+        8,
+        8,
+        false,
+        outlineLevel("ToolDef", "typeAlias", 7, 9),
+      ),
+      outlineRow("buildToolDef", "function", 10, 12, true),
+    ];
+    await withTempFile("chain.ts", source, async ({ cwd }) => {
+      const { text } = await reader({ spanProvider: makeProvider({ symbols }) })(cwd, {
+        path: "chain.ts",
+        mode: "outline",
+      });
+      expect(text.split("\n").filter((line) => line.startsWith("[L"))).toEqual([
+        "[L1 · export re-export (1-4)]",
+        "[L5 · type RangeBox]",
+        "[L6 · export type PublicBox]",
+        "[L7 · type ToolDef (7-9)]",
+        "[L8 · type ToolDef > method cancelArmedPreview]",
+        "[L10 · export function buildToolDef (10-12)]",
+      ]);
     });
   });
 });

@@ -33,6 +33,8 @@ import {
 } from "./selection-note/selection-range-note.js";
 import type { OffsetWindow, SpanProvider } from "./selection-note/provider-contract.js";
 import { outlineSeamOf } from "./selection-note/read-provider.js";
+import { formatOutlineRowHeader } from "./selection-note/outline-row-header.js";
+import type { OutlineSymbol } from "./selection-note/ast-provider.js";
 import { outlineFoldRangesOf } from "./outline-folds.js";
 
 export { RAW_RETAIN_MAX_BYTES };
@@ -1080,6 +1082,8 @@ export const NO_SYMBOLS_FOUND = "[No symbols found.]";
 export interface OutlineRequest {
   /** Sorted, deduped 1-indexed declaration lines; one single-line window per line. */
   readonly lines: readonly number[];
+  /** Row header per declaration line (`[L<n> · ...]`), rendered before its anchored row. */
+  readonly headers: ReadonlyMap<number, string>;
   /** Symbols the provider answered (a line shared by two symbols still counts twice). */
   readonly symbolCount: number;
   /** True when the caller named windows, offset or limit and the mode overrode them. */
@@ -1105,7 +1109,7 @@ async function outlineRequestFor(
   const ignoredCallerWindows =
     namedCallerWindows(opts.windows) || opts.offset !== undefined || opts.limit !== undefined;
   const seam = outlineSeamOf(provider);
-  let symbols: readonly { line: number }[] = [];
+  let symbols: readonly OutlineSymbol[] = [];
   if (seam !== undefined) {
     try {
       symbols = await seam(file);
@@ -1113,12 +1117,25 @@ async function outlineRequestFor(
       symbols = [];
     }
   }
-  const lines = [
-    ...new Set(
-      symbols.map((symbol) => symbol.line).filter((line) => Number.isInteger(line) && line >= 1),
-    ),
-  ].sort((left, right) => left - right);
-  return { lines, symbolCount: symbols.length, ignoredCallerWindows, label };
+  const lines = new Set<number>();
+  const headers = new Map<number, string>();
+  const seenLines = new Set<number>();
+  for (const symbol of symbols) {
+    if (!Number.isInteger(symbol.line) || symbol.line < 1) continue;
+    lines.add(symbol.line);
+    if (seenLines.has(symbol.line)) continue;
+    seenLines.add(symbol.line);
+    if (typeof symbol.kind === "string") {
+      headers.set(symbol.line, formatOutlineRowHeader(symbol));
+    }
+  }
+  return {
+    lines: [...lines].sort((left, right) => left - right),
+    headers,
+    symbolCount: symbols.length,
+    ignoredCallerWindows,
+    label,
+  };
 }
 
 /** The one leading outline line; it replaces every per-row `=== Lines a-b of N ===` tick. */
@@ -1172,15 +1189,19 @@ async function buildOutlinePage(
   const shownRows = truncation.firstLineExceedsLimit ? 0 : truncation.outputLines;
   const served: ServedRow[] = [];
   const shown: ShownRow[] = [];
+  const rendered: string[] = [];
   for (let index = 0; index < shownRows; index++) {
     const line = lines[index]!;
     shown.push({ position: line - 1, text: rows[index]! });
+    const header = outline.headers.get(line);
+    if (header !== undefined) rendered.push(header);
+    rendered.push(rows[index]!);
     if (!oversized.has(line)) served.push({ position: line - 1, hash: allHashes[line - 1]! });
   }
 
   const foldedRegions = outlineFoldRangesOf(served.map((row) => row.position + 1)).length;
   const banner = outlineBanner(outline, totalLines, foldedRegions);
-  const page = [banner, ...rows.slice(0, shownRows)];
+  const page = [banner, ...rendered];
   if (truncation.truncated) {
     page.push(
       `[Outline truncated at the read budget: ${shownRows} of ${lines.length} declaration lines shown. Use mode "served" with offset/limit to read more.]`,
