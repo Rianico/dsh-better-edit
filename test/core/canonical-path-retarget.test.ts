@@ -38,8 +38,8 @@ const CONTENT_A = "const alpha = 1;\nconst beta = 2;\nconst gamma = 3;\n";
 const CONTENT_B = "const delta = 1;\nconst epsilon = 2;\nconst zeta = 3;\n";
 const EDITED_A = "const alpha = 9;\nconst beta = 2;\nconst gamma = 3;\n";
 
-// Ref: docs/adr/0069-memoize-the-canonical-path-with-dev-ino-validation.md — warm edit = 1 io.resolve + 4 fileSnap + 3 lineHashes + 1 writeAtomic resolveTarget = 9 lstats on the canonical file.
-const WARM_EDIT_LSTAT_CALLS = 9;
+// Ref: docs/adr/0069-memoize-the-canonical-path-with-dev-ino-validation.md — warm edit = 1 io.resolve + 4 fileSnap + 2 lineHashes (the reused finalize no longer re-threads the seed) + 1 writeAtomic resolveTarget = 8 lstats on the canonical file.
+const WARM_EDIT_LSTAT_CALLS = 8;
 
 beforeAll(async () => {
   await initHasher();
