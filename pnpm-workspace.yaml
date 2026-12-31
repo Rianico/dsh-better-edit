@@ -44,6 +44,16 @@ overrides:
   # compiles attacker-controlled template options; force the patched line.
   # Removal condition: drop once commitlint resolves >=1.53.1 in the lockfile.
   "es-toolkit@<1.53.1": "1.53.1"
+  # GHSA-2xrw-5p2q-h55j: js-yaml <4.3.3 (via semantic-release/commitlint
+  # > cosmiconfig) allows uncontrolled resource consumption; force the
+  # patched line. Removal condition: drop once cosmiconfig resolves
+  # js-yaml >=4.3.3 in the lockfile.
+  "js-yaml@<4.3.3": "4.3.3"
+  # GHSA-rfgr-cjwv-66j6: semver <7.8.6 (via commitlint/vitest/
+  # semantic-release) has a ReDoS in range parsing; force the patched line.
+  # Removal condition: drop once the dependency tree resolves
+  # semver >=7.8.6 in the lockfile.
+  "semver@<7.8.6": "7.8.6"
 
 auditConfig:
   # GHSA-vfj7-8cjw-p6xm: braces <=3.0.3 (via semantic-release > micromatch) has
