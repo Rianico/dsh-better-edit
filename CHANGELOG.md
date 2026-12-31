@@ -15,6 +15,10 @@ All notable changes to this project will be documented in this file.
 
 * **read,outline:** render compact chain-level row headers before each anchored outline row — outline symbols carry visibility, decorated spans, shared enclosing chain levels and TypeScript/TSX `type`/`re-export` rows, Markdown headings route through the outline seam, and each chain-level sanitized name is memoized per reused level object with byte-identical output; banner wording, anchors, leases, fold gate and selection note are unchanged. (ADR-0076) (#429)
 
+### Miscellaneous Chores
+
+* **bench:** refresh the runtime benchmark baseline for schema v16 — capture `benchmark/baselines/baa4d449-darwin-arm64-node26.json` with host, commit and command metadata and the `warmWindowRead` scenario, document methodology, gate semantics and reproducibility in `benchmark/README.md`, and record the comparison against the previous v13 baseline in `docs/absorption-plan.md`.
+
 ## [1.10.2] - 2026-12-31
 
 ### Bug Fixes

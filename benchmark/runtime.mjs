@@ -1,8 +1,9 @@
 // Runtime performance baseline for the hashline read/edit/store paths.
 // Run after `pnpm run build`: `node benchmark/runtime.mjs [--out result.json]`.
+import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { hostname, release, tmpdir, version } from "node:os";
+import { join, relative } from "node:path";
 import { statSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { buildReadTool } from "../lib/tool-read.js";
@@ -20,6 +21,22 @@ import { encodeSnapshotLineageColumns } from "../lib/snapshot-lineage.js";
 const iterations = Number(process.env.BENCH_ITERATIONS ?? 5);
 const outArgIndex = process.argv.indexOf("--out");
 const outPath = outArgIndex >= 0 ? process.argv[outArgIndex + 1] : undefined;
+const scriptPath = process.argv[1] ?? "benchmark/runtime.mjs";
+const scriptArg = relative(process.cwd(), scriptPath) || scriptPath;
+const command = ["node", scriptArg, ...process.argv.slice(2)]
+  .map((token) => (/[\s"'\\]/.test(token) ? JSON.stringify(token) : token))
+  .join(" ");
+
+function commandOutput(binary, args) {
+  try {
+    return execFileSync(binary, args, {
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
 
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
@@ -107,9 +124,16 @@ const runEdit = (params) => editTool.execute(params, exec);
 
 const results = {
   meta: {
-    node: process.version,
+    capturedAt: new Date().toISOString(),
+    hostname: hostname(),
     platform: process.platform,
     arch: process.arch,
+    osRelease: release(),
+    osVersion: version(),
+    node: process.version,
+    pnpm: commandOutput("pnpm", ["--version"]),
+    commit: commandOutput("git", ["rev-parse", "HEAD"]),
+    command,
     iterations,
     heapStoreVersion: HASH_STORE_VERSION,
   },
