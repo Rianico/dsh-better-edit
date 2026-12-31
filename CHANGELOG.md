@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 ### Bug Fixes
 
 * **fs:** write through dsh 0.4.1's required `FsWriteOptions` (`createMode: 0o644` with the legacy intent in `expected`), retrying the write once only on the host's createMode refusal so pre-0.4.1 hosts keep their bare-intent write guards. (#412)
+* **commitlint:** disable `footer-max-line-length` so squashed PR bodies whose `Token:`-prefixed evidence lines (e.g. `Before:`/`After:`) are parsed as trailers by conventional-commits-parser no longer fail the release preflight; header length, type, subject, and footer-leading-blank rules stay enforced. (#427)
 
 ### Performance Improvements
 
