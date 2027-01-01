@@ -506,6 +506,15 @@ function applyStoreMaxAgeAliases(
   const source = sources.find((candidate) => parsed[candidate.yamlKey] !== undefined);
   if (source === undefined) return;
   const rawValue = parsed[source.yamlKey]!;
+  if (source.primary) {
+    const value = decl.parseFs(rawValue);
+    if (value === undefined) {
+      if (decl.fsInvalidNotice !== undefined) emitPluginNotice(decl.fsInvalidNotice(rawValue));
+    } else {
+      out[key] = value;
+    }
+    return;
+  }
   const n = Number(rawValue);
   const max =
     source.unit === "days" ? Math.floor(Number.MAX_SAFE_INTEGER / 86400) : Number.MAX_SAFE_INTEGER;
@@ -522,11 +531,7 @@ function applyStoreMaxAgeAliases(
     );
   } else {
     out[key] = n;
-    if (!source.primary) {
-      emitPluginNotice(
-        `dsh-better-edit: ${source.yamlKey} is deprecated — use storeMaxAgeS instead`,
-      );
-    }
+    emitPluginNotice(`dsh-better-edit: ${source.yamlKey} is deprecated — use storeMaxAgeS instead`);
   }
 }
 
