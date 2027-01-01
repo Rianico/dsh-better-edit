@@ -2,18 +2,25 @@ name: Changelog Check
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   push:
     branches: [main]
 permissions:
   contents: read
 concurrency:
   group: changelog-check-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   check:
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' || github.event.pull_request.draft == false
+    # `ready_for_review` is explicit: the stamp push fires `synchronize` last
+    # and that run reads a stale `draft: true` payload, so a bare
+    # `draft == false` guard would skip the floor on the landed head.
+    if: >-
+      github.event_name == 'push'
+      || (github.event_name == 'pull_request'
+          && (github.event.action == 'ready_for_review'
+              || github.event.pull_request.draft == false))
     permissions:
       contents: read
       pull-requests: write
@@ -44,20 +51,99 @@ jobs:
             exit $?
           fi
           waiver=$(printf '%s\n' "$PR_BODY" \
-            | sed -n 's/^[[:space:]]*[Ll]edger-[Ww]aiver:[[:space:]]*//p' \
+            | sed -n 's/^[[:space:]]*[Ll][Ee][Dd][Gg][Ee][Rr]-[Ww][Aa][Ii][Vv][Ee][Rr]:[[:space:]]*//p' \
             | head -n 1)
-          landing=$(printf '%s\n' "$PR_BODY" \
-            | sed -n 's/^[[:space:]]*Landing:[[:space:]]*\([a-z]*\).*/\1/p' \
-            | head -n 1)
+          if ! landing=$(python - <<'PYEOF'
+          import os
+          import re
+          import sys
+
+          body = os.environ.get("PR_BODY", "")
+          masked = re.sub(
+              r"<!--.*?(?:-->|\Z)",
+              lambda m: "\n" * m.group(0).count("\n"),
+              body,
+              flags=re.DOTALL,
+          )
+          lines = masked.splitlines()
+          fence_re = re.compile(r"^[ \t]*(`{3,}|~{3,})")
+          quoted = [False] * len(lines)
+          i = 0
+          while i < len(lines):
+              opener = fence_re.match(lines[i])
+              if opener is not None:
+                  char = opener.group(1)[0]
+                  closer = i + 1
+                  while closer < len(lines):
+                      end = fence_re.match(lines[closer])
+                      if end is not None and end.group(1)[0] == char:
+                          break
+                      closer += 1
+                  if closer < len(lines):
+                      for k in range(i, closer + 1):
+                          quoted[k] = True
+                      i = closer + 1
+                      continue
+              i += 1
+          landing_re = re.compile(
+              r"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*)?Landing\*{0,2}[ \t]*:"
+              r"[ \t]*\*{0,2}[ \t]*\*{0,2}([A-Za-z][A-Za-z0-9_-]*)?"
+              r"[ \t]*\*{0,2}[ \t]*[.,;]?[ \t]*$",
+              re.IGNORECASE,
+          )
+          directive_re = re.compile(
+              r"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*)?(Landing|Ledger-Waiver)"
+              r"\*{0,2}[ \t]*:",
+              re.IGNORECASE,
+          )
+          values = []
+          malformed = []
+          for index, line in enumerate(lines):
+              if quoted[index]:
+                  continue
+              match = landing_re.match(line)
+              if match:
+                  raw = match.group(1) or ""
+                  values.append(raw.strip("*_`.,").casefold())
+                  continue
+              opener2 = directive_re.match(line)
+              label = opener2.group(1).casefold() if opener2 else ""
+              if label == "landing":
+                  rest = line[opener2.end():].strip().strip("*").strip()
+                  malformed.append(rest or "(missing)")
+          if malformed:
+              print(
+                  f"invalid Landing: {malformed[0]}"
+                  " (expected squash or merge)",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          if not values:
+              print("squash")
+              sys.exit(0)
+          invalid = [v for v in values if v not in ("squash", "merge")]
+          if invalid or len(set(values)) > 1:
+              bad = invalid[0] if invalid else values[0]
+              print(
+                  f"invalid Landing: {bad or '(missing)'}"
+                  " (expected squash or merge)",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          print(values[0])
+          PYEOF
+          ); then
+            echo "invalid Landing declaration in PR body" \
+              "(expected squash or merge)" >&2
+            exit 1
+          fi
           args=(--pr "$PR_NUMBER")
           if [ -n "$waiver" ]; then
             echo "waiver: $waiver"
             args+=(--waiver "$waiver")
           fi
-          if [ -n "$landing" ]; then
-            echo "landing: $landing"
-            args+=(--landing "$landing")
-          fi
+          echo "landing: $landing"
+          args+=(--landing "$landing")
           if [ -n "$PR_TITLE" ]; then
             args+=(--squash-title "$PR_TITLE")
           fi
@@ -67,15 +153,22 @@ jobs:
         # v9.0.0
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
+          # MARKER is the dedupe key: the posted body carries it and the probe
+          # reads it, so the two can never name different strings.
           script: |
+            const MARKER = '<!-- changelog-gate-floor -->';
             const pr = context.issue.number;
             const body = [
+              MARKER,
               '> [!warning] Changelog ledger check failed',
               '',
-              'The `## [Unreleased]` block did not pass verification: well-formedness,',
-              'section integrity, duplicate identities, placeholders, or PR attribution.',
+              'The `## [Unreleased]` block did not pass verification: '
+                + 'well-formedness,',
+              'section integrity, duplicate identities, placeholders, or '
+                + 'PR attribution.',
               '',
-              'Every new entry must name this PR (`(#' + pr + ')`). Multiple entries are allowed.',
+              'Every new entry must name this PR (`(#' + pr + ')`). '
+                + 'Multiple entries are allowed.',
               '',
               '```bash',
               'uv run scripts/changelog-gate.py ledger --pr ' + pr,
@@ -90,9 +183,7 @@ jobs:
               repo: context.repo.repo,
               issue_number: pr
             });
-            const seen = comments.some(
-              c => c.body.includes('Changelog ledger floor failed')
-            );
+            const seen = comments.some(c => c.body.includes(MARKER));
             if (seen) return;
             await github.rest.issues.createComment({
               owner: context.repo.owner,

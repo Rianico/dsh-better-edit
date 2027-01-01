@@ -34,13 +34,13 @@ Prefer topic branch → PR → squash merge. Keep one concern per PR; link the i
 the description or commit footer.
 
 PR body comes from `.github/pull_request_template.md` (keep byte-identical via
-`skills/gh-router/scripts/install-template.sh --target . --force`; drift is reported by `--check`).
+`skills/gh-router/scripts/install_template.py --target . --force`; drift is reported by `--check`).
 Keep its contract headings; delete `Root Cause` for non-`fix` titles. Include `Landing: squash` (or
 `merge`) — read by `scripts/changelog-gate.py`.
 
-- Stamp the ledger before watching CI. The PR run of `scripts/changelog-gate.py` requires one entry
-  attributed to the PR's own number: `python3 scripts/changelog-gate.py ledger --pr <N> --stamp --base <base-sha>`,
-  then commit and push. A hidden-type title (`chore`/`docs`/`test`/`build`/`ci`/`refactor`/`style`, no `!`)
+- Leave new entries unattributed; `pr-land` stamps the real PR number after PR creation (the
+  gate's `--stamp` writer is retired). Landing by hand instead? Append `(#N)` yourself once the
+  PR exists, then commit and push. A hidden-type title (`chore`/`docs`/`test`/`build`/`ci`/`refactor`/`style`, no `!`)
   owes no entry.
 - The squash subject must carry `(#N)`; GitHub's default (`<PR title> (#N)`) satisfies it.
 - `docs/divergence-from-upstream.md` is excluded from `oxfmt`; add rows in place, do not format the file.

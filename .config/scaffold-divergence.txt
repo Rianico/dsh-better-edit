@@ -17,3 +17,20 @@ since: S3 (2026-09-26), upholding S2's ruling
 path: pnpm-workspace.yaml
 reason: hold — the template would strip minimumReleaseAgeExclude (dsh 0.2.1-rc.2 prereleases) + the zod@<4.6.6 → 4.6.7 override (GHSA-mrhx-c7xc-m3w5 via dsh-llm). Still required while package.json pins dsh 0.2.1-rc.2. Removal condition: drop once dsh pins zod >=4.6.6 on a stable line.
 since: chore/scaffold-update (2026-10-28)
+
+path: commitlint.config.js
+reason: hold — the template's `//` rationale comments violate the harness/no-comments gate (ADR-0056: only SAFETY:/TODO(#N):/HACK:/Ref: tags or a <=12-line module /** */ block pass). The current [0, "always", 100] already disables both length limits (#427). Removal condition: drop once the template ships comment-gate-clean bytes.
+since: chore/check-update (2027-01-01)
+
+path: scripts/release-changelog.mjs
+reason: hold — the template header is a >12-line module /** */ block, over the ADR-0056 cap; the logic is byte-identical, only the comment differs. Removal condition: drop once the template header fits the cap.
+since: chore/check-update (2027-01-01)
+
+path: .github/workflows/ci.yml
+reason: hold — the template drops the windows-smoke job (ADR-0044), renames verify->check (the required-check name), and delegates to scripts/check.sh whose test gate omits the coverage suite `pnpm run verify` enforces. Removal condition: re-evaluate only if ADR-0044 is re-ruled by the operators.
+since: chore/check-update (2027-01-01)
+
+# No stanza: scripts/changelog-unreleased.py is deliberately ABSENT (ADR-0024 amendment
+# 2026-12-03 deleted it; the sole changelog CLI is scripts/changelog-gate.py and entries stay
+# unattributed until pr-land stamps them). The record cannot cover an absent file
+# (missing still drifts), so `--check` reports it missing by design; do not re-add it.

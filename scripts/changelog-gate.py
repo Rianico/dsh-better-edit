@@ -47,7 +47,9 @@ SCOPED_RE = re.compile(r"^\* \*\*[^*]+:\*\* \S")
 PLACEHOLDER_RE = re.compile(r"\bTBD\b|\bTODO\b|<[^>]+>")
 CODE_SPAN_RE = re.compile(r"`[^`]+`")
 ANNOTATION_RE = re.compile(r"\s*\(#\d+\)\s*$|\s*\(BREAKING CHANGE\)\s*$")
-ATTRIBUTION_RE = re.compile(r"\(#(?P<pr>\d+)\)(?:\s*\(BREAKING CHANGE\))?\s*$")
+ATTRIBUTION_RE = re.compile(
+    r"(?:\(#(?P<pr>\d+)\)(?:\s*\(BREAKING CHANGE\))?|\(BREAKING CHANGE\)\s*\(#(?P<pr_after>\d+)\))\s*$"
+)
 PR_REF_RE = re.compile(r"#(\d+)")
 
 # Entry shape floor: one bullet stays a summary, not an essay or a telemetry dump.
@@ -69,7 +71,7 @@ ERROR_CODE_RE = re.compile(
 ENTRY_SCOPE_RE = re.compile(r"^\* \*\*(?P<scope>[^*:]+):\*\* \S")
 TITLE_SCOPE_RE = re.compile(r"^[A-Za-z]+(?:\((?P<scope>[^()]+)\))?!?:")
 HIDDEN_TYPES = frozenset({"docs", "chore", "style", "test", "ci", "build", "refactor"})
-HIDDEN_TITLE_RE = re.compile(r"^(?P<type>[a-z]+)(?P<bang>!)?(\([^)]*\))?:")
+HIDDEN_TITLE_RE = re.compile(r"^(?P<type>[a-z]+)(?:\([^)]*\))?(?P<bang>!)?:")
 
 # Release levels a squash title or a ledger section licenses (semantic-release defaults).
 BUMP_NONE = 0
@@ -102,7 +104,7 @@ TITLE_BUMP: dict[str, int] = {
     "build": BUMP_NONE,
     "ci": BUMP_NONE,
 }
-BREAKING_ENTRY_RE = re.compile(r"\(BREAKING CHANGE\)\s*$")
+BREAKING_ENTRY_RE = re.compile(r"\(BREAKING CHANGE\)(?:\s*\(#\d+\))?\s*$")
 
 KNOWN_SECTIONS = frozenset(
     {
@@ -157,7 +159,9 @@ def entry_identity(entry: str) -> str:
 
 def attributed_pr(entry: str) -> str | None:
     match = ATTRIBUTION_RE.search(entry.rstrip())
-    return match.group("pr") if match else None
+    if not match:
+        return None
+    return match.group("pr") or match.group("pr_after")
 
 
 def parse_unreleased_sections(content: str) -> dict[str, list[str]]:
@@ -179,9 +183,16 @@ def parse_unreleased_sections(content: str) -> dict[str, list[str]]:
 
 
 def check_sections(block: str) -> list[Finding]:
+    """Section names, orphan bullets, and prose inside a section.
+
+    A section holds bullets and the indented lines that continue them; a blank
+    line ends a continuation. Any other non-blank line is prose the renderer
+    would never emit, so it is reported instead of shipping unread.
+    """
     findings: list[Finding] = []
     current: str | None = None
     seen: set[str] = set()
+    continued = False
     for line in block.splitlines():
         heading = SECTION_HEADING_RE.match(line)
         if heading:
@@ -198,11 +209,29 @@ def check_sections(block: str) -> list[Finding]:
                     )
                 )
             current = name
+            continued = False
             continue
-        if BULLET_RE.match(line) and current is None:
+        if BULLET_RE.match(line):
+            if current is None:
+                findings.append(
+                    Finding("section-integrity", f"entry outside any section: {line.strip()!r}")
+                )
+            continued = True
+            continue
+        if not line.strip():
+            continued = False
+            continue
+        if line[:1].isspace() and continued:
+            continue  # an indented line continues the bullet above it
+        if current is not None:
             findings.append(
-                Finding("section-integrity", f"entry outside any section: {line.strip()!r}")
+                Finding(
+                    "section-integrity",
+                    f"prose inside '### {current}': {line.strip()!r} — a section holds bullets "
+                    "and their indented continuations only",
+                )
             )
+        continued = False
     return findings
 
 
@@ -321,7 +350,21 @@ def check_bump_alignment(
         return []
     licensed = _title_bump(squash_title)
     if licensed is None:
-        return []
+        # A title the grammar cannot parse licenses nothing, so the audit must not
+        # opt out silently: an unreadable title hides every bump mismatch behind it.
+        return [
+            Finding(
+                "title-grammar",
+                f"squash title {squash_title.strip()!r} is not a Conventional Commit "
+                "subject, so its release level cannot be audited against this PR's entries",
+                fixable=False,
+                hint=(
+                    "retitle the squash commit and the PR to `<type>(<scope>): <subject>` "
+                    "(`!` after the scope marks a breaking change)"
+                ),
+            )
+        ]
+
     findings: list[Finding] = []
     for section, entries in sections.items():
         for entry in entries:
@@ -454,10 +497,11 @@ def check_ledger(
     findings: list[Finding] = check_title(content)
     block = unreleased_block(content)
     if block is None:
-        return findings + [
-            Finding("section-integrity", f"no '{UNRELEASED_HEADING}' block to check")
+        return [
+            *findings,
+            Finding("section-integrity", f"no '{UNRELEASED_HEADING}' block to check"),
         ]
-    findings += check_sections(block) + check_entries(block) + check_entry_shape(block)
+    findings += check_block(block)
     sections = parse_unreleased_sections(content)
     findings += check_duplicates(sections)
 
@@ -468,12 +512,12 @@ def check_ledger(
         unatt = {entry_identity(e) for e in entries if attributed_pr(e) is None}
         recorded = baseline & unatt if baseline else unatt
         baseline_path.parent.mkdir(parents=True, exist_ok=True)
-        lines = ["# Legacy unattributed baseline"] + sorted(recorded)
+        lines = ["# Legacy unattributed baseline", *sorted(recorded)]
         _ = baseline_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return findings
 
     # Check provenance
-    landings: set[str] = landing_commits() if not pr else set()
+    landings: set[str] = landing_commits()
 
     for entry in entries:
         ref = attributed_pr(entry)
@@ -485,7 +529,7 @@ def check_ledger(
                 Finding(
                     "provenance",
                     f"entry carries no (#N): {identity!r}",
-                    hint="Stamp it: python3 scripts/changelog-gate.py ledger --pr <N> --stamp (then commit and push).",
+                    hint="Stamp (#N) into the entry, or run pr-land (pr.py auto-attributes after PR creation).",
                 )
             )
         elif pr is not None and ref == pr:
@@ -498,8 +542,18 @@ def check_ledger(
                     )
                 )
             continue
+        elif pr is not None and landing == "squash" and ref != pr and ref not in landings:
+            findings.append(
+                Finding(
+                    "provenance",
+                    f"entry ends in (#{ref}) but a squash landing keeps only (#{pr}) "
+                    f"resolvable on main: {identity!r}",
+                    hint=f"end the entry in (#{pr}) and link closed issues inline, "
+                    "or record a `Ledger-Waiver:` reason",
+                )
+            )
         elif landing == "squash":
-            continue  # squash lands as one commit the ledger cannot resolve; shape checked below
+            continue  # entries for already-landed PRs stay resolvable; shape checked below
         elif not pr and ref not in landings:
             findings.append(
                 Finding(
@@ -527,12 +581,24 @@ def check_ledger(
     return findings
 
 
+def check_block(block: str) -> list[Finding]:
+    """The pre-provenance floor: section names, entry well-formedness, entry shape.
+
+    One home for the three checks that read nothing but the `## [Unreleased]`
+    block. A PR number is not an input, so the same floor is reachable from
+    `ticket` before the PR exists and from `ledger` after it does. Both modes
+    call this once, so a finding is never reported twice.
+    """
+    return check_sections(block) + check_entries(block) + check_entry_shape(block)
+
+
 def check_ticket(changelog: Path) -> list[Finding]:
     """The pre-merge audit phase: the shape-only floor over `## [Unreleased]`.
 
     Runs after the squash (ADR-0016 ticket boundary), where provenance is not yet
     resolvable: a missing ledger or block passes, the curated entries themselves must
-    be well-formed and inside the shape budget.
+    be well-formed, live under a conventional-commit section name, and sit inside
+    the shape budget. Section names need no PR, so they are checked here too.
     """
     if not changelog.exists():
         return []
@@ -543,81 +609,7 @@ def check_ticket(changelog: Path) -> list[Finding]:
     block = unreleased_block(content)
     if block is None:
         return []
-    return check_entries(block) + check_entry_shape(block)
-
-
-def _entry_last_line(lines: list[str], start: int) -> int:
-    """Last physical line of the entry that begins at `start` (continuations are indented)."""
-    end = start
-    while end + 1 < len(lines) and lines[end + 1].strip() and lines[end + 1].startswith("  "):
-        end += 1
-    return end
-
-
-def _base_entry_identities(base: str, changelog: Path) -> set[str] | None:
-    """Identities present in the changelog at `base`, or None when that blob is unreadable.
-
-    Same diff authority `pr-land` uses: a bullet the base already carried belongs to another PR,
-    so stamping it would attribute work this PR never landed.
-    """
-    toplevel = run_git(["git", "rev-parse", "--show-toplevel"])
-    if not toplevel:
-        return None
-    try:
-        rel = changelog.resolve().relative_to(Path(toplevel).resolve()).as_posix()
-    except ValueError:
-        return None
-    shown = run_git(["git", "show", f"{base}:{rel}"])
-    if not shown:
-        return None
-    block = unreleased_block(shown)
-    if block is None:
-        return set()
-    return {entry_identity(line) for line in block.splitlines() if line.startswith(("*", "-"))}
-
-
-def stamp_entries(
-    content: str, pr: str, base_identities: set[str] | None
-) -> tuple[str, list[str]]:
-    """Append `(#PR)` to this PR's unattributed entries; return the new content and what moved.
-
-    A stamped entry is left alone; an entry the base already carried is left alone; a
-    `(BREAKING CHANGE)` annotation keeps the terminal position the attribution regex requires.
-    """
-    lines = content.splitlines(keepends=True)
-    start: int | None = None
-    for index, line in enumerate(lines):
-        if line.strip() == UNRELEASED_HEADING:
-            start = index + 1
-            break
-    if start is None:
-        return content, []
-    end = len(lines)
-    for index in range(start, len(lines)):
-        if lines[index].startswith("## "):
-            end = index
-            break
-    stamped: list[str] = []
-    for index in range(start, end):
-        if not lines[index].startswith(("*", "-")):
-            continue
-        last = _entry_last_line(lines, index)
-        entry = "".join(lines[index : last + 1]).rstrip("\n")
-        if attributed_pr(entry) is not None:
-            continue
-        identity = entry_identity(entry)
-        if base_identities is not None and identity in base_identities:
-            continue
-        target = lines[last].rstrip("\n")
-        suffix = "\n" if lines[last].endswith("\n") else ""
-        annotation = " (BREAKING CHANGE)"
-        if target.endswith(annotation):
-            head = target[: -len(annotation)].rstrip()
-            lines[last] = f"{head} (#{pr}){annotation}{suffix}"
-        else:
-            lines[last] = f"{target} (#{pr}){suffix}"
-        stamped.append(identity)
-    return "".join(lines), stamped
+    return check_block(block)
 
 
 def exit_code(findings: list[Finding]) -> int:
@@ -630,7 +622,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Deterministic changelog-ledger floor")
     _ = parser.add_argument("check", choices=["ticket", "ledger"], default="ledger", nargs="?")
     _ = parser.add_argument("--changelog", default="CHANGELOG.md", help="path to CHANGELOG.md")
-    _ = parser.add_argument("--base", default=None, help="base SHA for --stamp diff scoping")
+    _ = parser.add_argument("--base", default=None, help="ignored for compatibility")
     _ = parser.add_argument("--pr", default=None, help="this PR's number, for PR-boundary check")
     _ = parser.add_argument(
         "--landing",
@@ -642,11 +634,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     _ = parser.add_argument(
         "--update-baseline", action="store_true", help="seed or shrink baseline"
-    )
-    _ = parser.add_argument(
-        "--stamp",
-        action="store_true",
-        help="write this PR's attribution into the plain entries it added (needs --pr; honors --base)",
     )
     _ = parser.add_argument(
         "--waiver",
@@ -671,30 +658,6 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--landing must be squash or merge")
     if squash_title_arg is not None and pr_arg is None:
         parser.error("--squash-title needs --pr: alignment is audited at the PR boundary")
-
-    if cast("bool", getattr(ns, "stamp", False)):
-        if pr_arg is None:
-            parser.error("--stamp needs --pr: the attribution it writes is a PR number")
-        path = Path(changelog_arg)
-        if not path.is_file():
-            print(f"stamp: no {changelog_arg} to stamp", file=sys.stderr)
-            return 2
-        base_arg = cast("str | None", getattr(ns, "base", None))
-        base_identities = _base_entry_identities(base_arg, path) if base_arg else None
-        if base_arg and base_identities is None:
-            print(
-                f"warning: could not read {changelog_arg} at {base_arg}; "
-                "stamping every unattributed entry",
-                file=sys.stderr,
-            )
-        updated, stamped = stamp_entries(path.read_text(encoding="utf-8"), pr_arg, base_identities)
-        if stamped:
-            _ = path.write_text(updated, encoding="utf-8")
-        for identity in stamped:
-            print(f"stamped (#{pr_arg}): {identity}")
-        if not stamped:
-            print(f"stamp: nothing to attribute to #{pr_arg}")
-        return 0
 
     if check_name == "ticket":
         findings = check_ticket(Path(changelog_arg))
