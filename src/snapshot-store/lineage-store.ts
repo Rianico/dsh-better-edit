@@ -456,6 +456,10 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
     "UPDATE served_leases SET served_snapshot_hash = ?, updated_at = ? " +
       "WHERE session_id = ? AND file_path = ? AND retired_at IS NULL AND updated_at < ?",
   );
+  const activeLeaseIdentitiesStmt = db.prepare(
+    "SELECT anchor, line_id, canon_hash, served_snapshot_hash, served_line_number, retired_at, updated_at " +
+      "FROM served_leases WHERE session_id = ? AND file_path = ? AND retired_at IS NULL LIMIT ?",
+  );
   const deleteSnapshotsByPathStmt = db.prepare("DELETE FROM file_snapshots WHERE path = ?");
   const deleteCountersByPathStmt = db.prepare("DELETE FROM line_id_counters WHERE path = ?");
   const deleteLeasesByPathStmt = db.prepare("DELETE FROM served_leases WHERE file_path = ?");
@@ -488,7 +492,7 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
     anchors: readonly string[],
     lineIds: ArrayLike<number>,
     canonHashes: ArrayLike<number>,
-  ): void {
+  ): boolean {
     const byAnchor = new Map<string, { lineId: number; canonHash: string }>();
     for (let index = 0; index < anchors.length; index++) {
       const anchor = anchors[index]!;
@@ -498,6 +502,82 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
           canonHash: String(canonHashes[index]!),
         });
       }
+    }
+    const desired = new Map<string, { lineId: number; canonHash: string; lineNumber: number }>();
+    for (const row of leases.rows) {
+      if (row.hash === null) continue;
+      const hit = byAnchor.get(row.hash);
+      if (!hit) continue;
+      desired.set(row.hash, {
+        lineId: hit.lineId,
+        canonHash: hit.canonHash,
+        lineNumber: row.position + 1,
+      });
+    }
+    const refreshBefore = now - SERVED_LEASE_REFRESH_INTERVAL_MS;
+    let needsRefresh = false;
+    let matched = false;
+    try {
+      // SAFETY: the SELECT list names exactly these seven untyped node:sqlite columns.
+      const rawRows = activeLeaseIdentitiesStmt.all(
+        leases.sessionKey,
+        path,
+        desired.size + 1,
+      ) as unknown as Array<Record<string, unknown>>;
+      if (Array.isArray(rawRows) && rawRows.length === desired.size) {
+        const existing = new Map<string, Record<string, unknown>>();
+        let shapeOk = true;
+        for (const row of rawRows) {
+          if (
+            row === null ||
+            typeof row !== "object" ||
+            typeof row.anchor !== "string" ||
+            typeof row.line_id !== "number" ||
+            !Number.isSafeInteger(row.line_id) ||
+            typeof row.canon_hash !== "string" ||
+            typeof row.served_snapshot_hash !== "string" ||
+            typeof row.served_line_number !== "number" ||
+            !Number.isSafeInteger(row.served_line_number) ||
+            row.retired_at !== null ||
+            typeof row.updated_at !== "number" ||
+            !Number.isFinite(row.updated_at) ||
+            existing.has(row.anchor)
+          ) {
+            shapeOk = false;
+            break;
+          }
+          existing.set(row.anchor, row);
+        }
+        if (shapeOk) {
+          let allMatch = true;
+          for (const [anchor, grant] of desired) {
+            const row = existing.get(anchor);
+            if (
+              row === undefined ||
+              row.line_id !== grant.lineId ||
+              row.canon_hash !== grant.canonHash ||
+              row.served_snapshot_hash !== snapshotHash ||
+              row.served_line_number !== grant.lineNumber
+            ) {
+              allMatch = false;
+              break;
+            }
+            if ((row.updated_at as number) < refreshBefore) needsRefresh = true;
+            existing.delete(anchor);
+          }
+          if (allMatch && existing.size === 0) matched = true;
+        }
+      }
+    } catch {
+      matched = false;
+    }
+    if (matched) {
+      if (needsRefresh) {
+        withBusyRetry(() => {
+          refreshActiveLeasesStmt.run(snapshotHash, now, leases.sessionKey, path, refreshBefore);
+        });
+      }
+      return true;
     }
     for (const row of leases.rows) {
       if (row.hash === null) continue;
@@ -516,6 +596,7 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
         );
       });
     }
+    return false;
   }
 
   function refreshRemainingLeases(
@@ -674,11 +755,20 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
             inserted = true;
           }
           const lineIdSet = new Set(lineIds);
+          let leaseFastPath = false;
           if (input.leases !== undefined) {
-            grantLeases(snapshotHash, input.path, input.leases, now, anchors, lineIds, canonHashes);
+            leaseFastPath = grantLeases(
+              snapshotHash,
+              input.path,
+              input.leases,
+              now,
+              anchors,
+              lineIds,
+              canonHashes,
+            );
           }
           retireAbsentLeases(snapshotId, input.path, now, lineIdSet);
-          if (input.leases?.refreshRemaining === true) {
+          if (input.leases?.refreshRemaining === true && !leaseFastPath) {
             refreshRemainingLeases(snapshotHash, input.path, input.leases, now);
           }
           committed = { snapshotId, inserted };
@@ -766,7 +856,7 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
             }
           }
           const now = input.now ?? Date.now();
-          grantLeases(
+          const leaseFastPath = grantLeases(
             input.snapshotHash,
             input.path,
             input.leases,
@@ -775,7 +865,7 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
             lineIds,
             canonHashes,
           );
-          if (input.leases.refreshRemaining === true) {
+          if (input.leases.refreshRemaining === true && !leaseFastPath) {
             refreshRemainingLeases(input.snapshotHash, input.path, input.leases, now);
           }
           adopted = true;
