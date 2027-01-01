@@ -7,7 +7,7 @@
  * is the only place that touches the DB — hash-assign stays pure.
  * @module dsh-better-edit/hashline/hash
  */
-import { sliceVisLines, splitLines } from "../utils.js";
+import { attachValidatedLines, sliceVisLinesAt, splitLines, visLineStarts } from "../utils.js";
 import { loadHashStore, type HashStore } from "../hash-store.js";
 import { snapshotEpochPrefix } from "../snapshot-store/epoch.js";
 import { anchorSeedForPath, contentChecksum, initHasher, HASH_RE } from "./hash-assign.js";
@@ -275,6 +275,19 @@ interface StatWarmWindow {
   lineCount: number;
 }
 
+function warmIndexLimit(
+  ranges: readonly { startLine: number; endLine: number }[],
+  lineCount: number,
+): number {
+  let max = 0;
+  for (const range of ranges) {
+    if (!Number.isSafeInteger(range.startLine) || !Number.isSafeInteger(range.endLine)) continue;
+    const bounded = Math.min(range.endLine, lineCount);
+    if (bounded > max) max = bounded;
+  }
+  return max;
+}
+
 function validateWarmStatWindow(
   view: LoadedSnapshotView,
   content: string,
@@ -288,12 +301,13 @@ function validateWarmStatWindow(
   const visibleCount = view.lineCount;
   const seen = new Set<string>();
   try {
+    const starts = visLineStarts(content, warmIndexLimit(warm.ranges, visibleCount) + 1);
     for (const range of warm.ranges) {
       const startLine = range.startLine;
       const endLine = Math.min(range.endLine, visibleCount);
       if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine)) return undefined;
       if (startLine < 1 || endLine < startLine || endLine > visibleCount) return undefined;
-      const lines = sliceVisLines(content, startLine - 1, endLine);
+      const lines = sliceVisLinesAt(content, starts, startLine - 1, endLine);
       if (lines.length !== endLine - startLine + 1) return undefined;
       for (let offset = 0; offset < lines.length; offset++) {
         const index = startLine - 1 + offset;
@@ -312,23 +326,29 @@ function validateWarmStatWindow(
   }
 }
 
+interface ValidatedWarmRange {
+  records: DecodedSnapshotLineageLine[];
+  lines: string[];
+}
+
 function validateWarmStatRange(
   range: SnapshotRange,
   content: string,
+  starts: readonly number[],
   expectedSnapshotHash: string,
   lineCount: number,
   startLine: number,
   endLine: number,
   retiredHashes: ReadonlySet<string>,
   seen: Set<string>,
-): DecodedSnapshotLineageLine[] | undefined {
+): ValidatedWarmRange | undefined {
   if (range.lineCount !== lineCount) return undefined;
   if (range.snapshotHash !== expectedSnapshotHash) return undefined;
   if (content.length === 0) return undefined;
   if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine)) return undefined;
   if (startLine < 1 || endLine < startLine || endLine > lineCount) return undefined;
   if (range.startLine !== startLine) return undefined;
-  const lines = sliceVisLines(content, startLine - 1, endLine);
+  const lines = sliceVisLinesAt(content, starts, startLine - 1, endLine);
   if (lines.length !== endLine - startLine + 1) return undefined;
   if (range.bytes.byteLength !== lines.length * SNAPSHOT_LINEAGE_BYTES_PER_LINE) return undefined;
   try {
@@ -341,7 +361,7 @@ function validateWarmStatRange(
       if (!HASH_RE.test(anchor) || retiredHashes.has(anchor) || seen.has(anchor)) return undefined;
       seen.add(anchor);
     }
-    return records;
+    return { records, lines };
   } catch {
     return undefined;
   }
@@ -361,6 +381,7 @@ async function readStatSnapshot(
     const seen = new Set<string>();
     let snapshotHash: string | undefined;
     const expectedSnapshotHash = `${snapshotEpochPrefix()}${contentChecksum(content)}`;
+    const starts = visLineStarts(content, warmIndexLimit(warm.ranges, warm.lineCount) + 1);
     for (const requested of warm.ranges) {
       const startLine = requested.startLine;
       const endLine = Math.min(requested.endLine, warm.lineCount);
@@ -375,9 +396,10 @@ async function readStatSnapshot(
       if (range === undefined) return undefined;
       if (snapshotHash === undefined) snapshotHash = range.snapshotHash;
       else if (range.snapshotHash !== snapshotHash) return undefined;
-      const records = validateWarmStatRange(
+      const validated = validateWarmStatRange(
         range,
         content,
+        starts,
         expectedSnapshotHash,
         warm.lineCount,
         startLine,
@@ -385,8 +407,13 @@ async function readStatSnapshot(
         retiredHashes,
         seen,
       );
-      if (records === undefined) return undefined;
-      ranges.push({ startLine, endLine, hashes: records.map((record) => record.anchor) });
+      if (validated === undefined) return undefined;
+      ranges.push(
+        attachValidatedLines(
+          { startLine, endLine, hashes: validated.records.map((record) => record.anchor) },
+          validated.lines,
+        ),
+      );
     }
     if (snapshotHash === undefined) return undefined;
     if (windowOutput !== undefined) {
@@ -424,6 +451,27 @@ async function readStatSnapshot(
     return anchors;
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * True when a loaded snapshot row is the exact content-bound record for this read: same snapshot
+ * hash (epoch + content checksum), same line count, and anchors position-for-position.
+ */
+function snapshotViewMatchesAnchors(
+  view: LoadedSnapshotView | undefined,
+  snapshotHash: string,
+  hashes: readonly string[],
+): boolean {
+  if (view === undefined) return false;
+  if (view.snapshotHash !== snapshotHash || view.lineCount !== hashes.length) return false;
+  try {
+    for (let index = 0; index < hashes.length; index++) {
+      if (view.anchorAt(index) !== hashes[index]) return false;
+    }
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -471,6 +519,29 @@ export async function lineHashes(
     if (adopted !== undefined) return adopted;
   }
   if (previous) {
+    const lines = splitLines(content);
+    const expectedSnapshotHash = `${snapshotEpochPrefix()}${contentChecksum(content)}`;
+    let storedView: LoadedSnapshotView | undefined;
+    let storedViewLoaded = false;
+    const storedStatView = async (): Promise<LoadedSnapshotView | undefined> => {
+      if (storedViewLoaded) return storedView;
+      storedViewLoaded = true;
+      if (alignment?.statKey === undefined || io?.statSnapshot === undefined) return undefined;
+      try {
+        storedView = await io.statSnapshot(path, alignment.statKey);
+      } catch (e) {
+        console.error("Failed to read the stat-identity snapshot:", e);
+        storedView = undefined;
+      }
+      return storedView;
+    };
+    const noRemoved = previous.removedHashes === undefined || previous.removedHashes.size === 0;
+    if (noRemoved && lines.length === previous.hashes.length) {
+      const view = await storedStatView();
+      if (snapshotViewMatchesAnchors(view, expectedSnapshotHash, previous.hashes)) {
+        return [...previous.hashes];
+      }
+    }
     const newHashes = mapStableHashes(
       previous.content,
       previous.hashes,
@@ -482,17 +553,20 @@ export async function lineHashes(
       seed,
     );
     if (persist !== false && io) {
-      try {
-        await io.upsert(
-          path,
-          contentChecksum(content),
-          splitLines(content).length,
-          newHashes,
-          content,
-          alignment?.statKey,
-        );
-      } catch (e) {
-        console.error("Failed to persist hash snapshot:", e);
+      const view = await storedStatView();
+      if (!snapshotViewMatchesAnchors(view, expectedSnapshotHash, newHashes)) {
+        try {
+          await io.upsert(
+            path,
+            contentChecksum(content),
+            lines.length,
+            newHashes,
+            content,
+            alignment?.statKey,
+          );
+        } catch (e) {
+          console.error("Failed to persist hash snapshot:", e);
+        }
       }
     }
     return newHashes;

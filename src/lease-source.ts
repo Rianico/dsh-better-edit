@@ -15,7 +15,7 @@ import { emitPluginNotice } from "./notice-channel.js";
 import { isExpiredActiveLease } from "./lease-expiry.js";
 import { isCurrentSnapshotEpoch } from "./snapshot-store/epoch.js";
 import type { HashStore, InternalHashStore } from "./hash-store.js";
-import type { LeaseSpanSource } from "./hashline/served-evidence.js";
+import type { LeaseIdentityView, LeaseSpanSource } from "./hashline/served-evidence.js";
 
 /** The `makeDomainStore` object behind the narrowed `HashStore` view. */
 function internalStore(store: HashStore): InternalHashStore {
@@ -63,6 +63,22 @@ export function identityPositions(
   }
 }
 
+type LeaseRecord = NonNullable<ReturnType<InternalHashStore["leaseFor"]>>;
+
+function leaseIdentityView(lease: LeaseRecord): LeaseIdentityView {
+  return {
+    lineId: lease.lineId,
+    servedLineNumber: lease.lineNumber,
+    servedSnapshotHash: lease.snapshotHash,
+    retiredAt: lease.retiredAt,
+  };
+}
+
+function leaseResolves(lease: LeaseRecord, nowMs: number): boolean {
+  if (isExpiredActiveLease(lease, nowMs)) return false;
+  return isCurrentSnapshotEpoch(lease.snapshotHash);
+}
+
 /** The lease lookups over an already-resolved identity map. Nothing here writes. */
 export function leaseSourceFrom(
   store: HashStore,
@@ -76,14 +92,18 @@ export function leaseSourceFrom(
     leaseFor: (anchor) => {
       const lease = internal.leaseFor(sessionKey, absolutePath, anchor);
       if (lease === undefined) return undefined;
-      if (isExpiredActiveLease(lease, now())) return undefined;
-      if (!isCurrentSnapshotEpoch(lease.snapshotHash)) return undefined;
-      return {
-        lineId: lease.lineId,
-        servedLineNumber: lease.lineNumber,
-        servedSnapshotHash: lease.snapshotHash,
-        retiredAt: lease.retiredAt,
-      };
+      if (!leaseResolves(lease, now())) return undefined;
+      return leaseIdentityView(lease);
+    },
+    leaseForMany: (anchors) => {
+      const views = new Map<string, LeaseIdentityView>();
+      if (anchors.length === 0) return views;
+      const nowMs = now();
+      for (const [anchor, lease] of internal.leaseForMany(sessionKey, absolutePath, anchors)) {
+        if (!leaseResolves(lease, nowMs)) continue;
+        views.set(anchor, leaseIdentityView(lease));
+      }
+      return views;
     },
     rebasedLineOf: (lineId) => positions.get(lineId),
     anchorHomes: (anchor) => internal.leaseHomes(sessionKey, absolutePath, anchor),

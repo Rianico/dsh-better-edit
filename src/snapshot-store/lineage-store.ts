@@ -169,6 +169,7 @@ export interface LineageStore {
     snapshotHash: string,
   ): { anchors: string[]; words: Set<number> } | undefined;
   leaseFor(sessionKey: string, path: string, anchor: string): LeaseRow | undefined;
+  leaseForMany(sessionKey: string, path: string, anchors: readonly string[]): Map<string, LeaseRow>;
   leaseHomes(sessionKey: string, excludePath: string, anchor: string): string[];
   snapshotIdFor(path: string, snapshotHash: string): number | undefined;
   deleteByPath(path: string): void;
@@ -445,6 +446,19 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
     "SELECT line_id, canon_hash, served_snapshot_hash, served_line_number, retired_at, updated_at " +
       "FROM served_leases WHERE session_id = ? AND file_path = ? AND anchor = ?",
   );
+  const leaseManyStmts = new Map<number, StatementSync>();
+  function getLeaseManyStmt(count: number): StatementSync {
+    let stmt = leaseManyStmts.get(count);
+    if (stmt === undefined) {
+      const marks = Array.from({ length: count }, () => "?").join(", ");
+      stmt = db.prepare(
+        "SELECT anchor, line_id, canon_hash, served_snapshot_hash, served_line_number, retired_at, updated_at " +
+          `FROM served_leases WHERE session_id = ? AND file_path = ? AND anchor IN (${marks})`,
+      );
+      leaseManyStmts.set(count, stmt);
+    }
+    return stmt;
+  }
   const getLeaseHomesStmt = db.prepare(
     "SELECT file_path, updated_at, retired_at FROM served_leases WHERE session_id = ? AND anchor = ? AND file_path != ?",
   );
@@ -976,6 +990,37 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
         retiredAt: row.retired_at,
         updatedAt: row.updated_at,
       };
+    },
+    leaseForMany(sessionKey, path, anchors) {
+      const out = new Map<string, LeaseRow>();
+      if (anchors.length === 0) return out;
+      const unique = Array.from(new Set(anchors));
+      const LEASE_LOOKUP_CHUNK = 400;
+      for (let start = 0; start < unique.length; start += LEASE_LOOKUP_CHUNK) {
+        const chunk = unique.slice(start, start + LEASE_LOOKUP_CHUNK);
+        const stmt = getLeaseManyStmt(chunk.length);
+        // SAFETY: the SELECT lists these seven untyped columns in order.
+        const rows = stmt.all(sessionKey, path, ...chunk) as unknown as {
+          anchor: string;
+          line_id: number;
+          canon_hash: string;
+          served_snapshot_hash: string;
+          served_line_number: number;
+          retired_at: number | null;
+          updated_at: number;
+        }[];
+        for (const row of rows) {
+          out.set(row.anchor, {
+            lineId: row.line_id,
+            canonHash: row.canon_hash,
+            snapshotHash: row.served_snapshot_hash,
+            lineNumber: row.served_line_number,
+            retiredAt: row.retired_at,
+            updatedAt: row.updated_at,
+          });
+        }
+      }
+      return out;
     },
 
     leaseHomes(sessionKey, excludePath, anchor) {

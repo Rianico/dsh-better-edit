@@ -158,6 +158,13 @@ export interface LeaseIdentityView {
  */
 export interface LeaseSpanSource {
   leaseFor(anchor: string): LeaseIdentityView | undefined;
+  /**
+   * Optional batched form of `leaseFor`: one lookup for many anchors with identical semantics —
+   * absent keys for anchors with no lease, retired rows present with `retiredAt` non-null so the
+   * gate rejects retirement. Present => span verification prefetches once; absent => per-anchor
+   * fallback to `leaseFor`.
+   */
+  leaseForMany?(anchors: readonly string[]): ReadonlyMap<string, LeaseIdentityView>;
   rebasedLineOf(lineId: number): number | undefined;
   /**
    * Other files this session served one anchor for, excluding the file being edited.
@@ -281,6 +288,23 @@ function lineIdentityDecision(
 }
 
 /**
+ * Lease lookups for a span's anchors: one batch when the source offers `leaseForMany`, otherwise
+ * the per-anchor `leaseFor` fallback, both with absent keys for anchors with no lease.
+ */
+function leaseMapFor(
+  source: LeaseSpanSource,
+  anchors: readonly string[],
+): ReadonlyMap<string, LeaseIdentityView> {
+  if (source.leaseForMany !== undefined) return source.leaseForMany(anchors);
+  const leases = new Map<string, LeaseIdentityView>();
+  for (const anchor of anchors) {
+    const lease = source.leaseFor(anchor);
+    if (lease !== undefined) leases.set(anchor, lease);
+  }
+  return leases;
+}
+
+/**
  * The leased-route boundary identity interception (port of upstream
  * b92e0ec:src/hashline/lease-resolve.ts:120-200), running before the served-window gates:
  * a boundary anchor with no lease is lost identity — unknown or foreign, never a content
@@ -300,8 +324,9 @@ function interceptLeaseBoundaries(args: {
   leaseSource: LeaseSpanSource;
 }): void {
   const { fileHashes, fileLines, leaseSource } = args;
-  const fromLease = leaseSource.leaseFor(args.startHash);
-  const toLease = leaseSource.leaseFor(args.endHash);
+  const leases = leaseMapFor(leaseSource, [args.startHash, args.endHash]);
+  const fromLease = leases.get(args.startHash);
+  const toLease = leases.get(args.endHash);
   if (fromLease === undefined || toLease === undefined) {
     throwUnknownOrForeign({
       ...(args.filePath !== undefined ? { filePath: args.filePath } : {}),
@@ -395,6 +420,19 @@ export function verifyRebasedSpan(args: {
       cause: "served-range staleness",
     });
   }
+  const spanAnchors: string[] = [];
+  const seenAnchors = new Set<string>();
+  for (let k = 0; k < servedLen; k++) {
+    const servedAnchor = served[args.servedStart - 1 + k];
+    if (servedAnchor === undefined || servedAnchor === null || seenAnchors.has(servedAnchor))
+      continue;
+    seenAnchors.add(servedAnchor);
+    spanAnchors.push(servedAnchor);
+  }
+  const spanLeases =
+    leaseSource.leaseForMany !== undefined && spanAnchors.length > 0
+      ? leaseSource.leaseForMany(spanAnchors)
+      : undefined;
   for (let k = 0; k < servedLen; k++) {
     const servedAnchor = served[args.servedStart - 1 + k];
     const currentLine = args.rebasedStart + k;
@@ -424,7 +462,8 @@ export function verifyRebasedSpan(args: {
       }
       continue;
     }
-    const lease = leaseSource.leaseFor(servedAnchor);
+    const lease =
+      spanLeases !== undefined ? spanLeases.get(servedAnchor) : leaseSource.leaseFor(servedAnchor);
     if (lease === undefined) {
       throw new ServedRejectionError({
         code: "E_STALE_RANGE",

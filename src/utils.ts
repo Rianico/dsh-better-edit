@@ -75,6 +75,66 @@ export function sliceVisLines(text: string, startIndex: number, endIndex?: numbe
   return lines;
 }
 
+/**
+ * Char offsets at which each visible line of `text` starts — the same line space as `visLines` and
+ * `sliceVisLines` (LF-separated; a trailing newline is a sentinel, not an extra line; empty text
+ * has no lines). `maxLineCount` bounds the walk to that many line starts, so a deep page never
+ * scans past its own last line. One index can slice every range of the same decoded text.
+ */
+export function visLineStarts(text: string, maxLineCount?: number): number[] {
+  const starts: number[] = [];
+  if (text.length === 0) return starts;
+  let pos = 0;
+  for (;;) {
+    starts.push(pos);
+    if (maxLineCount !== undefined && starts.length >= maxLineCount) break;
+    const nl = text.indexOf("\n", pos);
+    if (nl === -1 || nl === text.length - 1) break;
+    pos = nl + 1;
+  }
+  return starts;
+}
+
+/**
+ * Slice visible lines from a precomputed `visLineStarts` index. Callers pass validated,
+ * non-negative bounds (`endIndex <= starts.length`); `starts` must cover `endIndex + 1` when the
+ * range stops before end of text. The result matches `sliceVisLines(text, startIndex, endIndex)`.
+ */
+export function sliceVisLinesAt(
+  text: string,
+  starts: readonly number[],
+  startIndex: number,
+  endIndex: number,
+): string[] {
+  if (endIndex <= startIndex) return [];
+  const lines: string[] = [];
+  const lastLineEnd = text.charCodeAt(text.length - 1) === 0x0a ? text.length - 1 : text.length;
+  for (let index = startIndex; index < endIndex; index++) {
+    const from = starts[index];
+    if (from === undefined) break;
+    const next = starts[index + 1];
+    lines.push(text.slice(from, next === undefined ? lastLineEnd : next - 1));
+  }
+  return lines;
+}
+
+const validatedLineSlices = new WeakMap<object, readonly string[]>();
+
+/**
+ * Remember the visible lines a warm stat-window validation already sliced from the decoded text,
+ * keyed by the range object that travels to the serve seam, so the canon extraction never
+ * re-walks the same offsets. Side-table only: the range shape stays byte-identical for callers.
+ */
+export function attachValidatedLines<T extends object>(carrier: T, lines: readonly string[]): T {
+  validatedLineSlices.set(carrier, lines);
+  return carrier;
+}
+
+/** The validated lines attached to a range carrier, or undefined when none were recorded. */
+export function validatedLinesOf(carrier: object): readonly string[] | undefined {
+  return validatedLineSlices.get(carrier);
+}
+
 export function rejectUnknownFields(
   obj: Record<string, unknown>,
   allowed: Set<string>,

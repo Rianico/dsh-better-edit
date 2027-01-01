@@ -26,7 +26,7 @@ import { DomainError, formatWarning, numericAnchorNote } from "../domain-errors.
 import type { SpanMode } from "../span-mode.js";
 import type { ErrorPayloadMap, ServedRow, DomainErrorCode } from "../domain-errors.js";
 import { fmtServedRows, verifyOutlineFolds, verifyServedRange } from "./served-evidence.js";
-import type { LeaseSpanSource, ResolvedRange } from "./served-evidence.js";
+import type { LeaseIdentityView, LeaseSpanSource, ResolvedRange } from "./served-evidence.js";
 import type { OutlineFoldRange } from "../outline-folds.js";
 import {
   buildServedEditPrefixNote,
@@ -391,6 +391,21 @@ function leaseAnchorLineResolver(args: {
 }): ((hash: string) => number | undefined) | undefined {
   const { leaseSource, served, servedCanons, fileLines } = args;
   if (leaseSource === undefined || served === undefined) return undefined;
+  const leaseForMany =
+    leaseSource.leaseForMany === undefined ? undefined : leaseSource.leaseForMany.bind(leaseSource);
+  let prefetchedLeases: ReadonlyMap<string, LeaseIdentityView> | undefined;
+  const leaseFor = (hash: string): LeaseIdentityView | undefined => {
+    if (leaseForMany === undefined) return leaseSource.leaseFor(hash);
+    if (prefetchedLeases === undefined) {
+      const anchors = new Set<string>();
+      for (const anchor of served) {
+        if (anchor !== null) anchors.add(anchor);
+      }
+      anchors.add(hash);
+      prefetchedLeases = leaseForMany([...anchors]);
+    }
+    return prefetchedLeases.get(hash);
+  };
   return (hash: string): number | undefined => {
     let servedIndex = -1;
     for (let i = 0; i < served.length; i++) {
@@ -401,7 +416,7 @@ function leaseAnchorLineResolver(args: {
     if (servedIndex < 0) return undefined;
     const servedCanon = servedCanons?.[servedIndex];
     if (servedCanon === null || servedCanon === undefined) return undefined;
-    const lease = leaseSource.leaseFor(hash);
+    const lease = leaseFor(hash);
     if (lease === undefined || lease.retiredAt !== null) return undefined;
     const line = leaseSource.rebasedLineOf(lease.lineId);
     if (line === undefined || line < 1 || line > fileLines.length) return undefined;
