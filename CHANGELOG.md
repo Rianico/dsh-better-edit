@@ -15,6 +15,10 @@ All notable changes to this project will be documented in this file.
 
 * **read,outline:** render compact chain-level row headers before each anchored outline row — outline symbols carry visibility, decorated spans, shared enclosing chain levels and TypeScript/TSX `type`/`re-export` rows, Markdown headings route through the outline seam, and each chain-level sanitized name is memoized per reused level object with byte-identical output; banner wording, anchors, leases, fold gate and selection note are unchanged. (ADR-0076) (#429)
 
+### Performance Improvements
+
+* **leases,store,read:** skip identical lease upserts with a bounded stat-validated tenancy memo, add typed mirror dedup and snapshot-view loops, hash LUT and sparse occupancy presizing, drift pairing shortcuts, narrow served-meta reads with deferred canons, single-pass line indexing, consolidated warm-read writes and transactions, scoped mirror-cache invalidation, and batched edit lease lookups with atomic retirement. No schema change.
+
 ### Miscellaneous Chores
 
 * **bench:** refresh the runtime benchmark baseline for schema v16 — capture `benchmark/baselines/baa4d449-darwin-arm64-node26.json` with host, commit and command metadata and the `warmWindowRead` scenario, document methodology, gate semantics and reproducibility in `benchmark/README.md`, and record the comparison against the previous v13 baseline in `docs/absorption-plan.md`. (#430)
