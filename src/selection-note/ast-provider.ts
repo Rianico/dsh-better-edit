@@ -18,7 +18,7 @@ import {
 import { discardCachedGrammar, requestGrammar, type GrammarCacheOptions } from "./grammar-cache.js";
 import { GRAMMAR_MANIFEST, grammarLanguageForFile } from "./grammar-manifest.js";
 import { hasWebTreeSitterRuntime, loadWebTreeSitterGrammar } from "./grammar-runtime.js";
-import type { OffsetWindow, SpanDecline, SpanProvider, SpanWindow } from "./provider-contract.js";
+import type { OffsetWindow, SpanDecline, SpanProvider } from "./provider-contract.js";
 import { createScopeDecorator, type ScopeDecorator } from "./scope-decoration.js";
 import type { SpanKind, SpanKindTable } from "./span-kind.js";
 import { HEADER_CHAIN_MAX_LEVELS } from "./header-name.js";
@@ -369,10 +369,6 @@ type HandleOutcome =
   | { readonly kind: "ready"; readonly handle: GrammarHandle }
   | { readonly kind: "decline"; readonly decline: SpanDecline };
 
-function isOffsetWindow(window: SpanWindow): window is OffsetWindow {
-  return "offset" in window && "limit" in window;
-}
-
 async function defaultReadText(path: string): Promise<string | undefined> {
   try {
     return await readFile(path, "utf-8");
@@ -493,8 +489,7 @@ export function createAstSpanProvider(options: AstSpanProviderOptions = {}): Ast
       return runtimeAbsent;
     },
     prefetch,
-    async enclosingChain(file: string, window: SpanWindow) {
-      if (!isOffsetWindow(window)) return decline("provider_declined");
+    async enclosingChain(file: string, window: OffsetWindow) {
       const language = grammarLanguageForFile(file);
       if (language === undefined) return decline("no_provider");
       const source = await readText(file);

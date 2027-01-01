@@ -385,7 +385,7 @@ describe("selection-range note: multi-window keying", () => {
   it("leaves an unenclosed window's section bare", async () => {
     const provider: SpanProvider = {
       enclosingChain: (_file, window) => {
-        const offset = "offset" in window ? window.offset : 0;
+        const offset = window.offset;
         if (offset === 3) return { refusal: "boundary_crossing" };
         return {
           spans: [
