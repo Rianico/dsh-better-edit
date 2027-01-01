@@ -17,7 +17,7 @@ All notable changes to this project will be documented in this file.
 
 ### Performance Improvements
 
-* **leases,store,read:** skip identical lease upserts with a bounded stat-validated tenancy memo, add typed mirror dedup and snapshot-view loops, hash LUT and sparse occupancy presizing, drift pairing shortcuts, narrow served-meta reads with deferred canons, single-pass line indexing, consolidated warm-read writes and transactions, scoped mirror-cache invalidation, and batched edit lease lookups with atomic retirement. No schema change.
+* **leases,store,read:** skip identical lease upserts with a bounded stat-validated tenancy memo, add typed mirror dedup and snapshot-view loops, hash LUT and sparse occupancy presizing, drift pairing shortcuts, narrow served-meta reads with deferred canons, single-pass line indexing, consolidated warm-read writes and transactions, scoped mirror-cache invalidation, and batched edit lease lookups with atomic retirement. No schema change. (#436)
 
 ### Miscellaneous Chores
 
