@@ -11,7 +11,7 @@ import { toLF, stripBOM, genDiffFromLines, restoreEndings } from "./edit-diff.js
 import { visLines, splitLines, codeOf, errCode } from "./utils.js";
 import { DomainError, formatError } from "./domain-errors.js";
 import { assertUndoRequest } from "./contract.js";
-import { normalizeRequest as normReq } from "./contract.js";
+import { normalizeRequest } from "./contract.js";
 import {
   loadHashStore,
   withStore,
@@ -516,7 +516,7 @@ export function buildUndoTool(io: FileIO, sandbox: FsSandboxController) {
         const sessionKey = execSessionKey(exec);
         const signal = exec.signal;
 
-        const canonical = normReq(args);
+        const canonical = normalizeRequest(args);
         assertUndoRequest(canonical);
         const path = canonical.path;
         const absolutePath = await io.resolve(path, cwd, signal);

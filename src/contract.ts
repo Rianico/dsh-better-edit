@@ -115,7 +115,7 @@ function textRefFromEntry(value: unknown): TextRef | undefined {
   if (!isTextRefMode(folded.mode)) return undefined;
   if (folded.file !== undefined && (typeof folded.file !== "string" || folded.file.length === 0))
     return undefined;
-  const allowed = new Set(["anchor_from", "anchor_to", "file", "mode"]);
+  const allowed = TEXT_REF_KS;
   if ([...keys].some((key) => !allowed.has(key))) return undefined;
   return {
     anchor_from: folded.anchor_from,
@@ -189,7 +189,13 @@ export function itemFromEntry(value: unknown): EditItem | undefined {
   return undefined;
 }
 
-const ROOT_INPUT_KS = new Set([
+/**
+ * The one edit-payload key table. Root input keys are the normalized root
+ * keys plus the `file_path`/`path` file spellings; item and `text_ref` key
+ * sets derive from the same declarations. Every key-set check in this
+ * module reads through these sets — no key list is spelled twice.
+ */
+const EDIT_INPUT_KEYS = [
   "file",
   "file_path",
   "path",
@@ -199,7 +205,17 @@ const ROOT_INPUT_KS = new Set([
   "allow_encoding_migration",
   "sandbox_permissions",
   "justification",
-]);
+] as const;
+const ROOT_INPUT_KS = new Set<string>(EDIT_INPUT_KEYS);
+const EDIT_KS = new Set<string>(EDIT_INPUT_KEYS.filter((k) => k !== "file_path" && k !== "path"));
+const TEXT_ITEM_KEYS = ["anchor_from", "anchor_to", "text", "at"] as const;
+const REF_ITEM_KEYS = ["anchor_from", "anchor_to", "text_ref", "at"] as const;
+const LEGACY_ITEM_KEYS = ["remove_from", "remove_to", "replacement_text"] as const;
+const TEXT_REF_KEYS = ["anchor_from", "anchor_to", "file", "mode"] as const;
+const TEXT_ITEM_KS = new Set<string>(TEXT_ITEM_KEYS);
+const REF_ITEM_KS = new Set<string>(REF_ITEM_KEYS);
+const LEGACY_ITEM_KS = new Set<string>(LEGACY_ITEM_KEYS);
+const TEXT_REF_KS = new Set<string>(TEXT_REF_KEYS);
 
 export function editRequestFrom(input: unknown): NormalizedEditRequest | undefined {
   if (!isRec(input)) return undefined;
@@ -309,19 +325,7 @@ export function sanitizePath(value: unknown): string | null {
 const EDIT_PAYLOAD_SHAPE =
   "Edit payload: { file, edits: [{ anchor_from, anchor_to, text|text_ref, at? }], mode?, dry_run?, allow_encoding_migration? }";
 
-const EDIT_KS = new Set([
-  "file",
-  "edits",
-  "mode",
-  "dry_run",
-  "allow_encoding_migration",
-  "sandbox_permissions",
-  "justification",
-]);
 const READ_KS = new Set(["path", "offset", "limit", "encoding", "windows", "mode"]);
-const TEXT_ITEM_KS = new Set(["anchor_from", "anchor_to", "text", "at"]);
-const REF_ITEM_KS = new Set(["anchor_from", "anchor_to", "text_ref", "at"]);
-const LEGACY_ITEM_KS = new Set(["remove_from", "remove_to", "replacement_text"]);
 
 /**
  * Normalize `file_path` → `path` alias on the request record and tuple edits → objects.
@@ -332,45 +336,14 @@ export function normalizeRequest<T>(input: T): Record<string, unknown> | T {
   if (!isRec(input)) return input;
   const record: Record<string, unknown> = { ...input };
   normalizeFilePath(record);
-  if (Array.isArray(record.edits)) {
-  }
   const valid = editRequestFrom(record);
   if (!valid) return record;
-  const normalized: Record<string, unknown> = {
-    file: valid.file,
-    edits: valid.edits,
-    mode: valid.mode,
-    dry_run: valid.dry_run,
-    ...(valid.allow_encoding_migration === undefined
-      ? {}
-      : { allow_encoding_migration: valid.allow_encoding_migration }),
-  };
+  const normalized: Record<string, unknown> = { ...valid };
   for (const k of ["sandbox_permissions", "justification"]) {
     if (k in record) (normalized as Record<string, unknown>)[k] = record[k];
   }
   Object.defineProperty(normalized, normalizedEdit, { value: true, enumerable: false });
   return normalized;
-}
-
-/** @deprecated use normalizeRequest — kept as alias for migration */
-export const normReq = normalizeRequest;
-
-export function prepareEditArguments(args: unknown): Record<string, unknown> {
-  const valid = editRequestFrom(args as unknown);
-  if (valid) {
-    return {
-      file: valid.file,
-      edits: valid.edits,
-      mode: valid.mode,
-      dry_run: valid.dry_run,
-      ...(valid.allow_encoding_migration === undefined
-        ? {}
-        : { allow_encoding_migration: valid.allow_encoding_migration }),
-    };
-  }
-  throw new DomainError("E_BAD_PAYLOAD", {
-    message: `Edit arguments are malformed. ${EDIT_PAYLOAD_SHAPE}`,
-  });
 }
 
 /** The spellings a caller may name the target with, in payload precedence order. */
@@ -451,19 +424,7 @@ function hasUnusableEncodingConsent(request: Record<string, unknown>): boolean {
 }
 
 function isWellFormedRef(value: unknown): value is TextRef {
-  if (!isRec(value)) return false;
-  const rec = value as Record<string, unknown>;
-  if (typeof rec.anchor_from !== "string" || typeof rec.anchor_to !== "string") return false;
-  if (!isTextRefMode(rec.mode)) return false;
-  if (rec.file !== undefined && (typeof rec.file !== "string" || rec.file.length === 0))
-    return false;
-  const keys = new Set(Object.keys(rec));
-  return (
-    ["anchor_from", "anchor_to", "mode"].every((key) => keys.has(key)) &&
-    [...keys].every(
-      (key) => key === "anchor_from" || key === "anchor_to" || key === "file" || key === "mode",
-    )
-  );
+  return textRefFromEntry(value) !== undefined;
 }
 
 function isWellFormedItem(item: EditItem): boolean {

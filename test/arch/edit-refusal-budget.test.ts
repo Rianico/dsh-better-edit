@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { assertEditRequest, normalizeRequest, prepareEditArguments } from "../../src/contract.js";
+import { assertEditRequest, normalizeRequest } from "../../src/contract.js";
 import { DomainError } from "../../src/domain-errors.js";
 import { parseHashRef, resEdit } from "../../src/hashline/anchor-pipeline.js";
 import { setupIntegrationTest, withTempFile } from "../support/fixtures.js";
@@ -31,16 +31,6 @@ function refusalOf(input: unknown): string {
     throw error;
   }
   throw new Error(`expected an admission refusal for ${String(input)}`);
-}
-
-function preparedRefusalOf(input: unknown): string {
-  try {
-    prepareEditArguments(input);
-  } catch (error) {
-    if (error instanceof Error) return error.message;
-    throw error;
-  }
-  throw new Error(`expected a prepared refusal for ${String(input)}`);
 }
 
 function catchOf(run: () => unknown): DomainError {
@@ -84,7 +74,7 @@ const SPECIFIC_ARM_INPUTS: unknown[] = [
 describe("edit refusal budget (#217, spec #214)", () => {
   it("no rendered refusal repeats the submitted request", () => {
     for (const input of [...GENERIC_ARM_INPUTS, ...SPECIFIC_ARM_INPUTS]) {
-      for (const message of [refusalOf(input), preparedRefusalOf(input)]) {
+      for (const message of [refusalOf(input)]) {
         expect(message).not.toContain("Received: ");
         expect(message).not.toContain("Received no arguments");
         expect(message).not.toContain("Received null");
@@ -95,7 +85,7 @@ describe("edit refusal budget (#217, spec #214)", () => {
 
   it("the canonical-payload paragraph is gone from every arm and from src/", () => {
     for (const input of [...GENERIC_ARM_INPUTS, ...SPECIFIC_ARM_INPUTS]) {
-      for (const message of [refusalOf(input), preparedRefusalOf(input)]) {
+      for (const message of [refusalOf(input)]) {
         expect(message).not.toContain("Edit must be called with exactly one payload");
       }
     }
@@ -109,7 +99,7 @@ describe("edit refusal budget (#217, spec #214)", () => {
 
   it("a malformed payload stays inside the budget and still names the fault", () => {
     for (const input of GENERIC_ARM_INPUTS) {
-      for (const message of [refusalOf(input), preparedRefusalOf(input)]) {
+      for (const message of [refusalOf(input)]) {
         expect(message, message).toMatch(/malformed/i);
         expect(message.length, message).toBeLessThanOrEqual(BUDGET);
         expect(message.startsWith(HEADER), message).toBe(true);
@@ -120,7 +110,6 @@ describe("edit refusal budget (#217, spec #214)", () => {
   it("every arm that carried the paragraph now carries the shape line exactly once", () => {
     for (const input of GENERIC_ARM_INPUTS) {
       expect(shapeCount(refusalOf(input)), refusalOf(input)).toBe(1);
-      expect(shapeCount(preparedRefusalOf(input)), preparedRefusalOf(input)).toBe(1);
     }
   });
 
@@ -137,8 +126,8 @@ describe("edit refusal budget (#217, spec #214)", () => {
       join(import.meta.dirname, "..", "..", "src", "contract.ts"),
       "utf-8",
     );
-    const block = /const ROOT_INPUT_KS = new Set\(\[([\s\S]*?)\]\)/.exec(source);
-    expect(block, "ROOT_INPUT_KS must stay a literal Set in contract.ts").not.toBeNull();
+    const block = /const EDIT_INPUT_KEYS = \[([\s\S]*?)\] as const/.exec(source);
+    expect(block, "EDIT_INPUT_KEYS must stay a literal table in contract.ts").not.toBeNull();
     const rootKeys = [...block![1]!.matchAll(/"([^"]+)"/g)].map((match) => match[1]!);
     for (const key of ["file", "edits", "mode", "dry_run", "allow_encoding_migration"]) {
       expect(rootKeys, `${key} must stay a root key`).toContain(key);

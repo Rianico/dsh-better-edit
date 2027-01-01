@@ -64,7 +64,7 @@
 - #54 boundary-dup removal → 0.6.0 (#38) + local ADR-0007 (`remove-boundarydups-autofix`).
 - #56 tombstone+epoch core → 0.6.1 (#42) + ADR-0013.
 - upstream ADR-0009 (`bounded-hash-echo-guard`) → local ADR-0005 + `write-hook.ts` (upstream cites our #29).
-- upstream ADR-0010 (`user-facing-drift-signals`) → local ADR-0006 + `edit-response.ts`. **This row's claim is superseded:** `edit-response.ts` no longer strips `Batch drift note:` — the note was retired outright (upstream #55 S2). `finalizeResult` (`src/edit-response.ts:109-112`) is `input.diff + warnBlock(input.warnings)` and never reads `driftNotice`; `driftBlock` (`src/edit-response.ts:147`) has zero call sites; `test/core/error-codes.test.ts:147-152` (`batch drift note retired (#55 S2)`) pins warnings passing through with no special-casing. See ADR-0006's Amendment.
+- upstream ADR-0010 (`user-facing-drift-signals`) → local ADR-0006 + `edit-response.ts`. **This row's claim is superseded:** `edit-response.ts` no longer strips `Batch drift note:` — the note was retired outright (upstream #55 S2). `buildBatchResult` composes model content as summary + `warnBlock(warnings)` + diff card and never puts `driftNotice` in model content (it stays in `details`); the earlier `finalizeResult`/`driftBlock` composers are retired. `test/core/error-codes.test.ts` (`batch drift note retired (#55 S2)`) pins warnings passing through with no special-casing. See ADR-0006's Amendment.
 - #70 dense re-serve after write → covered by design (write hook auto-reads full file via `readAndServe`); verify with test in T4 lane.
 
 ### Ignored by design
@@ -391,7 +391,7 @@ Cursor UNCHANGED (`0b1934c`).
 
 **What ports.** The wire item is `{ anchor_from, anchor_to, text[, at] }`; `at` is `"in-place"` (default) or a zero-width `"before"`/`"after"` splice against a single-line target; the legacy tuple's third position and the `remove_from`/`remove_to`/`replacement_text` keys fold to `text`; a named `replace_with` item is refused with the admitted shape (`E_BAD_PAYLOAD`, `EDIT_PAYLOAD_SHAPE`).
 
-**Downstream deviations.** The engine keeps `replace_with` internally (`HEdit`/`HTEdit`/`PreparedItem`); only wire and admission vocabulary moved. Empty-text placement rides the existing noop warning text (`edits[i] (file) was a noop…`) — no `W_NOOP_INSERT` here. The live tool refuses `replace_with` at the dsh value-schema gate (`INVALID_ARGS`) before the contract shape line; direct contract callers (`prepareEditArguments`/`assertEditRequest`) see `E_BAD_PAYLOAD`. No store migration: `HASH_STORE_VERSION` stays 10.
+**Downstream deviations.** The engine keeps `replace_with` internally (`HEdit`/`HTEdit`/`PreparedItem`); only wire and admission vocabulary moved. Empty-text placement rides the existing noop warning text (`edits[i] (file) was a noop…`) — no `W_NOOP_INSERT` here. The live tool refuses `replace_with` at the dsh value-schema gate (`INVALID_ARGS`) before the contract shape line; direct contract callers (`normalizeRequest`/`assertEditRequest`) see `E_BAD_PAYLOAD`. No store migration: `HASH_STORE_VERSION` stays 10.
 
 **Gate.** `pnpm run typecheck && pnpm test && pnpm run build` exit 0 (248 files / 2589 tests). Prompt parity pins green; the retired v1.4.0 body (`79df738…`) classifies `refresh`.
 

@@ -8,7 +8,7 @@
 
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import {
-  normalizeRequest as normReq,
+  normalizeRequest,
   anchorFromSchema,
   anchorToSchema,
   assertEditRequest,
@@ -184,7 +184,7 @@ export function buildEditTool(io: FileIO, sandbox: FsSandboxController) {
           const sessionKey = execSessionKey(exec);
           const signal = exec.signal;
 
-          const canonical = normReq(args);
+          const canonical = normalizeRequest(args);
           assertEditRequest(canonical);
           const req = canonical;
           const resolvedFile = req.file;
