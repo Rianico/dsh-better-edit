@@ -34,7 +34,7 @@ import {
 } from "./preset-toolset.js";
 import { markInstallRowActivated, recordInstallDiagnostic } from "./install-diagnostics.js";
 import { toolPolicyFrom } from "./tool-policy.js";
-import { agentScopeKey, registerWithReclaim } from "./reclaim.js";
+import { readAgentToolView, registerWithReclaim } from "./reclaim.js";
 import { initHasher } from "./hashline/hash-assign.js";
 import {
   composeSections,
@@ -180,11 +180,9 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       }
     };
 
-    const view = toolsSvc as { get?: (name: string, scope?: unknown) => unknown } | undefined;
-    const scopeKey = agentScopeKey(agent.ctx) ?? agent;
     const hasTool = (name: string, def: unknown): boolean => {
       try {
-        return view?.get?.(name, scopeKey) === def;
+        return readAgentToolView(toolsSvc, name, agent.ctx, agent) === def;
       } catch {
         return false;
       }

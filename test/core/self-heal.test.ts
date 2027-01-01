@@ -21,6 +21,7 @@ function createMocks(opts?: {
   replace?: "installs" | "noop" | "throws";
   realScheduler?: boolean;
   hostShape?: "record" | "definition";
+  taggedScopeKey?: object;
 }) {
   const hostShape = opts?.hostShape ?? "record";
   const readDef = { name: "read" };
@@ -99,6 +100,9 @@ function createMocks(opts?: {
       };
     },
   };
+  if (opts?.taggedScopeKey !== undefined) {
+    (agentCtx as Record<symbol, unknown>)[Symbol("dsh.scope")] = opts.taggedScopeKey;
+  }
 
   const toolsSvc: Record<string, unknown> = {
     layers: { scoped },
@@ -246,6 +250,16 @@ describe("self-heal watcher", () => {
     expect(plugin).toMatchObject({ agent: "agent-1", active: "plugin", gap: false });
     expect(mocks.warnCalls, "one visible line for one transition").toHaveLength(1);
     expect(mocks.warnCalls[0]).toContain("dsh-better-edit: tool state");
+  });
+
+  it("classifies tools through the raw-agent view even when the ctx carries a tagged scope key", () => {
+    const mocks = createMocks({
+      taggedScopeKey: { id: "tagged" },
+      global: { read: { name: "global-read" }, edit: { name: "global-edit" } },
+    });
+    mocks.idleChange();
+    expect(mocks.registerCalls).toBe(0);
+    expect(mocks.warnCalls).toHaveLength(0);
   });
 
   it("heals every owned tool taken over in one turn", () => {

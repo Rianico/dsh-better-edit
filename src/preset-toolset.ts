@@ -3,7 +3,7 @@
  * register. `read` is unconditional unless the bound preset composes it and
  * the agent's effective pre-install view denies it; every mutating tool is
  * installed only when the agent view resolves it. The probe is synchronous:
- * `tools.get(name, agentScopeKey(agent.ctx))` is the agent view (composition
+ * `readAgentToolView(tools, name, agent.ctx, agent)` is the agent view (composition
  * minus restrictions), and the bound generation — which answers the
  * composition question — is `scopeParentOf(agentScopeKey(agent.ctx))`.
  *
@@ -11,7 +11,7 @@
  */
 import type { Context } from "@deepseek-ai/cordis";
 
-import { agentPresetKey, agentScopeKey } from "./reclaim.js";
+import { agentPresetKey, readAgentToolView } from "./reclaim.js";
 import { emitPluginNotice } from "./notice-channel.js";
 
 /** The hashline-owned tools one install may register. */
@@ -227,9 +227,9 @@ export function probeToolset(
   }
 
   try {
-    const scopeKey = agentScopeKey(agent.ctx) ?? agent;
     const presetKey = agentPresetKey(agent.ctx, agent);
-    const resolves = (name: string): boolean => tools.get(name, scopeKey) !== undefined;
+    const resolves = (name: string): boolean =>
+      readAgentToolView(tools, name, agent.ctx, agent) !== undefined;
     const answers: ProbeAnswers = {
       readComposed: presetKey !== undefined && tools.get("read", presetKey) !== undefined,
       readAdmitted: resolves("read"),
