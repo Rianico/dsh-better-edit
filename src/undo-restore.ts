@@ -131,6 +131,28 @@ export interface UndoRestoreReport {
 }
 
 /**
+ * Best-effort promotion clear (ADR-0020 R2): a served-store fault or a
+ * card-cache fault never fails the undo; the caller falls through to its
+ * in-memory reservation update either way.
+ */
+async function clearRetiredAnchorsBestEffort(
+  sessionKey: string,
+  absolutePath: string,
+): Promise<void> {
+  try {
+    const store = await loadServedStore();
+    store.clearRetiredAnchors(sessionKey, absolutePath);
+    try {
+      store.clearCards(sessionKey, absolutePath);
+    } catch {
+      return;
+    }
+  } catch {
+    return;
+  }
+}
+
+/**
  * Restore one validated member: rehash, rewrite at its effective ending,
  * adopt the snapshot, and re-serve. `finalizeInStore` runs inside the same
  * store unit after the snapshot upsert and anchor retirement — the
@@ -156,17 +178,7 @@ export async function restoreUndoMember(args: {
   let reservedHashes = new Set(reservations.reservedHashes);
   let retiredHashes = new Set(reservations.retiredHashes);
   const promoteRetiredForAnchorSpace = async (): Promise<void> => {
-    try {
-      const store = await loadServedStore();
-      store.clearRetiredAnchors(sessionKey, absolutePath);
-      try {
-        store.clearCards(sessionKey, absolutePath);
-      } catch {
-        // HACK: card state is a cache; the retry proceeds without it
-      }
-    } catch {
-      // HACK: a store fault must not fail the undo — the in-memory reservation state carries on (ADR-0020 R2)
-    }
+    await clearRetiredAnchorsBestEffort(sessionKey, absolutePath);
     const served = new Set([...reservedHashes].filter((h) => !retiredHashes.has(h)));
     retiredHashes = new Set();
     reservedHashes = served;
