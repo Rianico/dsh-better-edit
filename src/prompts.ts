@@ -75,13 +75,3 @@ export const UNDO_GUIDANCE: ToolGuidance = {
     "`undo_last_edit`: the restored diff\u2019s `+HASH│` and ` HASH│` rows carry the file\u2019s original pre-edit anchors for follow-up edits \u2014 unless the result says the rows were NOT recorded as served, then re-read.",
   ],
 };
-
-/**
- * @deprecated batch_edit guidance seam was removed with ADR-0003 (payload contract
- * merged batch_edit into edit's {file, edits:[...]} arity). This alias
- * is kept for backwards compat — use EDIT_DESCRIPTION. The guidance system no
- * longer includes tool:batch_edit.
- */
-export const BATCH_EDIT_DESCRIPTION = EDIT_DESCRIPTION;
-/** @deprecated see BATCH_EDIT_DESCRIPTION — use EDIT_GUIDANCE */
-export const BATCH_EDIT_GUIDANCE: ToolGuidance = EDIT_GUIDANCE;

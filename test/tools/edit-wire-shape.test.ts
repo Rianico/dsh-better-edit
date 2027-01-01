@@ -5,7 +5,6 @@ import {
   editRequestFrom,
   normalizeRequest,
   normalizedEdit,
-  prepareEditArguments,
 } from "../../src/contract.js";
 import { buildEditTool } from "../../src/tool-edit.js";
 import { localIO } from "../../src/fs-bridge.js";
@@ -150,11 +149,13 @@ describe("edit payload wire shape", () => {
       }),
     ).toBeUndefined();
     expect(() =>
-      prepareEditArguments({
-        file: "sample.ts",
-        operations: [{ anchor_from: "aB3", anchor_to: "cD4", text: "new" }],
-        edits: [["aB3", "cD4", "new"]],
-      }),
+      assertEditRequest(
+        normalizeRequest({
+          file: "sample.ts",
+          operations: [{ anchor_from: "aB3", anchor_to: "cD4", text: "new" }],
+          edits: [["aB3", "cD4", "new"]],
+        }),
+      ),
     ).toThrow(/E_BAD_PAYLOAD/);
 
     expect(
@@ -227,12 +228,12 @@ describe("edit payload wire shape — dry_run root field", () => {
   it("keeps root closure: an extra key is still refused", () => {
     const closed = { ...payload, dry_run: true, extra: 1 };
     expect(editRequestFrom(closed)).toBeUndefined();
-    expect(() => prepareEditArguments(closed)).toThrow(/E_BAD_PAYLOAD/);
+    expect(() => assertEditRequest(normalizeRequest(closed))).toThrow(/E_BAD_PAYLOAD/);
   });
 
-  it("prepareEditArguments returns the folded dry_run", () => {
-    expect(prepareEditArguments({ ...payload, dry_run: true }).dry_run).toBe(true);
-    expect(prepareEditArguments(payload).dry_run).toBe(false);
+  it("normalizeRequest returns the folded dry_run", () => {
+    expect(normalizeRequest({ ...payload, dry_run: true }).dry_run).toBe(true);
+    expect((normalizeRequest(payload) as Record<string, unknown>).dry_run).toBe(false);
   });
 
   it("refuses a normalized record whose dry_run was forced non-boolean", () => {
@@ -273,7 +274,7 @@ describe("edit payload wire shape — allow_encoding_migration root field", () =
       allow_encoding_migration: "utf8",
     });
     expect(editRequestFrom(payload)).not.toHaveProperty("allow_encoding_migration");
-    expect(prepareEditArguments({ ...payload, allow_encoding_migration: "refuse" })).toMatchObject({
+    expect(normalizeRequest({ ...payload, allow_encoding_migration: "refuse" })).toMatchObject({
       allow_encoding_migration: "refuse",
     });
 

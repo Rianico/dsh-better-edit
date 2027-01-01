@@ -66,7 +66,7 @@ resend never acted on it and the next resend tripped `E_NOOP_LOOP` (issue #116).
 The Decision bullet above — "warnings/driftNotice in `details` carry `[USER]`" —
 described the drift channel, not a routing rule, and was already untrue for the
 lease-shape warnings (`W_NEVER_SERVED_SHAPE`, `W_SERVED_PREFIX_MISMATCH`, both
-`MODEL`). Warnings ride `content` (`finalizeResult` appends `warnBlock`) as well as
+`MODEL`). Warnings ride `content` (`buildBatchResult` appends `warnBlock`) as well as
 `details`, so a registry-rendered warning must name the actor its text addresses;
 headerless notice strings appended outside the registry are a separate follow-up.
 

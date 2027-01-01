@@ -3,7 +3,6 @@ import {
   itemFromTuple,
   editRequestFrom,
   normalizeRequest,
-  prepareEditArguments,
   assertEditRequest,
   assertReadRequest,
   assertUndoRequest,
@@ -118,10 +117,12 @@ describe("coverage: contract.ts", () => {
     expect(isNormalizedEdit({ [normalizedEdit]: false } as any)).toBe(false);
   });
 
-  it("prepareEditArguments refuses with the fault and one shape line", () => {
+  it("normalizeRequest + assertEditRequest refuse with the fault and one shape line", () => {
     const SHAPE =
       "Edit payload: { file, edits: [{ anchor_from, anchor_to, text|text_ref, at? }], mode?, dry_run?, allow_encoding_migration? }";
-    expect(() => prepareEditArguments({ path: "a", edits: [["a", "b", "c"]] })).not.toThrow();
+    expect(() =>
+      assertEditRequest(normalizeRequest({ path: "a", edits: [["a", "b", "c"]] })),
+    ).not.toThrow();
     for (const bad of [
       null,
       undefined,
@@ -130,13 +131,13 @@ describe("coverage: contract.ts", () => {
     ]) {
       let message = "";
       try {
-        prepareEditArguments(bad);
+        assertEditRequest(normalizeRequest(bad));
         expect.unreachable();
       } catch (error) {
         message = String((error as Error).message);
       }
       expect(message).toContain("[E_BAD_PAYLOAD]");
-      expect(message).toContain("Edit arguments are malformed.");
+      expect(message).toContain("Edit request is malformed.");
       expect(message.split(SHAPE).length - 1, message).toBe(1);
       expect(message).not.toContain("Received");
       expect(message.length, message).toBeLessThanOrEqual(180);

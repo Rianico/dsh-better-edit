@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeAll } from "vitest";
 import { ServedRejectionError } from "../../src/hashline/served-evidence.js";
-import { finalizeToolResult } from "../../src/edit-response.js";
+import { buildBatchResult, type BatchSection } from "../../src/edit-response.js";
 import { applyEdit, lineHashesPure, type HEdit } from "../../src/hashline/index.js";
 import { initHasher } from "../../src/hashline/hash-assign.js";
 
@@ -33,27 +33,48 @@ describe("applyEdit — stale range beats would-empty", () => {
     expect((error as ServedRejectionError).code).toBe("E_STALE_RANGE");
   });
 });
-describe("finalizeToolResult", () => {
-  it("assembles diff, warnings, and drift notice and returns served rows", () => {
-    const result = finalizeToolResult({
-      diff: "+a\n-b",
-      warnings: ["W1"],
-      driftNotice: "drift: 1 line(s) changed outside the range:",
-      servedRows: [{ position: 0, hash: "abc" }],
-    });
-    expect(result.content).toEqual([
-      {
-        type: "text",
-        text: "+a\n-b\n\nW1",
-      },
+describe("buildBatchResult — serve seam", () => {
+  const appliedSection: BatchSection = {
+    path: "a.ts",
+    originalNormalized: "alpha\nbeta\n",
+    result: "alpha\nBETA\n",
+    originalHashes: ["AAA", "BBB"],
+    resultHashes: ["AAA", "CCC"],
+    warnings: ["W1"],
+    driftNotice: "drift: 1 line(s) changed outside the range:",
+    appliedCount: 1,
+    noopCount: 0,
+    totalAddedLines: 1,
+    totalRemovedLines: 1,
+  };
+
+  it("assembles summary, warnings and diff card and returns served rows in details", () => {
+    const result = buildBatchResult([appliedSection]);
+    const text = result.content[0]!.text;
+    expect(text).toContain("Successfully edited 1 file(s)");
+    expect(text).toContain("\n\nW1");
+    expect(text).not.toContain("drift: 1 line(s) changed outside the range:");
+    expect(result.details.driftNotice).toBe("drift: 1 line(s) changed outside the range:");
+    expect(result.details.servedRows).toEqual([
+      { position: 0, hash: "AAA" },
+      { position: 1, hash: "CCC" },
     ]);
-    expect(result.servedRows).toEqual([{ position: 0, hash: "abc" }]);
   });
 
-  it("omits served rows and blocks when absent", () => {
-    const result = finalizeToolResult({ diff: "+a\n-b" });
-    expect(result.content).toEqual([{ type: "text", text: "+a\n-b" }]);
-    expect(result.servedRows).toBeUndefined();
+  it("omits served rows for an all-noop batch", () => {
+    const result = buildBatchResult([
+      {
+        ...appliedSection,
+        result: appliedSection.originalNormalized,
+        resultHashes: appliedSection.originalHashes,
+        appliedCount: 0,
+        noopCount: 1,
+        totalAddedLines: 0,
+        totalRemovedLines: 0,
+      },
+    ]);
+    expect(result.details.servedRows).toBeUndefined();
+    expect(result.content[0]!.text).toContain("Classification: noop");
   });
 });
 

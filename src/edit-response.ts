@@ -2,7 +2,6 @@ import type { ServedRow } from "./hashline/anchor-pipeline.js";
 import { genDiff, genDiffFromLines } from "./edit-diff.js";
 import { formatWarning } from "./domain-errors.js";
 import { truncateHead, formatSize } from "./file-view.js";
-import { clipLine } from "./utils.js";
 import { buildEditPresentation } from "./presentation-meta.js";
 import type { DiffHunk, EditPresentation } from "./presentation-meta.js";
 
@@ -46,30 +45,6 @@ export type RMetrics = {
   removed_lines?: number;
 };
 
-export type RMeta = {
-  editsAttempted: number;
-  noopEditsCount: number;
-  firstChangedLine?: number;
-  lastChangedLine?: number;
-  addedLines: number;
-  removedLines: number;
-};
-
-type NEditEntry = {
-  loc: string;
-  currentContent: string;
-};
-
-export interface NoopInput {
-  path: string;
-  noopEdit: NEditEntry | undefined;
-  snapshotId?: string;
-  editMeta: RMeta;
-  warnings: string[] | undefined;
-  driftNotice?: string;
-  dryRun?: boolean;
-}
-
 export function buildMetrics(args: {
   classification: "applied" | "noop";
   editsAttempted: number;
@@ -101,35 +76,6 @@ export function buildMetrics(args: {
   return metrics;
 }
 
-export interface FinalizeInput {
-  diff: string;
-  warnings?: string[];
-  driftNotice?: string;
-}
-
-export function finalizeResult(input: FinalizeInput): string {
-  const base = input.diff + warnBlock(input.warnings);
-  return base;
-}
-
-/** The `EditDetails` fields `finalizeToolResult` reads; the card source is not one of them. */
-export type FinalizeToolResultInput = Pick<
-  EditDetails,
-  "diff" | "warnings" | "driftNotice" | "servedRows"
->;
-
-export function finalizeToolResult(details: FinalizeToolResultInput): {
-  content: Array<{ type: "text"; text: string }>;
-  servedRows: ServedRow[] | undefined;
-} {
-  const text = finalizeResult({
-    diff: details.diff,
-    warnings: details.warnings,
-    driftNotice: details.driftNotice,
-  });
-  return { content: [{ type: "text", text }], servedRows: details.servedRows };
-}
-
 function warnBlock(warnings: string[] | undefined): string {
   return warnings?.length ? `\n\n${warnings.join("\n")}` : "";
 }
@@ -157,39 +103,6 @@ function formatDiffCard(diff: string): string {
   const { content, hint } = capDiffBody(diff);
   const fenced = `\n\n\`\`\`diff\n${content}\n\`\`\``;
   return hint === undefined ? fenced : `${fenced}\n\n${hint}`;
-}
-
-export function buildNoop(input: NoopInput): TResult {
-  const { path, noopEdit, snapshotId, editMeta, warnings, driftNotice } = input;
-
-  const noopDetailsText = noopEdit
-    ? `Edit for ${noopEdit.loc} is identical to current content:\n  ${noopEdit.loc}: ${clipLine(noopEdit.currentContent)}`
-    : "The edit produced identical content.";
-  const text = `No changes made to ${path}\nClassification: noop\n${noopDetailsText}${warnBlock(warnings)}`;
-
-  const metrics = buildMetrics({
-    classification: "noop",
-    editsAttempted: editMeta.editsAttempted,
-    noopEditsCount: editMeta.noopEditsCount,
-    warningsCount: warnings?.length ?? 0,
-  });
-
-  return {
-    content: [{ type: "text", text }],
-    details: {
-      diff: "",
-      firstChangedLine: undefined,
-      snapshotId,
-      classification: "noop" as const,
-      metrics,
-      ...(warnings !== undefined && warnings.length > 0 ? { warnings } : {}),
-      ...(driftNotice === undefined ? {} : { driftNotice }),
-      presentation: buildEditPresentation([], {
-        dryRun: input.dryRun === true,
-        warnings: warnings ?? [],
-      }),
-    },
-  };
 }
 
 export type BatchSection = {

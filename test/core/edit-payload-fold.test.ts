@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  assertEditRequest,
-  editRequestFrom,
-  normalizeRequest,
-  prepareEditArguments,
-} from "../../src/contract.js";
+import { assertEditRequest, editRequestFrom, normalizeRequest } from "../../src/contract.js";
 import { buildEditTool } from "../../src/tool-edit.js";
 import { localIO } from "../../src/fs-bridge.js";
 import { FsSandboxController } from "../../src/sandbox.js";
@@ -51,10 +46,12 @@ describe("edit payload fold (named-object + legacy)", () => {
       }),
     ).toBeUndefined();
     expect(() =>
-      prepareEditArguments({
-        file: "a.txt",
-        edits: [{ anchor_from: "h1", anchor_to: "h2", replacement_text: "x" }],
-      }),
+      assertEditRequest(
+        normalizeRequest({
+          file: "a.txt",
+          edits: [{ anchor_from: "h1", anchor_to: "h2", replacement_text: "x" }],
+        }),
+      ),
     ).toThrow(/E_BAD_PAYLOAD/);
   });
 
@@ -72,9 +69,9 @@ describe("edit payload fold (named-object + legacy)", () => {
     expect(
       editRequestFrom({ file: "a.txt", edits: [["h1", "h2", "x", "y"]] as any }),
     ).toBeUndefined();
-    expect(() => prepareEditArguments({ file: "a.txt", edits: [["h1", "h2"]] as any })).toThrow(
-      /E_BAD_PAYLOAD/,
-    );
+    expect(() =>
+      assertEditRequest(normalizeRequest({ file: "a.txt", edits: [["h1", "h2"]] as any })),
+    ).toThrow(/E_BAD_PAYLOAD/);
   });
 
   it("mode folding and validation are unchanged", () => {
@@ -87,9 +84,9 @@ describe("edit payload fold (named-object + legacy)", () => {
     ).toBeUndefined();
   });
 
-  it("prepareEditArguments returns schema-ready folded objects", () => {
+  it("normalizeRequest returns schema-ready folded objects", () => {
     expect(
-      prepareEditArguments({
+      normalizeRequest({
         path: "a.txt",
         edits: [["h1", "h2", "x"], { remove_from: "h3", remove_to: "h4", replacement_text: "y" }],
       }),
@@ -137,10 +134,12 @@ describe("edit payload fold (named-object + legacy)", () => {
       }).length,
     ).toBeGreaterThan(0);
     expect(() =>
-      prepareEditArguments({
-        file: "f.ts",
-        edits: [{ anchor_from: "a", anchor_to: "a", replacement_text: "b" }],
-      }),
+      assertEditRequest(
+        normalizeRequest({
+          file: "f.ts",
+          edits: [{ anchor_from: "a", anchor_to: "a", replacement_text: "b" }],
+        }),
+      ),
     ).toThrow(/E_BAD_PAYLOAD/);
   });
 });

@@ -11,7 +11,7 @@ import {
   ServedRejectionError,
   lineHashesPure,
 } from "../../src/hashline/index.js";
-import { finalizeResult, type EditDetails } from "../../src/edit-response.js";
+import { buildBatchResult, type EditDetails } from "../../src/edit-response.js";
 import { buildEditPresentation } from "../../src/presentation-meta.js";
 
 function codeOfThrow(fn: () => unknown): string | undefined {
@@ -173,7 +173,22 @@ describe("structured error codes (#55 S1)", () => {
 
 describe("batch drift note retired (#55 S2)", () => {
   it("passes warnings through with no special-casing", () => {
-    const text = finalizeResult({ diff: "d", warnings: ["Batch drift note: x", "other"] });
+    const result = buildBatchResult([
+      {
+        path: "a.ts",
+        originalNormalized: "alpha\nbeta\n",
+        result: "alpha\nBETA\n",
+        originalHashes: ["AAA", "BBB"],
+        resultHashes: ["AAA", "CCC"],
+        warnings: ["Batch drift note: x", "other"],
+        driftNotice: undefined,
+        appliedCount: 1,
+        noopCount: 0,
+        totalAddedLines: 1,
+        totalRemovedLines: 1,
+      },
+    ]);
+    const text = result.content[0]!.text;
     expect(text).toContain("Batch drift note: x");
     expect(text).toContain("other");
   });
