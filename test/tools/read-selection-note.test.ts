@@ -114,6 +114,28 @@ describe("selection-range note: grammar and placement", () => {
     });
   });
 
+  it("strips Cc/Cf code points from note names and never splits an astral character", async () => {
+    const provider = chainProvider([
+      span(5, 13, "section", `a\u007f\u0085\u200bb${"😀".repeat(70)}`, "md"),
+    ]);
+    await withTempFile("guide.md", MARKDOWN, async ({ cwd }) => {
+      const { text } = await reader({ spanProvider: provider })(cwd, {
+        path: "guide.md",
+        windows: [{ offset: 7, limit: 1 }],
+      });
+      const lines = noteLines(text);
+      expect(lines).toHaveLength(1);
+      const line = lines[0]!;
+      expect(line).not.toContain("\u007f");
+      expect(line).not.toContain("\u0085");
+      expect(line).not.toContain("\u200b");
+      expect([...line].filter((ch) => ch === "😀")).toHaveLength(58);
+      expect(
+        /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(line),
+      ).toBe(false);
+    });
+  });
+
   it("puts one note above the first row of an offset/limit page", async () => {
     await withTempFile("guide.md", MARKDOWN, async ({ cwd }) => {
       const { text } = await reader()(cwd, { path: "guide.md", offset: 7, limit: 1 });
