@@ -5,7 +5,7 @@
  * bound to it commit as one unit inside the store's re-entrant transaction owner
  * (`snapshot-store/txn.ts`). Ref: docs/adr/0070-perf-absorption-schema-chain-and-digest-migration.md
  */
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import {
   canonDigestU32,
   contentChecksum,
@@ -451,6 +451,15 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
   const activeLeaseRowsStmt = db.prepare(
     "SELECT rowid AS lease_rowid, line_id FROM served_leases WHERE file_path = ? AND retired_at IS NULL",
   );
+  let retireProbeStmt: StatementSync | undefined;
+  try {
+    retireProbeStmt = db.prepare(
+      "SELECT 1 AS absent FROM served_leases WHERE file_path = ? AND retired_at IS NULL " +
+        "AND (typeof(line_id) <> 'integer' OR line_id NOT IN (SELECT value FROM json_each(?))) LIMIT 1",
+    );
+  } catch {
+    retireProbeStmt = undefined;
+  }
   const retireLeaseRowStmt = db.prepare("UPDATE served_leases SET retired_at = ? WHERE rowid = ?");
   const refreshActiveLeasesStmt = db.prepare(
     "UPDATE served_leases SET served_snapshot_hash = ?, updated_at = ? " +
@@ -465,12 +474,28 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
   const deleteLeasesByPathStmt = db.prepare("DELETE FROM served_leases WHERE file_path = ?");
   const deleteSnapshotByIdStmt = db.prepare("DELETE FROM file_snapshots WHERE snapshot_id = ?");
 
+  function probeHasAbsentLease(path: string, lineIds: ReadonlySet<number>): boolean {
+    const probe = retireProbeStmt;
+    if (probe === undefined) return true;
+    const probed: number[] = [];
+    for (const lineId of lineIds) {
+      if (!Number.isSafeInteger(lineId)) return true;
+      probed.push(lineId);
+    }
+    try {
+      return probe.get(path, JSON.stringify(probed)) !== undefined;
+    } catch {
+      return true;
+    }
+  }
+
   function retireAbsentLeases(
     snapshotId: number,
     path: string,
     now: number,
     lineIds: ReadonlySet<number>,
   ): void {
+    if (!probeHasAbsentLease(path, lineIds)) return;
     // SAFETY: the SELECT list names these two columns; node:sqlite rows are untyped.
     const rows = activeLeaseRowsStmt.all(path) as unknown as {
       lease_rowid: number;

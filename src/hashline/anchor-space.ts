@@ -96,27 +96,68 @@ export function defaultPromoteAt(space: number): number {
 }
 
 /**
+ * Largest sparse index table a construction hint may allocate: 2× the production promotion
+ * threshold, the table length 131,072 entries need at 50% load.
+ */
+export const SPARSE_TABLE_MAX_SLOTS = 262_144;
+const SPARSE_TABLE_MIN_SLOTS = 16;
+
+/**
+ * Power-of-two sparse table size for `expectedCount` entries: at least twice the hint so the
+ * table does not grow while those entries arrive (50% load), floored at the 16-slot default and
+ * capped at `SPARSE_TABLE_MAX_SLOTS`.
+ */
+function sparseTableSlots(expectedCount: number): number {
+  const wanted = Math.max(1, expectedCount) * 2;
+  let slots = SPARSE_TABLE_MIN_SLOTS;
+  while (slots < wanted && slots < SPARSE_TABLE_MAX_SLOTS) slots *= 2;
+  return slots;
+}
+
+/**
  * A sparse occupancy seeded with an immutable reserved band. The reserved bitset is shared, never
  * cloned; sparse insertions are tracked in the open-addressed table until `promoteAt`, then the
- * dense bitset is allocated once (near-saturation fallback).
+ * dense bitset is allocated once (near-saturation fallback). An `expectedCount` hint pre-sizes
+ * the table to its final power of two so the expected entries never trigger growth; no hint keeps
+ * the exact 16-slot default.
  */
 export function newSparseOccupancy(
   space: number,
   reservedBits: Uint32Array,
   reservedCount: number,
   promoteAt: number = defaultPromoteAt(space),
+  expectedCount?: number,
 ): Occupancy {
+  const slots =
+    expectedCount === undefined ? SPARSE_TABLE_MIN_SLOTS : sparseTableSlots(expectedCount);
   return {
     bits: allocateWords(0),
     count: reservedCount,
     sparse: {
-      table: allocateWords(16).fill(SPARSE_INDEX_EMPTY),
+      table: allocateWords(slots).fill(SPARSE_INDEX_EMPTY),
       size: 0,
       promoteAt,
     },
     reservedBits,
     space,
   };
+}
+
+/**
+ * Raise a still-sparse occupancy's table to the final power of two for `expectedCount` entries,
+ * rehashing any entries already present. Never shrinks, never allocates the dense bitset, and is
+ * a no-op once the occupancy has promoted.
+ */
+export function presizeSparseOccupancy(occupancy: Occupancy, expectedCount: number): void {
+  const sparse = occupancy.sparse;
+  if (sparse === undefined) return;
+  const slots = sparseTableSlots(expectedCount);
+  if (slots <= sparse.table.length) return;
+  const grown = allocateWords(slots).fill(SPARSE_INDEX_EMPTY);
+  for (const idx of sparse.table) {
+    if (idx !== SPARSE_INDEX_EMPTY) sparseInsertRaw(grown, idx);
+  }
+  sparse.table = grown;
 }
 
 function promoteOccupancy(occupancy: Occupancy): void {

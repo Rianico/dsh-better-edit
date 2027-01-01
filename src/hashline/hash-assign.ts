@@ -211,8 +211,14 @@ const DIGIT_RESERVED_BITS = occupancyFrom(HASH_SPACE, DIGIT_RESERVED_INDICES);
 const DIGIT_RESERVED_COUNT = DIGIT_RESERVED_INDICES.length;
 
 /** The ONE occupancy initializer every allocation path uses: sparse with the shared reserved band. */
-function newOccupancy(): Occupancy {
-  return newSparseOccupancy(HASH_SPACE, DIGIT_RESERVED_BITS, DIGIT_RESERVED_COUNT);
+function newOccupancy(expectedCount?: number): Occupancy {
+  return newSparseOccupancy(
+    HASH_SPACE,
+    DIGIT_RESERVED_BITS,
+    DIGIT_RESERVED_COUNT,
+    undefined,
+    expectedCount,
+  );
 }
 
 function buildDigitReservedIndices(): number[] {
@@ -451,7 +457,7 @@ export function lineHashesPure(
 ): string[] {
   const lines = splitLines(content);
   const hashes = new Array<string>(lines.length);
-  const used = newOccupancy();
+  const used = newOccupancy(lines.length + reservedHashes.size);
   for (const hash of reservedHashes) markHashUsed(used, hash);
   const probeCursors = new Map<number, number>();
   try {
@@ -494,7 +500,7 @@ export function lineHashesAligned(
 ): string[] {
   const lines = splitLines(content);
   const hashes = new Array<string>(lines.length);
-  const used = newOccupancy();
+  const used = newOccupancy(lines.length + blocked.size + carried.size);
   for (const hash of blocked) markHashUsed(used, hash);
   for (const anchor of carried.values()) markHashUsed(used, anchor);
   const probeCursors = new Map<number, number>();
@@ -519,10 +525,17 @@ export function lineHashesAligned(
   }
   return hashes;
 }
-function hashToIndex(hash: string): number {
+const ALPHA_INDEX = new Int16Array(256).fill(-1);
+for (let alphaIndex = 0; alphaIndex < ALPH.length; alphaIndex++) {
+  ALPHA_INDEX[ALPH.charCodeAt(alphaIndex)] = alphaIndex;
+}
+
+/** Inverse of `idxToHash`: the anchor-space index, or -1 when any of the four characters is not in `ALPH`. */
+export function hashToIndex(hash: string): number {
   let idx = 0;
   for (let j = 0; j < HASH_LEN; j++) {
-    const charIdx = ALPH.indexOf(hash[j]!);
+    const code = hash.charCodeAt(j);
+    const charIdx = code < 256 ? ALPHA_INDEX[code]! : -1;
     if (charIdx < 0) return -1;
     idx = idx * ALPH.length + charIdx;
   }
@@ -565,7 +578,9 @@ export function mapStableHashes(
   const oldLines = splitLines(oldContent);
   const newLines = splitLines(newContent);
   const newHashes = new Array<string>(newLines.length);
-  const used = newOccupancy();
+  const used = newOccupancy(
+    newLines.length + oldHashes.length + (removedHashes?.size ?? 0) + reservedHashes.size,
+  );
   const probeCursors = new Map<number, number>();
   const canonCache = new Map<string, string>();
   const removed = removedHashes ?? new Set<string>();

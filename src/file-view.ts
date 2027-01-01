@@ -936,6 +936,7 @@ async function resolveNotes(
   path: string | undefined,
   windows: readonly OffsetWindow[],
   totalLines: number,
+  resolvedText: string,
 ): Promise<NoteResolution> {
   if (note === undefined || path === undefined || windows.length === 0)
     return { clauses: windows.map(() => undefined) };
@@ -943,6 +944,7 @@ async function resolveNotes(
     file: path,
     windows,
     totalLines,
+    resolvedText,
     provider: note.provider,
     enabled: note.enabled,
   });
@@ -955,12 +957,14 @@ async function pageNote(
   startLine: number,
   endLine: number,
   totalLines: number,
+  resolvedText: string,
 ): Promise<NoteResolution> {
   return resolveNotes(
     note,
     path,
     [{ offset: startLine, limit: endLine - startLine + 1 }],
     totalLines,
+    resolvedText,
   );
 }
 
@@ -988,6 +992,7 @@ async function buildWindowedPreview(params: {
   path: string | undefined;
   /** The note seam's inputs; undefined or disabled keeps every block silent. */
   note: SelectionNoteOptions | undefined;
+  resolvedText: string;
 }): Promise<{
   text: string;
   truncation?: TruncationResult;
@@ -1010,7 +1015,13 @@ async function buildWindowedPreview(params: {
   const runWindows: OffsetWindow[] = plans
     .filter((plan): plan is Extract<WindowPlan, { kind: "run" }> => plan.kind === "run")
     .map((plan) => ({ offset: plan.startLine, limit: plan.endLine - plan.startLine + 1 }));
-  const notes = await resolveNotes(params.note, params.path, runWindows, totalLines);
+  const notes = await resolveNotes(
+    params.note,
+    params.path,
+    runWindows,
+    totalLines,
+    params.resolvedText,
+  );
   let runIndex = 0;
 
   for (const plan of plans) {
@@ -1338,6 +1349,7 @@ export async function fmtReadPreview(
       verbatim,
       path,
       note: noteInput,
+      resolvedText: text,
     });
   }
   if (startLine > totalLines) {
@@ -1375,7 +1387,7 @@ export async function fmtReadPreview(
       maxTruncLines,
       verbatim,
     });
-    const page = await pageNote(noteInput, path, startLine, endIdx, totalLines);
+    const page = await pageNote(noteInput, path, startLine, endIdx, totalLines, text);
     return {
       ...oversized,
       ...(page.clauses[0] === undefined
@@ -1395,7 +1407,7 @@ export async function fmtReadPreview(
     selectedHashes,
     verbatim,
   });
-  const page = await pageNote(noteInput, path, startLine, endIdx, totalLines);
+  const page = await pageNote(noteInput, path, startLine, endIdx, totalLines, text);
   return {
     text: page.clauses[0] === undefined ? normal.preview : `${page.clauses[0]}\n${normal.preview}`,
     truncation: normal.truncation.truncated ? normal.truncation : undefined,

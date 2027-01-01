@@ -166,9 +166,11 @@ export function alignToLatestLineage(
   }));
   const pairing = pairLineage(prev, curr);
 
+  const completePairing = contiguous && pairing.size === latest.length;
   const byLineNumber = contiguous ? undefined : new Map(latest.map((row) => [row.lineNumber, row]));
-  const pairedFlags = contiguous ? new Uint8Array(latest.length + 1) : undefined;
-  const pairedSet = contiguous ? undefined : new Set<number>();
+  const pairedFlags =
+    !completePairing && contiguous ? new Uint8Array(latest.length + 1) : undefined;
+  const pairedSet = !completePairing && !contiguous ? new Set<number>() : undefined;
   const markPaired = (lineNumber: number): void => {
     if (pairedFlags !== undefined) pairedFlags[lineNumber] = 1;
     else pairedSet!.add(lineNumber);
@@ -177,13 +179,23 @@ export function alignToLatestLineage(
     pairedFlags !== undefined ? pairedFlags[lineNumber] === 1 : pairedSet!.has(lineNumber);
   const carried = new Map<number, string>();
   const lineIds: (number | null)[] = Array.from({ length: lines.length }, () => null);
+  const blocked = new Set<string>(reservedHashes);
   for (const [prevLine, currLine] of pairing) {
     const row = contiguous ? latest[prevLine - 1] : byLineNumber!.get(prevLine);
     if (row === undefined) continue;
     lineIds[currLine - 1] = row.lineId;
     if (!HASH_RE.test(row.anchor)) continue;
     carried.set(currLine, row.anchor);
-    markPaired(prevLine);
+    if (completePairing) blocked.add(row.anchor);
+    else markPaired(prevLine);
+  }
+
+  if (completePairing) {
+    return {
+      hashes: lineHashesAligned(content, carried, blocked, reservedCount, servedCount, seed),
+      lineIds,
+      retired: new Set<string>(),
+    };
   }
 
   const seenCanons = new Set<string>();
@@ -192,7 +204,6 @@ export function alignToLatestLineage(
     if (seenCanons.has(row.canonHash)) twinCanons.add(row.canonHash);
     else seenCanons.add(row.canonHash);
   }
-  const blocked = new Set<string>(reservedHashes);
   for (const row of latest) {
     if (!HASH_RE.test(row.anchor)) continue;
     if (isPaired(row.lineNumber) || twinCanons.has(row.canonHash)) blocked.add(row.anchor);

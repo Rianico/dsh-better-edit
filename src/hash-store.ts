@@ -2194,8 +2194,7 @@ function makeDomainStore(
     getSnapshot(path, content) {
       const view = lineageStore.snapshotViewFor(path, snapshotHashFor(content));
       if (view === undefined || view.lineCount !== splitLines(content).length) return undefined;
-      const anchors = view.anchors();
-      return anchors.every((anchor) => HASH_RE.test(anchor)) ? anchors : undefined;
+      return view.anchors();
     },
     getSnapshotView(path, content) {
       return lineageStore.snapshotViewFor(path, snapshotHashFor(content));

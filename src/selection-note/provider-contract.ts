@@ -40,9 +40,18 @@ interface AnchorWindow {
 /** The window shape the seam accepts; `read` delegates anchor resolution to admission. */
 export type SpanWindow = OffsetWindow | AnchorWindow;
 
+/** Text the read path already resolved, so a provider can skip re-reading the file. */
+export interface ResolvedTextContext {
+  readonly resolvedText?: string;
+}
+
 /** The boundary provider seam. */
 export interface SpanProvider {
-  enclosingChain(file: string, window: SpanWindow): ChainAnswer | Promise<ChainAnswer>;
+  enclosingChain(
+    file: string,
+    window: SpanWindow,
+    context?: ResolvedTextContext,
+  ): ChainAnswer | Promise<ChainAnswer>;
 }
 
 /** One 1-indexed inclusive line range. */

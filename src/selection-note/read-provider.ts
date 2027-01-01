@@ -66,10 +66,10 @@ export function createReadSpanProvider(
     prefetch(cwd?: string) {
       return ast.prefetch?.(cwd);
     },
-    enclosingChain(file, window) {
+    enclosingChain(file, window, context) {
       if (isMarkdownPath(file)) return markdown.enclosingChain(file, window);
       if (isDataPath(file)) return { refusal: "no_provider" };
-      if (isPlainTextPath(file)) return paragraph.enclosingChain(file, window);
+      if (isPlainTextPath(file)) return paragraph.enclosingChain(file, window, context);
       return ast.enclosingChain(file, window);
     },
     outline(file) {
