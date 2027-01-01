@@ -18,7 +18,7 @@ All notable changes to this project will be documented in this file.
 ### Miscellaneous Chores
 
 * **bench:** refresh the runtime benchmark baseline for schema v16 — capture `benchmark/baselines/baa4d449-darwin-arm64-node26.json` with host, commit and command metadata and the `warmWindowRead` scenario, document methodology, gate semantics and reproducibility in `benchmark/README.md`, and record the comparison against the previous v13 baseline in `docs/absorption-plan.md`. (#430)
-* **scaffold:** refresh git and CI projections — hardened `changelog-check.yml` (`edited` trigger, masked/fenced `Landing:` parser, stale-draft guard) and `scripts/changelog-gate.py` (title-grammar audit, prose-in-section rejection, `(BREAKING CHANGE) (#N)` attribution; `--stamp` retired for pr-land auto-stamp), add `.gitmessage`, install the canonical PR template, and record divergences holding `commitlint.config.js`, `scripts/release-changelog.mjs` and `ci.yml` (ADR-0044 windows job) against template bytes that would break the comment gate or weaken CI.
+* **scaffold:** refresh git and CI projections — hardened `changelog-check.yml` (`edited` trigger, masked/fenced `Landing:` parser, stale-draft guard) and `scripts/changelog-gate.py` (title-grammar audit, prose-in-section rejection, `(BREAKING CHANGE) (#N)` attribution; `--stamp` retired for pr-land auto-stamp), add `.gitmessage`, install the canonical PR template, and record divergences holding `commitlint.config.js`, `scripts/release-changelog.mjs` and `ci.yml` (ADR-0044 windows job) against template bytes that would break the comment gate or weaken CI. (#435)
 
 ## [1.10.2] - 2026-12-31
 
