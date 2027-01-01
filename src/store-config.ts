@@ -22,6 +22,7 @@ import {
   ENCODING_MIGRATION_CONSENTS,
   ENCODING_MIGRATION_ENV_VAR,
   isEncodingMigrationConsent,
+  type EncodingMigrationConsent,
   parseEnvEncodingMigrationConsent,
 } from "./encoding-consent.js";
 import { emitPluginNotice } from "./notice-channel.js";
@@ -148,7 +149,7 @@ function normalizeStoreDir(v: string): string | undefined {
   return isAbsolute(expanded) ? expanded : undefined;
 }
 
-function parseAutoGitIgnoreRaw(v: string): boolean | undefined {
+function parseBooleanRaw(v: string): boolean | undefined {
   const t = v.trim().toLowerCase();
   if (t === "true") return true;
   if (t === "false") return false;
@@ -165,116 +166,309 @@ function parseSupportedEncodingsRaw(v: string): string[] | undefined {
   return items;
 }
 
-const StoreConfigSchema = z.object({
-  storeDir: z
-    .string()
-    .default("central")
-    .transform((v) => normalizeStoreDir(v) ?? "central"),
-  autoGitignore: z.boolean().default(false),
-  autoGuessEncoding: z.boolean().default(false),
-  normalizeToUtf8: z.boolean().default(false),
-  allowEncodingMigration: z.enum(ENCODING_MIGRATION_CONSENTS).optional(),
-  supportedEncodings: z.array(z.string()).default([...SUPPORTED_ENCODINGS]),
-  spanMode: z.enum(["hint", "strict"]).default("hint"),
-  selectionRange: z.boolean().default(SELECTION_RANGE_DEFAULT),
-  undo_ttl_s: z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER).default(604800),
-  storeMaxAgeS: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).default(2592000),
-  storeMaxTotalBytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(524288000),
-  eol: z.enum(EOL_SETTINGS).default(EOL_DEFAULT),
-  janitor: z.enum(JANITOR_SETTINGS).default(JANITOR_DEFAULT),
-  janitorIntervalMs: z
-    .number()
-    .int()
-    .min(1)
-    .max(JANITOR_INTERVAL_MS_MAX)
-    .default(JANITOR_INTERVAL_MS_DEFAULT),
-  janitorBatchSize: z
-    .number()
-    .int()
-    .min(1)
-    .max(JANITOR_BATCH_SIZE_MAX)
-    .default(JANITOR_BATCH_SIZE_DEFAULT),
-});
+/** Legacy `storeMaxAgeS` spellings, in precedence order after the primary key. */
+interface LegacyStoreMaxAgeAlias {
+  yamlKey: string;
+  unit: "seconds" | "days";
+}
 
-export type StoreConfig = z.infer<typeof StoreConfigSchema>;
+/**
+ * One key's complete declaration: schema, parsers, notices, and the
+ * default-YAML/complement rendering. Adding a key is adding one entry here.
+ */
+interface StoreConfigKeyDecl<V> {
+  schema: z.ZodType<V, any>;
+  parseFs: (raw: string) => V | undefined;
+  parseEnv?: (raw: string) => V | undefined;
+  envVar?: string;
+  fsInvalidNotice?: (raw: string) => string;
+  envInvalidNotice?: (raw: string, base: Readonly<Record<string, unknown>>) => string;
+  complement?: boolean;
+  yamlComments: string;
+  yamlLine?: string;
+  yamlOrder: number;
+  yamlBlankBefore?: boolean;
+  aliases?: readonly LegacyStoreMaxAgeAlias[];
+}
 
-const DEFAULT_CONFIG: StoreConfig = StoreConfigSchema.parse({});
+function parseBoundedIntRaw(raw: string, min: number, max: number): number | undefined {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= min && n <= max ? n : undefined;
+}
+
+const STORE_CONFIG_DECLS = {
+  storeDir: {
+    schema: z
+      .string()
+      .default("central")
+      .transform((v) => normalizeStoreDir(v) ?? "central"),
+    parseFs: normalizeStoreDir,
+    parseEnv: (raw: string): string | undefined => {
+      const trimmed = raw.trim();
+      return trimmed.length === 0 ? undefined : normalizeStoreDir(trimmed);
+    },
+    envVar: "DSH_BETTER_EDIT_STORE_DIR",
+    fsInvalidNotice: (raw: string) =>
+      `dsh-better-edit: storeDir "${raw}" illegal/malformed — not absolute after expand, fallback to central`,
+    envInvalidNotice: (raw: string, base: Readonly<Record<string, unknown>>) =>
+      raw.trim().length === 0
+        ? `dsh-better-edit: DSH_BETTER_EDIT_STORE_DIR empty — fallback to ${base.storeDir}`
+        : `dsh-better-edit: DSH_BETTER_EDIT_STORE_DIR "${raw}" illegal/malformed — not absolute after expand, fallback to central`,
+    yamlComments:
+      '# where the store lives: "central" (default, in $DSH_HOME/.../runtime/<name>-<hash8>/) | "workspace" (legacy <ws>/.dsh_better_edit/) | "/abs/path" (custom root)',
+    yamlOrder: 1,
+    yamlBlankBefore: true,
+  },
+  autoGitignore: {
+    schema: z.boolean().default(false),
+    parseFs: parseBooleanRaw,
+    envVar: "DSH_BETTER_EDIT_AUTO_GITIGNORE",
+    fsInvalidNotice: (raw: string) =>
+      `dsh-better-edit: autoGitignore "${raw}" invalid — expected true|false, fallback to false`,
+    envInvalidNotice: (raw: string, base: Readonly<Record<string, unknown>>) =>
+      `dsh-better-edit: DSH_BETTER_EDIT_AUTO_GITIGNORE "${raw}" invalid — expected true|false, fallback to ${base.autoGitignore}`,
+    yamlComments:
+      '# workspace only: when .git exists but .gitignore lacks .dsh_better_edit/, true = auto-append ".dsh_better_edit/", false = warn once',
+    yamlOrder: 2,
+    yamlBlankBefore: true,
+  },
+  autoGuessEncoding: {
+    schema: z.boolean().default(false),
+    parseFs: parseBooleanRaw,
+    envVar: "DSH_BETTER_EDIT_AUTO_GUESS_ENCODING",
+    fsInvalidNotice: (raw: string) =>
+      `dsh-better-edit: autoGuessEncoding "${raw}" invalid — expected true|false`,
+    envInvalidNotice: () =>
+      `dsh-better-edit: DSH_BETTER_EDIT_AUTO_GUESS_ENCODING invalid — expected true|false`,
+    yamlComments: `# encoding: deterministic BOM→UTF-8 first, guessing only when autoGuessEncoding:true
+# when true, FS_NOT_TEXT scores supportedEncodings and surfaces top-3 previews for model pick`,
+    yamlOrder: 3,
+    yamlBlankBefore: true,
+  },
+  normalizeToUtf8: {
+    schema: z.boolean().default(false),
+    parseFs: parseBooleanRaw,
+    envVar: "DSH_BETTER_EDIT_NORMALIZE_TO_UTF8",
+    fsInvalidNotice: (raw: string) =>
+      `dsh-better-edit: normalizeToUtf8 "${raw}" invalid — expected true|false`,
+    envInvalidNotice: () =>
+      `dsh-better-edit: DSH_BETTER_EDIT_NORMALIZE_TO_UTF8 invalid — expected true|false`,
+    yamlComments:
+      '# legacy spelling for the migration consent below: true = "utf8" (no BOM); kept for existing configs',
+    yamlOrder: 4,
+  },
+  allowEncodingMigration: {
+    schema: z.enum(ENCODING_MIGRATION_CONSENTS).optional(),
+    parseFs: (raw: string): EncodingMigrationConsent | undefined =>
+      isEncodingMigrationConsent(raw) ? raw : undefined,
+    parseEnv: parseEnvEncodingMigrationConsent,
+    envVar: ENCODING_MIGRATION_ENV_VAR,
+    fsInvalidNotice: (raw: string) =>
+      `dsh-better-edit: allowEncodingMigration "${raw}" invalid — expected refuse|utf8|utf8bom`,
+    envInvalidNotice: (raw: string) =>
+      `dsh-better-edit: ${ENCODING_MIGRATION_ENV_VAR} "${raw}" invalid — expected refuse|utf8|utf8bom, fallback to normalizeToUtf8`,
+    complement: false,
+    yamlComments: `# encoding migration consent (supported): refuse (default) | utf8 | utf8bom
+# utf8 = convert a legacy file to UTF-8 without a BOM; utf8bom = convert and write one leading UTF-8 BOM (BOM-aware readers decode it as UTF-8)
+# left commented out on purpose: an explicit value outranks the legacy normalizeToUtf8 spelling above`,
+    yamlLine: "# allowEncodingMigration: refuse",
+    yamlOrder: 5,
+  },
+  supportedEncodings: {
+    schema: z.array(z.string()).default([...SUPPORTED_ENCODINGS]),
+    parseFs: parseSupportedEncodingsRaw,
+    envVar: "DSH_BETTER_EDIT_SUPPORTED_ENCODINGS",
+    fsInvalidNotice: (raw: string) => `dsh-better-edit: supportedEncodings "${raw}" invalid`,
+    envInvalidNotice: () => `dsh-better-edit: DSH_BETTER_EDIT_SUPPORTED_ENCODINGS invalid`,
+    yamlComments: "# allowlist scored for top-3 previews when autoGuessEncoding:true",
+    yamlOrder: 6,
+  },
+  spanMode: {
+    schema: z.enum(["hint", "strict"]).default(SPAN_MODE_DEFAULT),
+    parseFs: parseSpanMode,
+    envVar: SPAN_MODE_ENV_VAR,
+    fsInvalidNotice: (raw: string) =>
+      `dsh-better-edit: spanMode "${raw}" invalid — expected hint|strict, fallback to ${SPAN_MODE_DEFAULT}`,
+    envInvalidNotice: (raw: string, base: Readonly<Record<string, unknown>>) =>
+      `dsh-better-edit: ${SPAN_MODE_ENV_VAR} "${raw}" invalid — expected hint|strict, fallback to ${base.spanMode}`,
+    yamlComments: `# served-span policy for edit payloads: "hint" (default; disclose a replaced unserved interior) |
+# "strict" (refuse before any write — audit/CI)`,
+    yamlOrder: 7,
+    yamlBlankBefore: true,
+  },
+  selectionRange: {
+    schema: z.boolean().default(SELECTION_RANGE_DEFAULT),
+    parseFs: parseSelectionRange,
+    envVar: SELECTION_RANGE_ENV_VAR,
+    fsInvalidNotice: (raw: string) =>
+      `dsh-better-edit: selectionRange "${raw}" invalid — expected true|false, fallback to ${SELECTION_RANGE_DEFAULT}`,
+    envInvalidNotice: (raw: string, base: Readonly<Record<string, unknown>>) =>
+      `dsh-better-edit: ${SELECTION_RANGE_ENV_VAR} "${raw}" invalid — expected true|false, fallback to ${base.selectionRange}`,
+    yamlComments: `# selection-range note: true (default) prints one leading ◤ line naming what encloses a windowed
+# served read; false silences it without touching outline mode`,
+    yamlOrder: 8,
+    yamlBlankBefore: true,
+  },
+  undo_ttl_s: {
+    schema: z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER).default(604800),
+    parseFs: (raw: string) => parseBoundedIntRaw(raw, -1, Number.MAX_SAFE_INTEGER),
+    fsInvalidNotice: (raw: string) =>
+      `dsh-better-edit: undo_ttl_s "${raw}" invalid — expected int -1 or >=0, fallback to 604800`,
+    yamlComments: "# undo history TTL in seconds; -1 = keep forever (default 604800 = 7 days)",
+    yamlOrder: 10,
+    yamlBlankBefore: true,
+  },
+  storeMaxAgeS: {
+    schema: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).default(2592000),
+    parseFs: (raw: string) => parseBoundedIntRaw(raw, 1, Number.MAX_SAFE_INTEGER),
+    fsInvalidNotice: (raw: string) =>
+      `dsh-better-edit: storeMaxAgeS "${raw}" invalid — expected int >=1 (seconds)`,
+    yamlComments:
+      "# central janitor: max idle age in seconds before evicting runtime/<name>-<hash8>/ (default 2592000 = 30 days)",
+    yamlOrder: 11,
+    yamlBlankBefore: true,
+    aliases: [
+      { yamlKey: "store_max_age_s", unit: "seconds" },
+      { yamlKey: "storeMaxAgeDays", unit: "days" },
+      { yamlKey: "store_max_age_days", unit: "days" },
+    ],
+  },
+  storeMaxTotalBytes: {
+    schema: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(524288000),
+    parseFs: (raw: string) => parseBoundedIntRaw(raw, 0, Number.MAX_SAFE_INTEGER),
+    fsInvalidNotice: (raw: string) =>
+      `dsh-better-edit: storeMaxTotalBytes "${raw}" invalid — expected int >=0`,
+    yamlComments:
+      "# central janitor: max total bytes under runtime/ before LRU eviction (default 524288000 = 500 MB)",
+    yamlOrder: 12,
+    yamlBlankBefore: true,
+  },
+  eol: {
+    schema: z.enum(EOL_SETTINGS).default(EOL_DEFAULT),
+    parseFs: (raw: string): EolSetting | undefined => (isEolSetting(raw) ? raw : undefined),
+    parseEnv: parseEnvEolSetting,
+    envVar: EOL_ENV_VAR,
+    fsInvalidNotice: (raw: string) =>
+      `dsh-better-edit: eol "${raw}" invalid — expected AUTO|LF|CRLF|CR, fallback to ${EOL_DEFAULT}`,
+    envInvalidNotice: (raw: string, base: Readonly<Record<string, unknown>>) =>
+      `dsh-better-edit: ${EOL_ENV_VAR} "${raw}" invalid — expected AUTO|LF|CRLF|CR, fallback to ${base.eol}`,
+    yamlComments: `# line ending a write uses: AUTO = the file's dominant terminator, else the system one | LF | CRLF | CR
+# cross-platform repos relying on .gitattributes: prefer LF`,
+    yamlOrder: 9,
+    yamlBlankBefore: true,
+  },
+  janitor: {
+    schema: z.enum(JANITOR_SETTINGS).default(JANITOR_DEFAULT),
+    parseFs: parseJanitorSetting,
+    envVar: JANITOR_ENV_VAR,
+    fsInvalidNotice: (raw: string) =>
+      `dsh-better-edit: janitor "${raw}" invalid — expected on|off, fallback to ${JANITOR_DEFAULT}`,
+    envInvalidNotice: (raw: string, base: Readonly<Record<string, unknown>>) =>
+      `dsh-better-edit: ${JANITOR_ENV_VAR} "${raw}" invalid — expected on|off, fallback to ${base.janitor}`,
+    yamlComments:
+      "# per-store janitor pass: on (default) sweeps expired/foreign/dangling rows in bounded batches when due | off never runs it",
+    yamlOrder: 13,
+    yamlBlankBefore: true,
+  },
+  janitorIntervalMs: {
+    schema: z
+      .number()
+      .int()
+      .min(1)
+      .max(JANITOR_INTERVAL_MS_MAX)
+      .default(JANITOR_INTERVAL_MS_DEFAULT),
+    parseFs: (raw: string) => parsePositiveInteger(raw, JANITOR_INTERVAL_MS_MAX),
+    envVar: JANITOR_INTERVAL_MS_ENV_VAR,
+    fsInvalidNotice: (raw: string) =>
+      `dsh-better-edit: janitorIntervalMs "${raw}" invalid — expected positive integer ms, fallback to ${JANITOR_INTERVAL_MS_DEFAULT}`,
+    envInvalidNotice: (raw: string, base: Readonly<Record<string, unknown>>) =>
+      `dsh-better-edit: ${JANITOR_INTERVAL_MS_ENV_VAR} "${raw}" invalid — expected positive integer ms, fallback to ${base.janitorIntervalMs}`,
+    yamlComments:
+      "# per-store janitor cadence in milliseconds; a completed pass stamps the store meta map and the next pass is due this long after it (default 86400000 = 24h)",
+    yamlOrder: 14,
+    yamlBlankBefore: true,
+  },
+  janitorBatchSize: {
+    schema: z.number().int().min(1).max(JANITOR_BATCH_SIZE_MAX).default(JANITOR_BATCH_SIZE_DEFAULT),
+    parseFs: (raw: string) => parsePositiveInteger(raw, JANITOR_BATCH_SIZE_MAX),
+    envVar: JANITOR_BATCH_SIZE_ENV_VAR,
+    fsInvalidNotice: (raw: string) =>
+      `dsh-better-edit: janitorBatchSize "${raw}" invalid — expected positive integer, fallback to ${JANITOR_BATCH_SIZE_DEFAULT}`,
+    envInvalidNotice: (raw: string, base: Readonly<Record<string, unknown>>) =>
+      `dsh-better-edit: ${JANITOR_BATCH_SIZE_ENV_VAR} "${raw}" invalid — expected positive integer, fallback to ${base.janitorBatchSize}`,
+    yamlComments:
+      "# per-store janitor batch size: max rows deleted per statement loop, bounding write-lock hold time (default 64)",
+    yamlOrder: 15,
+    yamlBlankBefore: true,
+  },
+};
+
+type DeclValue<D> = D extends StoreConfigKeyDecl<infer V> ? V : never;
+
+export type StoreConfig = {
+  [K in keyof typeof STORE_CONFIG_DECLS]: DeclValue<(typeof STORE_CONFIG_DECLS)[K]>;
+};
+
+type StoreConfigKey = keyof StoreConfig;
+type AnyStoreConfigDecl = StoreConfigKeyDecl<StoreConfig[StoreConfigKey]>;
+
+const DECL_ENTRIES = Object.entries(STORE_CONFIG_DECLS) as Array<
+  readonly [StoreConfigKey, AnyStoreConfigDecl]
+>;
+
+const StoreConfigSchema = z.object(
+  Object.fromEntries(DECL_ENTRIES.map(([key, decl]) => [key, decl.schema])) as {
+    [K in StoreConfigKey]: z.ZodType<StoreConfig[K], any>;
+  },
+);
+
+const DEFAULT_CONFIG: StoreConfig = StoreConfigSchema.parse({}) as StoreConfig;
+
+function formatConfigValue(value: unknown): string {
+  return Array.isArray(value) ? `[${value.join(", ")}]` : String(value);
+}
 
 let cachedConfig: StoreConfig | undefined;
 let cachedMtimeMs: number | undefined;
 let cachedYamlPath: string | undefined;
-let cachedEnvStoreDir: string | undefined;
-let cachedEnvAutoGitignore: string | undefined;
-let cachedEnvAutoGuessEncoding: string | undefined;
-let cachedEnvNormalizeToUtf8: string | undefined;
-let cachedEnvSupportedEncodings: string | undefined;
-let cachedEnvSpanMode: string | undefined;
-let cachedEnvEol: string | undefined;
-let cachedEnvSelectionRange: string | undefined;
-let cachedEnvAllowEncodingMigration: string | undefined;
-let cachedEnvJanitor: string | undefined;
-let cachedEnvJanitorIntervalMs: string | undefined;
-let cachedEnvJanitorBatchSize: string | undefined;
+let cachedEnvSnapshot: Record<string, string | undefined> | undefined;
+
+function envSnapshot(): Record<string, string | undefined> {
+  const snapshot: Record<string, string | undefined> = {};
+  for (const [key, decl] of DECL_ENTRIES) {
+    if (decl.envVar !== undefined) snapshot[key] = process.env[decl.envVar];
+  }
+  return snapshot;
+}
+
+function envSnapshotMatches(snapshot: Record<string, string | undefined>): boolean {
+  return DECL_ENTRIES.every(
+    ([key, decl]) => decl.envVar === undefined || cachedEnvSnapshot?.[key] === snapshot[key],
+  );
+}
 
 export function configFilePath(): string {
   return join(resolveDshHome(), "plugins", "dsh-better-edit", "config.yaml");
 }
 
 /** Default config.yaml content with comments — generated when the file does not exist. */
-export const DEFAULT_CONFIG_YAML = `# dsh-better-edit config
-# Location: $DSH_HOME/plugins/dsh-better-edit/config.yaml
-# Docs: https://github.com/Rianico/dsh-better-edit#configuration
-# Generated with defaults on first load — edit or delete freely.
-# DB files are disposable caches — safe to delete, rebuilt on next \`read\`.
-
-# where the store lives: "central" (default, in $DSH_HOME/.../runtime/<name>-<hash8>/) | "workspace" (legacy <ws>/.dsh_better_edit/) | "/abs/path" (custom root)
-storeDir: central
-
-# workspace only: when .git exists but .gitignore lacks .dsh_better_edit/, true = auto-append ".dsh_better_edit/", false = warn once
-autoGitignore: false
-
-# encoding: deterministic BOM→UTF-8 first, guessing only when autoGuessEncoding:true
-# when true, FS_NOT_TEXT scores supportedEncodings and surfaces top-3 previews for model pick
-autoGuessEncoding: false
-# legacy spelling for the migration consent below: true = "utf8" (no BOM); kept for existing configs
-normalizeToUtf8: false
-# encoding migration consent (supported): refuse (default) | utf8 | utf8bom
-# utf8 = convert a legacy file to UTF-8 without a BOM; utf8bom = convert and write one leading UTF-8 BOM (BOM-aware readers decode it as UTF-8)
-# left commented out on purpose: an explicit value outranks the legacy normalizeToUtf8 spelling above
-# allowEncodingMigration: refuse
-# allowlist scored for top-3 previews when autoGuessEncoding:true
-supportedEncodings: [${SUPPORTED_ENCODINGS.join(", ")}]
-
-# served-span policy for edit payloads: "hint" (default; disclose a replaced unserved interior) |
-# "strict" (refuse before any write — audit/CI)
-spanMode: hint
-
-# selection-range note: true (default) prints one leading ◤ line naming what encloses a windowed
-# served read; false silences it without touching outline mode
-selectionRange: true
-
-# line ending a write uses: AUTO = the file's dominant terminator, else the system one | LF | CRLF | CR
-# cross-platform repos relying on .gitattributes: prefer LF
-eol: AUTO
-
-# undo history TTL in seconds; -1 = keep forever (default 604800 = 7 days)
-undo_ttl_s: 604800
-
-# central janitor: max idle age in seconds before evicting runtime/<name>-<hash8>/ (default 2592000 = 30 days)
-storeMaxAgeS: 2592000
-
-# central janitor: max total bytes under runtime/ before LRU eviction (default 524288000 = 500 MB)
-storeMaxTotalBytes: 524288000
-
-# per-store janitor pass: on (default) sweeps expired/foreign/dangling rows in bounded batches when due | off never runs it
-janitor: on
-
-# per-store janitor cadence in milliseconds; a completed pass stamps the store meta map and the next pass is due this long after it (default 86400000 = 24h)
-janitorIntervalMs: 86400000
-
-# per-store janitor batch size: max rows deleted per statement loop, bounding write-lock hold time (default 64)
-janitorBatchSize: 64
-`;
+export const DEFAULT_CONFIG_YAML =
+  [
+    "# dsh-better-edit config",
+    "# Location: $DSH_HOME/plugins/dsh-better-edit/config.yaml",
+    "# Docs: https://github.com/Rianico/dsh-better-edit#configuration",
+    "# Generated with defaults on first load — edit or delete freely.",
+    "# DB files are disposable caches — safe to delete, rebuilt on next `read`.",
+  ].join("\n") +
+  "\n" +
+  [...DECL_ENTRIES]
+    .sort((a, b) => a[1].yamlOrder - b[1].yamlOrder)
+    .map(
+      ([key, decl]) =>
+        `${decl.yamlBlankBefore ? "\n" : ""}${decl.yamlComments}\n${decl.yamlLine ?? `${key}: ${formatConfigValue(DEFAULT_CONFIG[key])}`}`,
+    )
+    .join("\n") +
+  "\n";
 
 /**
  * Ensure a default config.yaml exists in the plugin home.
@@ -295,207 +489,73 @@ export async function ensureDefaultConfig(homeDir?: string): Promise<void> {
   }
 }
 
+/**
+ * The one legacy-alias exception: `storeMaxAgeS` still honours its seconds
+ * and days spellings, in the precedence declared on its table entry.
+ */
+function applyStoreMaxAgeAliases(
+  parsed: Record<string, string>,
+  key: StoreConfigKey,
+  decl: AnyStoreConfigDecl,
+  out: Record<string, unknown>,
+): void {
+  const sources = [
+    { yamlKey: key, unit: "seconds" as const, primary: true },
+    ...(decl.aliases ?? []).map((alias) => ({ ...alias, primary: false })),
+  ];
+  const source = sources.find((candidate) => parsed[candidate.yamlKey] !== undefined);
+  if (source === undefined) return;
+  const rawValue = parsed[source.yamlKey]!;
+  if (source.primary) {
+    const value = decl.parseFs(rawValue);
+    if (value === undefined) {
+      if (decl.fsInvalidNotice !== undefined) emitPluginNotice(decl.fsInvalidNotice(rawValue));
+    } else {
+      out[key] = value;
+    }
+    return;
+  }
+  const n = Number(rawValue);
+  const max =
+    source.unit === "days" ? Math.floor(Number.MAX_SAFE_INTEGER / 86400) : Number.MAX_SAFE_INTEGER;
+  if (!Number.isInteger(n) || n < 1 || n > max) {
+    emitPluginNotice(
+      `dsh-better-edit: ${source.yamlKey} "${rawValue}" invalid — expected int >=1 (${source.unit})`,
+    );
+    return;
+  }
+  if (source.unit === "days") {
+    out[key] = n * 86400;
+    emitPluginNotice(
+      `dsh-better-edit: ${source.yamlKey} is deprecated — use storeMaxAgeS (seconds) instead; converted ${n} days -> ${n * 86400} seconds`,
+    );
+  } else {
+    out[key] = n;
+    emitPluginNotice(`dsh-better-edit: ${source.yamlKey} is deprecated — use storeMaxAgeS instead`);
+  }
+}
+
 function fsAdapter(): Partial<StoreConfig> {
   const yamlPath = configFilePath();
   try {
     const raw = readFileSync(yamlPath, "utf-8");
     const parsed = parseSimpleYaml(raw);
     const out: Partial<StoreConfig> = {};
-
-    if (parsed.storeDir !== undefined) {
-      const norm = normalizeStoreDir(parsed.storeDir);
-      if (norm === undefined) {
-        emitPluginNotice(
-          `dsh-better-edit: storeDir "${parsed.storeDir}" illegal/malformed — not absolute after expand, fallback to central`,
-        );
+    const record = out as Record<string, unknown>;
+    for (const [key, decl] of DECL_ENTRIES) {
+      if (decl.aliases !== undefined) {
+        applyStoreMaxAgeAliases(parsed, key, decl, record);
+        continue;
+      }
+      const rawValue = parsed[key];
+      if (rawValue === undefined) continue;
+      const value = decl.parseFs(rawValue);
+      if (value === undefined) {
+        if (decl.fsInvalidNotice !== undefined) emitPluginNotice(decl.fsInvalidNotice(rawValue));
       } else {
-        const res = z.string().safeParse(norm);
-        if (res.success) out.storeDir = norm;
+        record[key] = value;
       }
     }
-
-    if (parsed.autoGitignore !== undefined) {
-      const b = parseAutoGitIgnoreRaw(parsed.autoGitignore);
-      if (b === undefined) {
-        emitPluginNotice(
-          `dsh-better-edit: autoGitignore "${parsed.autoGitignore}" invalid — expected true|false, fallback to false`,
-        );
-      } else {
-        const res = z.boolean().safeParse(b);
-        if (res.success) out.autoGitignore = b;
-      }
-    }
-
-    if (parsed.undo_ttl_s !== undefined) {
-      const n = Number(parsed.undo_ttl_s);
-      const res = z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER).safeParse(n);
-      if (res.success) {
-        out.undo_ttl_s = n;
-      } else {
-        emitPluginNotice(
-          `dsh-better-edit: undo_ttl_s "${parsed.undo_ttl_s}" invalid — expected int -1 or >=0, fallback to 604800`,
-        );
-      }
-    }
-
-    {
-      let rawMaxAge: string | undefined;
-      let rawSource: string | undefined;
-      if (parsed.storeMaxAgeS !== undefined) {
-        rawMaxAge = parsed.storeMaxAgeS;
-        rawSource = "storeMaxAgeS";
-      } else if (parsed.store_max_age_s !== undefined) {
-        rawMaxAge = parsed.store_max_age_s;
-        rawSource = "store_max_age_s";
-      } else if (parsed.storeMaxAgeDays !== undefined) {
-        rawMaxAge = parsed.storeMaxAgeDays;
-        rawSource = "storeMaxAgeDays";
-      } else if (parsed.store_max_age_days !== undefined) {
-        rawMaxAge = parsed.store_max_age_days;
-        rawSource = "store_max_age_days";
-      }
-      if (rawMaxAge !== undefined && rawSource !== undefined) {
-        const n = Number(rawMaxAge);
-        const isLegacyDays = rawSource === "storeMaxAgeDays" || rawSource === "store_max_age_days";
-        if (isLegacyDays) {
-          const res = z
-            .number()
-            .int()
-            .min(1)
-            .max(Math.floor(Number.MAX_SAFE_INTEGER / 86400))
-            .safeParse(n);
-          if (res.success) {
-            out.storeMaxAgeS = n * 86400;
-            emitPluginNotice(
-              `dsh-better-edit: ${rawSource} is deprecated — use storeMaxAgeS (seconds) instead; converted ${n} days -> ${n * 86400} seconds`,
-            );
-          } else {
-            emitPluginNotice(
-              `dsh-better-edit: ${rawSource} "${rawMaxAge}" invalid — expected int >=1 (days)`,
-            );
-          }
-        } else {
-          const res = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).safeParse(n);
-          if (res.success) {
-            out.storeMaxAgeS = n;
-            if (rawSource !== "storeMaxAgeS") {
-              emitPluginNotice(
-                `dsh-better-edit: ${rawSource} is deprecated — use storeMaxAgeS instead`,
-              );
-            }
-          } else {
-            emitPluginNotice(
-              `dsh-better-edit: ${rawSource} "${rawMaxAge}" invalid — expected int >=1 (seconds)`,
-            );
-          }
-        }
-      }
-    }
-
-    if (parsed.autoGuessEncoding !== undefined) {
-      const b = parseAutoGitIgnoreRaw(parsed.autoGuessEncoding);
-      if (b === undefined)
-        emitPluginNotice(
-          `dsh-better-edit: autoGuessEncoding "${parsed.autoGuessEncoding}" invalid — expected true|false`,
-        );
-      else out.autoGuessEncoding = b;
-    }
-    if (parsed.normalizeToUtf8 !== undefined) {
-      const b = parseAutoGitIgnoreRaw(parsed.normalizeToUtf8);
-      if (b === undefined)
-        emitPluginNotice(
-          `dsh-better-edit: normalizeToUtf8 "${parsed.normalizeToUtf8}" invalid — expected true|false`,
-        );
-      else out.normalizeToUtf8 = b;
-    }
-    if (parsed.allowEncodingMigration !== undefined) {
-      if (isEncodingMigrationConsent(parsed.allowEncodingMigration)) {
-        out.allowEncodingMigration = parsed.allowEncodingMigration;
-      } else {
-        emitPluginNotice(
-          `dsh-better-edit: allowEncodingMigration "${parsed.allowEncodingMigration}" invalid — expected refuse|utf8|utf8bom`,
-        );
-      }
-    }
-    if (parsed.spanMode !== undefined) {
-      const mode = parseSpanMode(parsed.spanMode);
-      if (mode === undefined) {
-        emitPluginNotice(
-          `dsh-better-edit: spanMode "${parsed.spanMode}" invalid — expected hint|strict, fallback to ${SPAN_MODE_DEFAULT}`,
-        );
-      } else {
-        out.spanMode = mode;
-      }
-    }
-    if (parsed.selectionRange !== undefined) {
-      const enabled = parseSelectionRange(parsed.selectionRange);
-      if (enabled === undefined) {
-        emitPluginNotice(
-          `dsh-better-edit: selectionRange "${parsed.selectionRange}" invalid — expected true|false, fallback to ${SELECTION_RANGE_DEFAULT}`,
-        );
-      } else {
-        out.selectionRange = enabled;
-      }
-    }
-    if (parsed.supportedEncodings !== undefined) {
-      const arr = parseSupportedEncodingsRaw(parsed.supportedEncodings);
-      if (arr === undefined)
-        emitPluginNotice(
-          `dsh-better-edit: supportedEncodings "${parsed.supportedEncodings}" invalid`,
-        );
-      else out.supportedEncodings = arr;
-    }
-    if (parsed.eol !== undefined) {
-      if (isEolSetting(parsed.eol)) {
-        out.eol = parsed.eol;
-      } else {
-        emitPluginNotice(
-          `dsh-better-edit: eol "${parsed.eol}" invalid — expected AUTO|LF|CRLF|CR, fallback to AUTO`,
-        );
-      }
-    }
-    if (parsed.janitor !== undefined) {
-      const mode = parseJanitorSetting(parsed.janitor);
-      if (mode === undefined) {
-        emitPluginNotice(
-          `dsh-better-edit: janitor "${parsed.janitor}" invalid — expected on|off, fallback to ${JANITOR_DEFAULT}`,
-        );
-      } else {
-        out.janitor = mode;
-      }
-    }
-    if (parsed.janitorIntervalMs !== undefined) {
-      const n = parsePositiveInteger(parsed.janitorIntervalMs, JANITOR_INTERVAL_MS_MAX);
-      if (n === undefined) {
-        emitPluginNotice(
-          `dsh-better-edit: janitorIntervalMs "${parsed.janitorIntervalMs}" invalid — expected positive integer ms, fallback to ${JANITOR_INTERVAL_MS_DEFAULT}`,
-        );
-      } else {
-        out.janitorIntervalMs = n;
-      }
-    }
-    if (parsed.janitorBatchSize !== undefined) {
-      const n = parsePositiveInteger(parsed.janitorBatchSize, JANITOR_BATCH_SIZE_MAX);
-      if (n === undefined) {
-        emitPluginNotice(
-          `dsh-better-edit: janitorBatchSize "${parsed.janitorBatchSize}" invalid — expected positive integer, fallback to ${JANITOR_BATCH_SIZE_DEFAULT}`,
-        );
-      } else {
-        out.janitorBatchSize = n;
-      }
-    }
-    if (parsed.storeMaxTotalBytes !== undefined) {
-      const n = Number(parsed.storeMaxTotalBytes);
-      const res = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).safeParse(n);
-      if (res.success) {
-        out.storeMaxTotalBytes = n;
-      } else {
-        emitPluginNotice(
-          `dsh-better-edit: storeMaxTotalBytes "${parsed.storeMaxTotalBytes}" invalid — expected int >=0`,
-        );
-      }
-    }
-
     return out;
   } catch (error: unknown) {
     if (errCode(error) === "ENOENT") return {};
@@ -508,162 +568,26 @@ function fsAdapter(): Partial<StoreConfig> {
 
 function envAdapter(base: StoreConfig): Partial<StoreConfig> {
   const out: Partial<StoreConfig> = {};
-  const envStoreDir = process.env.DSH_BETTER_EDIT_STORE_DIR;
-  if (envStoreDir !== undefined) {
-    const trimmed = envStoreDir.trim();
-    if (trimmed.length === 0) {
-      emitPluginNotice(
-        `dsh-better-edit: DSH_BETTER_EDIT_STORE_DIR empty — fallback to ${base.storeDir}`,
-      );
+  const record = out as Record<string, unknown>;
+  for (const [key, decl] of DECL_ENTRIES) {
+    if (decl.envVar === undefined) continue;
+    const rawValue = process.env[decl.envVar];
+    if (rawValue === undefined) continue;
+    const value = (decl.parseEnv ?? decl.parseFs)(rawValue);
+    if (value === undefined) {
+      if (decl.envInvalidNotice !== undefined)
+        emitPluginNotice(decl.envInvalidNotice(rawValue, base));
     } else {
-      const norm = normalizeStoreDir(trimmed);
-      if (norm === undefined) {
-        emitPluginNotice(
-          `dsh-better-edit: DSH_BETTER_EDIT_STORE_DIR "${envStoreDir}" illegal/malformed — not absolute after expand, fallback to central`,
-        );
-      } else {
-        out.storeDir = norm;
-      }
-    }
-  }
-
-  const envGuess = process.env.DSH_BETTER_EDIT_AUTO_GUESS_ENCODING;
-  if (envGuess !== undefined) {
-    const b = parseAutoGitIgnoreRaw(envGuess);
-    if (b === undefined)
-      emitPluginNotice(
-        `dsh-better-edit: DSH_BETTER_EDIT_AUTO_GUESS_ENCODING invalid — expected true|false`,
-      );
-    else out.autoGuessEncoding = b;
-  }
-  const envNorm = process.env.DSH_BETTER_EDIT_NORMALIZE_TO_UTF8;
-  if (envNorm !== undefined) {
-    const b = parseAutoGitIgnoreRaw(envNorm);
-    if (b === undefined)
-      emitPluginNotice(
-        `dsh-better-edit: DSH_BETTER_EDIT_NORMALIZE_TO_UTF8 invalid — expected true|false`,
-      );
-    else out.normalizeToUtf8 = b;
-  }
-  const envSup = process.env.DSH_BETTER_EDIT_SUPPORTED_ENCODINGS;
-  if (envSup !== undefined) {
-    const arr = parseSupportedEncodingsRaw(envSup);
-    if (arr === undefined)
-      emitPluginNotice(`dsh-better-edit: DSH_BETTER_EDIT_SUPPORTED_ENCODINGS invalid`);
-    else out.supportedEncodings = arr;
-  }
-  const envAuto = process.env.DSH_BETTER_EDIT_AUTO_GITIGNORE;
-  if (envAuto !== undefined) {
-    const b = parseAutoGitIgnoreRaw(envAuto);
-    if (b === undefined) {
-      emitPluginNotice(
-        `dsh-better-edit: DSH_BETTER_EDIT_AUTO_GITIGNORE "${envAuto}" invalid — expected true|false, fallback to ${base.autoGitignore}`,
-      );
-    } else {
-      out.autoGitignore = b;
-    }
-  }
-  const envSpanMode = process.env[SPAN_MODE_ENV_VAR];
-  if (envSpanMode !== undefined) {
-    const mode = parseSpanMode(envSpanMode);
-    if (mode === undefined) {
-      emitPluginNotice(
-        `dsh-better-edit: ${SPAN_MODE_ENV_VAR} "${envSpanMode}" invalid — expected hint|strict, fallback to ${base.spanMode}`,
-      );
-    } else {
-      out.spanMode = mode;
-    }
-  }
-  const envSelectionRange = process.env[SELECTION_RANGE_ENV_VAR];
-  if (envSelectionRange !== undefined) {
-    const enabled = parseSelectionRange(envSelectionRange);
-    if (enabled === undefined) {
-      emitPluginNotice(
-        `dsh-better-edit: ${SELECTION_RANGE_ENV_VAR} "${envSelectionRange}" invalid — expected true|false, fallback to ${base.selectionRange}`,
-      );
-    } else {
-      out.selectionRange = enabled;
-    }
-  }
-  const envEol = process.env[EOL_ENV_VAR];
-  if (envEol !== undefined) {
-    const setting = parseEnvEolSetting(envEol);
-    if (setting === undefined) {
-      emitPluginNotice(
-        `dsh-better-edit: ${EOL_ENV_VAR} "${envEol}" invalid — expected AUTO|LF|CRLF|CR, fallback to ${base.eol}`,
-      );
-    } else {
-      out.eol = setting;
-    }
-  }
-  const envJanitor = process.env[JANITOR_ENV_VAR];
-  if (envJanitor !== undefined) {
-    const mode = parseJanitorSetting(envJanitor);
-    if (mode === undefined) {
-      emitPluginNotice(
-        `dsh-better-edit: ${JANITOR_ENV_VAR} "${envJanitor}" invalid — expected on|off, fallback to ${base.janitor}`,
-      );
-    } else {
-      out.janitor = mode;
-    }
-  }
-  const envJanitorIntervalMs = process.env[JANITOR_INTERVAL_MS_ENV_VAR];
-  if (envJanitorIntervalMs !== undefined) {
-    const n = parsePositiveInteger(envJanitorIntervalMs, JANITOR_INTERVAL_MS_MAX);
-    if (n === undefined) {
-      emitPluginNotice(
-        `dsh-better-edit: ${JANITOR_INTERVAL_MS_ENV_VAR} "${envJanitorIntervalMs}" invalid — expected positive integer ms, fallback to ${base.janitorIntervalMs}`,
-      );
-    } else {
-      out.janitorIntervalMs = n;
-    }
-  }
-  const envJanitorBatchSize = process.env[JANITOR_BATCH_SIZE_ENV_VAR];
-  if (envJanitorBatchSize !== undefined) {
-    const n = parsePositiveInteger(envJanitorBatchSize, JANITOR_BATCH_SIZE_MAX);
-    if (n === undefined) {
-      emitPluginNotice(
-        `dsh-better-edit: ${JANITOR_BATCH_SIZE_ENV_VAR} "${envJanitorBatchSize}" invalid — expected positive integer, fallback to ${base.janitorBatchSize}`,
-      );
-    } else {
-      out.janitorBatchSize = n;
-    }
-  }
-  const envConsent = process.env[ENCODING_MIGRATION_ENV_VAR];
-  if (envConsent !== undefined) {
-    const consent = parseEnvEncodingMigrationConsent(envConsent);
-    if (consent === undefined) {
-      emitPluginNotice(
-        `dsh-better-edit: ${ENCODING_MIGRATION_ENV_VAR} "${envConsent}" invalid — expected refuse|utf8|utf8bom, fallback to normalizeToUtf8`,
-      );
-    } else {
-      out.allowEncodingMigration = consent;
+      record[key] = value;
     }
   }
   return out;
 }
 
 function complementMissingFieldsSync(yamlPath: string, yamlPartial: Partial<StoreConfig>): void {
-  const missingLines: string[] = [];
-  if (yamlPartial.storeDir === undefined) missingLines.push("storeDir: central");
-  if (yamlPartial.autoGitignore === undefined) missingLines.push("autoGitignore: false");
-  if (yamlPartial.autoGuessEncoding === undefined) missingLines.push("autoGuessEncoding: false");
-  if (yamlPartial.normalizeToUtf8 === undefined) missingLines.push("normalizeToUtf8: false");
-  if (yamlPartial.supportedEncodings === undefined)
-    missingLines.push(`supportedEncodings: [${SUPPORTED_ENCODINGS.join(", ")}]`);
-  if (yamlPartial.spanMode === undefined) missingLines.push("spanMode: hint");
-  if (yamlPartial.selectionRange === undefined)
-    missingLines.push(`selectionRange: ${SELECTION_RANGE_DEFAULT}`);
-  if (yamlPartial.undo_ttl_s === undefined) missingLines.push("undo_ttl_s: 604800");
-  if (yamlPartial.storeMaxAgeS === undefined) missingLines.push("storeMaxAgeS: 2592000");
-  if (yamlPartial.storeMaxTotalBytes === undefined)
-    missingLines.push("storeMaxTotalBytes: 524288000");
-  if (yamlPartial.eol === undefined) missingLines.push("eol: AUTO");
-  if (yamlPartial.janitor === undefined) missingLines.push(`janitor: ${JANITOR_DEFAULT}`);
-  if (yamlPartial.janitorIntervalMs === undefined)
-    missingLines.push(`janitorIntervalMs: ${JANITOR_INTERVAL_MS_DEFAULT}`);
-  if (yamlPartial.janitorBatchSize === undefined)
-    missingLines.push(`janitorBatchSize: ${JANITOR_BATCH_SIZE_DEFAULT}`);
+  const missingLines = DECL_ENTRIES.filter(
+    ([key, decl]) => decl.complement !== false && yamlPartial[key] === undefined,
+  ).map(([key]) => `${key}: ${formatConfigValue(DEFAULT_CONFIG[key])}`);
   if (missingLines.length === 0) return;
   try {
     const raw = readFileSync(yamlPath, "utf-8");
@@ -688,35 +612,13 @@ export function loadConfig(): StoreConfig {
   } catch {
     // HACK: no yaml file — fall through to defaults/cache miss
   }
-  const envStoreDir = process.env.DSH_BETTER_EDIT_STORE_DIR;
-  const envGuess = process.env.DSH_BETTER_EDIT_AUTO_GUESS_ENCODING;
-  const envNorm = process.env.DSH_BETTER_EDIT_NORMALIZE_TO_UTF8;
-  const envSup = process.env.DSH_BETTER_EDIT_SUPPORTED_ENCODINGS;
-  const envAuto = process.env.DSH_BETTER_EDIT_AUTO_GITIGNORE;
-  const envSpanMode = process.env[SPAN_MODE_ENV_VAR];
-  const envEol = process.env[EOL_ENV_VAR];
-  const envConsent = process.env[ENCODING_MIGRATION_ENV_VAR];
-  const envSelectionRange = process.env[SELECTION_RANGE_ENV_VAR];
-  const envJanitor = process.env[JANITOR_ENV_VAR];
-  const envJanitorIntervalMs = process.env[JANITOR_INTERVAL_MS_ENV_VAR];
-  const envJanitorBatchSize = process.env[JANITOR_BATCH_SIZE_ENV_VAR];
+  const snapshot = envSnapshot();
 
   if (
     cachedConfig !== undefined &&
     cachedMtimeMs === mtime &&
     cachedYamlPath === yamlPath &&
-    cachedEnvStoreDir === envStoreDir &&
-    cachedEnvAutoGitignore === envAuto &&
-    cachedEnvAutoGuessEncoding === envGuess &&
-    cachedEnvNormalizeToUtf8 === envNorm &&
-    cachedEnvSupportedEncodings === envSup &&
-    cachedEnvSpanMode === envSpanMode &&
-    cachedEnvEol === envEol &&
-    cachedEnvAllowEncodingMigration === envConsent &&
-    cachedEnvSelectionRange === envSelectionRange &&
-    cachedEnvJanitor === envJanitor &&
-    cachedEnvJanitorIntervalMs === envJanitorIntervalMs &&
-    cachedEnvJanitorBatchSize === envJanitorBatchSize
+    envSnapshotMatches(snapshot)
   ) {
     return cachedConfig;
   }
@@ -750,18 +652,7 @@ export function loadConfig(): StoreConfig {
   cachedConfig = cfg;
   cachedMtimeMs = mtime;
   cachedYamlPath = yamlPath;
-  cachedEnvStoreDir = envStoreDir;
-  cachedEnvAutoGitignore = envAuto;
-  cachedEnvAutoGuessEncoding = envGuess;
-  cachedEnvNormalizeToUtf8 = envNorm;
-  cachedEnvSupportedEncodings = envSup;
-  cachedEnvSpanMode = envSpanMode;
-  cachedEnvEol = envEol;
-  cachedEnvAllowEncodingMigration = envConsent;
-  cachedEnvSelectionRange = envSelectionRange;
-  cachedEnvJanitor = envJanitor;
-  cachedEnvJanitorIntervalMs = envJanitorIntervalMs;
-  cachedEnvJanitorBatchSize = envJanitorBatchSize;
+  cachedEnvSnapshot = snapshot;
   return cfg;
 }
 
@@ -769,16 +660,5 @@ export function _resetConfigCache(): void {
   cachedConfig = undefined;
   cachedMtimeMs = undefined;
   cachedYamlPath = undefined;
-  cachedEnvStoreDir = undefined;
-  cachedEnvAutoGitignore = undefined;
-  cachedEnvAutoGuessEncoding = undefined;
-  cachedEnvNormalizeToUtf8 = undefined;
-  cachedEnvSupportedEncodings = undefined;
-  cachedEnvSpanMode = undefined;
-  cachedEnvEol = undefined;
-  cachedEnvAllowEncodingMigration = undefined;
-  cachedEnvSelectionRange = undefined;
-  cachedEnvJanitor = undefined;
-  cachedEnvJanitorIntervalMs = undefined;
-  cachedEnvJanitorBatchSize = undefined;
+  cachedEnvSnapshot = undefined;
 }
