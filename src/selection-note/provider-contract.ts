@@ -31,18 +31,9 @@ export interface OffsetWindow {
   limit: number;
 }
 
-/** An admitted anchor window. `read` resolves it through admission before widening. */
-interface AnchorWindow {
-  around_anchor: string;
-  radius: number;
-}
-
-/** The window shape the seam accepts; `read` delegates anchor resolution to admission. */
-export type SpanWindow = OffsetWindow | AnchorWindow;
-
 /** The boundary provider seam. */
 export interface SpanProvider {
-  enclosingChain(file: string, window: SpanWindow): ChainAnswer | Promise<ChainAnswer>;
+  enclosingChain(file: string, window: OffsetWindow): ChainAnswer | Promise<ChainAnswer>;
 }
 
 /** One 1-indexed inclusive line range. */

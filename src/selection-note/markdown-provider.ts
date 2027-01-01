@@ -73,7 +73,6 @@ export function createMarkdownSpanProvider(
   const readText = options.readTextFile ?? defaultReadText;
   return {
     async enclosingChain(file, window) {
-      if (!("offset" in window) || !("limit" in window)) return { refusal: "provider_declined" };
       if (!isMarkdownPath(file)) return { refusal: "no_provider" };
       const text = await readText(file);
       if (text === undefined) return { refusal: "provider_declined" };
