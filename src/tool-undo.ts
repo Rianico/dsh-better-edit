@@ -7,115 +7,24 @@
 
 import { defineTool, type ToolExecution } from "@deepseek-ai/dsh-tools";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
-import { toLF, stripBOM, genDiffFromLines, restoreEndings } from "./edit-diff.js";
-import { visLines, splitLines, codeOf, errCode } from "./utils.js";
+import { stripBOM, restoreEndings } from "./edit-diff.js";
+import { codeOf, errCode } from "./utils.js";
 import { DomainError, formatError } from "./domain-errors.js";
 import { assertUndoRequest } from "./contract.js";
 import { normalizeRequest } from "./contract.js";
-import {
-  loadHashStore,
-  withStore,
-  type CutTransactionMember,
-  type InternalHashStore,
-} from "./hash-store.js";
-import {
-  MAX_HASH_LINES,
-  canon,
-  contentChecksum,
-  isPromotableAnchorSpaceExhaustion,
-} from "./hashline/hash-assign.js";
-import { lineHashes } from "./hashline/hash.js";
-import { changedRange } from "./hashline/anchor-pipeline.js";
-import { anchorWordOrNull, anchorWordSetOf } from "./snapshot-lineage.js";
+import { loadHashStore, type CutTransactionMember } from "./hash-store.js";
 import { getUndo, type UndoEntry } from "./undo-edit.js";
-import {
-  loadAnchorReservations,
-  loadServedStore,
-  recordServedTruncated,
-  retireAnchorsInStore,
-  unretireAnchorsInStore,
-} from "./session-view.js";
 import { UNDO_DESCRIPTION } from "./prompts.js";
 import type { FileIO } from "./fs-bridge.js";
 import { execCwd, execSessionKey } from "./workspace-context.js";
 import type { FsSandboxController, FsEscalationArgs } from "./sandbox.js";
 import { withWorkspace } from "./workspace-context.js";
-import { encodingHintAtVersion, getEncodingState, prepareForSave } from "./file-encoding-state.js";
-import { resolveEncodingMigrationConsent } from "./encoding-consent.js";
-import { loadConfig } from "./store-config.js";
+import { encodingHintAtVersion } from "./file-encoding-state.js";
 import { endingName } from "./eol-config.js";
 import { capDiffBody } from "./edit-response.js";
+import { restoreUndoMember, type UndoRestoreReport } from "./undo-restore.js";
 
-/**
- * Anchor-space exhaustion guard mirrored from the edit path (`retryLineHashesWithPromotion` in
- * src/mutation/engine.ts): clear this (session, path)'s retired anchors once to promote hash space
- * and retry; a retry that still exhausts is a typed hard capacity refusal, never a raw probe error.
- * The exhaustion test itself is shared (`isPromotableAnchorSpaceExhaustion`) — see its docblock
- * for why promotion's question is narrower than "is this exhaustion".
- */
-async function hashWithAnchorSpacePromotion(
-  fn: () => Promise<string[]>,
-  onPromote: () => Promise<void> | void,
-): Promise<string[]> {
-  try {
-    return await fn();
-  } catch (error) {
-    if (!isPromotableAnchorSpaceExhaustion(error)) throw error;
-    await onPromote();
-    try {
-      return await fn();
-    } catch (retryError) {
-      if (isPromotableAnchorSpaceExhaustion(retryError))
-        throw new DomainError("E_LARGE_FILE", { limitKind: "hash-space", limit: MAX_HASH_LINES });
-      throw retryError;
-    }
-  }
-}
-
-/**
- * The anchor delta one undo writes to the store. `revivedByUndo` is every restored anchor a prior
- * undo retired, in first-occurrence order and deduped; `retiredByUndo` is every current anchor the
- * restore does not bring back, in order with duplicates kept. Membership rides the packed anchor
- * words instead of a `Set<string>` of the restored anchors; a spelling with no word falls back to
- * string identity. Ref: docs/absorption-plan.md 2026-12-30 Phase 2
- */
-export function undoAnchorDelta(
-  currentHashes: readonly string[],
-  restoredHashes: readonly string[],
-  retiredHashes: ReadonlySet<string>,
-): { revivedByUndo: string[]; retiredByUndo: string[] } {
-  const restoredWords = anchorWordSetOf(restoredHashes);
-  const revivedByUndo: string[] = [];
-  const revivedWords = new Set<number>();
-  let malformedRevived: Set<string> | null = null;
-  for (const hash of restoredHashes) {
-    if (!retiredHashes.has(hash)) continue;
-    const word = anchorWordOrNull(hash);
-    if (word === null) {
-      const seen = (malformedRevived ??= new Set<string>());
-      if (seen.has(hash)) continue;
-      seen.add(hash);
-    } else {
-      if (revivedWords.has(word)) continue;
-      revivedWords.add(word);
-    }
-    revivedByUndo.push(hash);
-  }
-  let malformedRestored: Set<string> | null = null;
-  const retiredByUndo: string[] = [];
-  for (const hash of currentHashes) {
-    const word = anchorWordOrNull(hash);
-    if (word !== null) {
-      if (!restoredWords.has(word)) retiredByUndo.push(hash);
-      continue;
-    }
-    malformedRestored ??= new Set(
-      restoredHashes.filter((restored) => anchorWordOrNull(restored) === null),
-    );
-    if (!malformedRestored.has(hash)) retiredByUndo.push(hash);
-  }
-  return { revivedByUndo, retiredByUndo };
-}
+export { undoAnchorDelta } from "./undo-restore.js";
 
 /**
  * One validated member of a cut transaction: the undo row plus the raw bytes its
@@ -126,174 +35,6 @@ interface CorrelatedUndoMember extends UndoEntry {
   absolutePath: string;
   displayPath: string;
   currentRaw: string;
-}
-
-/**
- * The per-member report a correlated restore collects: the revert diff, the
- * added/removed counts for the combined message, and whether serving landed.
- */
-interface CorrelatedMemberReport {
-  diff: string;
-  linesAddedByEdit: number;
-  linesRemovedByEdit: number;
-  serveLanded: boolean;
-}
-
-/**
- * Restore one validated cut member: rehash, rewrite at its own effective ending,
- * adopt the snapshot, and re-serve. Mirrors the single-file restore step for step.
- */
-async function restoreCorrelatedMember(args: {
-  io: FileIO;
-  exec: ToolExecution;
-  sandbox: FsSandboxController;
-  sandboxPolicy: SandboxExecutionPolicy | undefined;
-  signal: AbortSignal | undefined;
-  sessionKey: string;
-  member: CorrelatedUndoMember;
-}): Promise<CorrelatedMemberReport> {
-  const { io, exec, sandbox, sandboxPolicy, signal, sessionKey, member } = args;
-  const { absolutePath, displayPath } = member;
-  const effectiveEnding = member.effectiveEnding ?? member.originalEnding;
-  const { text: currentStripped } = stripBOM(member.currentRaw);
-  const currentNormalized = toLF(currentStripped);
-  const reservations = await loadAnchorReservations(sessionKey, absolutePath);
-  let reservedHashes = new Set(reservations.reservedHashes);
-  let retiredHashes = new Set(reservations.retiredHashes);
-  const promoteRetiredForAnchorSpace = async (): Promise<void> => {
-    try {
-      const store = await loadServedStore();
-      store.clearRetiredAnchors(sessionKey, absolutePath);
-      try {
-        store.clearCards(sessionKey, absolutePath);
-      } catch {
-        // HACK: card state is a cache; the retry proceeds without it
-      }
-    } catch {
-      // HACK: a store fault must not fail the undo — the in-memory reservation state carries on (ADR-0020 R2)
-    }
-    const served = new Set([...reservedHashes].filter((h) => !retiredHashes.has(h)));
-    retiredHashes = new Set();
-    reservedHashes = served;
-  };
-  const currentHashes = await hashWithAnchorSpacePromotion(
-    () =>
-      lineHashes(
-        currentNormalized,
-        absolutePath,
-        undefined,
-        undefined,
-        false,
-        reservedHashes,
-        retiredHashes,
-      ),
-    promoteRetiredForAnchorSpace,
-  );
-  const restoredHashes = await hashWithAnchorSpacePromotion(
-    () =>
-      lineHashes(
-        member.content,
-        absolutePath,
-        { content: member.content, hashes: member.hashes },
-        undefined,
-        false,
-        new Set([...reservedHashes, ...currentHashes]),
-        retiredHashes,
-      ),
-    promoteRetiredForAnchorSpace,
-  );
-  const remainingUndoCounts = new Map<string, number>();
-  const restoredLines = visLines(member.content);
-  const currentLines = visLines(currentNormalized);
-  for (const line of restoredLines) {
-    remainingUndoCounts.set(line, (remainingUndoCounts.get(line) ?? 0) + 1);
-  }
-  let linesAddedByEdit = 0;
-  for (const line of currentLines) {
-    const remaining = remainingUndoCounts.get(line) ?? 0;
-    if (remaining > 0) remainingUndoCounts.set(line, remaining - 1);
-    else linesAddedByEdit++;
-  }
-  let linesRemovedByEdit = 0;
-  for (const remaining of remainingUndoCounts.values()) linesRemovedByEdit += remaining;
-  const undoDiffResult = genDiffFromLines({
-    oldContent: currentNormalized,
-    newContent: member.content,
-    oldLines: currentLines,
-    newLines: restoredLines,
-    contextLines: 1,
-    newContentHashes: restoredHashes,
-    oldContentHashes: currentHashes,
-  });
-  const undoDenseRows: typeof undoDiffResult.servedRows = restoredHashes.map((hash, position) => ({
-    position,
-    hash,
-  }));
-  const restoredRange = changedRange(currentNormalized, member.content);
-  const { revivedByUndo, retiredByUndo } = undoAnchorDelta(
-    currentHashes,
-    restoredHashes,
-    retiredHashes,
-  );
-  const recorded = getEncodingState(absolutePath) ?? {
-    encoding: member.bom ? "utf8bom" : "utf8",
-    hasBOM: member.bom !== "",
-    lineEnding: member.originalEnding,
-    version: undefined,
-  };
-  const prepared = prepareForSave(member.content, recorded, {
-    migrationConsent: resolveEncodingMigrationConsent(undefined, loadConfig()),
-    displayPath,
-    lineEnding: effectiveEnding,
-  });
-  try {
-    await io.writeText(absolutePath, prepared.textToWrite, signal, exec, sandboxPolicy, undefined, {
-      lineEnding: effectiveEnding,
-    });
-  } catch (error) {
-    throw sandbox.mapError(error, sandboxPolicy);
-  }
-  const store = (await loadHashStore()) as InternalHashStore;
-  try {
-    withStore(() => {
-      store.upsertSnapshot(
-        absolutePath,
-        contentChecksum(member.content),
-        splitLines(member.content).length,
-        restoredHashes,
-        member.content,
-      );
-      retireAnchorsInStore(store, sessionKey, absolutePath, retiredByUndo);
-      unretireAnchorsInStore(store, sessionKey, absolutePath, revivedByUndo);
-    });
-  } catch (error) {
-    console.error("Failed to record the undo restore in the hash store:", error);
-    throw new DomainError("E_UNDO_NOT_RECORDED", { path: displayPath });
-  }
-  let serveLanded = true;
-  if (undoDenseRows.length > 0) {
-    // Ref: docs/absorption-plan.md — mirror stays dense; leases take the restored diff rows (plus horizon refresh).
-    serveLanded = await recordServedTruncated(
-      sessionKey,
-      absolutePath,
-      undoDenseRows,
-      splitLines(member.content).length,
-      restoredRange?.firstChangedLine ?? undoDiffResult.firstChangedLine ?? 0,
-      splitLines(member.content).map((l) => canon(l)),
-      {
-        content: member.content,
-        hashes: restoredHashes,
-        leaseRows: undoDiffResult.servedRows,
-        refreshRemaining: true,
-      },
-    );
-  }
-  return {
-    diff: undoDiffResult.diff,
-    linesAddedByEdit,
-    linesRemovedByEdit,
-    serveLanded,
-  };
 }
 
 /**
@@ -417,11 +158,11 @@ async function restoreCorrelatedUndoTransaction(args: {
     return formatError("E_UNDO_UNAVAILABLE", { path: requestedPath });
   }
   const shared = { io, exec, sandbox, sandboxPolicy, signal, sessionKey };
-  const landed = new Map<string, CorrelatedMemberReport>();
+  const landed = new Map<string, UndoRestoreReport>();
   const failed: CorrelatedUndoMember[] = [];
   for (const member of members) {
     try {
-      landed.set(member.absolutePath, await restoreCorrelatedMember({ ...shared, member }));
+      landed.set(member.absolutePath, await restoreUndoMember({ ...shared, member }));
     } catch {
       failed.push(member);
     }
@@ -429,7 +170,7 @@ async function restoreCorrelatedUndoTransaction(args: {
   let defeated: CorrelatedUndoMember | undefined;
   for (const member of failed) {
     try {
-      landed.set(member.absolutePath, await restoreCorrelatedMember({ ...shared, member }));
+      landed.set(member.absolutePath, await restoreUndoMember({ ...shared, member }));
     } catch {
       defeated ??= member;
     }
@@ -568,139 +309,21 @@ export function buildUndoTool(io: FileIO, sandbox: FsSandboxController) {
           return formatError("E_UNDO_STALE", { path, reason: "modified" });
         }
 
-        const { text: currentStripped } = stripBOM(currentRaw);
-        const currentNormalized = toLF(currentStripped);
-        const reservations = await loadAnchorReservations(sessionKey, absolutePath);
-        let reservedHashes = new Set(reservations.reservedHashes);
-        let retiredHashes = new Set(reservations.retiredHashes);
-        const promoteRetiredForAnchorSpace = async (): Promise<void> => {
-          try {
-            const store = await loadServedStore();
-            store.clearRetiredAnchors(sessionKey, absolutePath);
-            try {
-              store.clearCards(sessionKey, absolutePath);
-            } catch {
-              // HACK: card state is a cache; the retry proceeds without it
-            }
-          } catch {
-            // HACK: a store fault must not fail the undo — the in-memory reservation state carries on (ADR-0020 R2)
-          }
-          const served = new Set([...reservedHashes].filter((h) => !retiredHashes.has(h)));
-          retiredHashes = new Set();
-          reservedHashes = served;
-        };
-        const currentHashes = await hashWithAnchorSpacePromotion(
-          () =>
-            lineHashes(
-              currentNormalized,
-              absolutePath,
-              undefined,
-              undefined,
-              false,
-              reservedHashes,
-              retiredHashes,
-            ),
-          promoteRetiredForAnchorSpace,
-        );
-        const restoredHashes = await hashWithAnchorSpacePromotion(
-          () =>
-            lineHashes(
-              undo.content,
-              absolutePath,
-              { content: undo.content, hashes: undo.hashes },
-              undefined,
-              false,
-              new Set([...reservedHashes, ...currentHashes]),
-              retiredHashes,
-            ),
-          promoteRetiredForAnchorSpace,
-        );
-        const remainingUndoCounts = new Map<string, number>();
-        const restoredLines = visLines(undo.content);
-        const currentLines = visLines(currentNormalized);
-        for (const line of restoredLines) {
-          remainingUndoCounts.set(line, (remainingUndoCounts.get(line) ?? 0) + 1);
-        }
-        let linesAddedByEdit = 0;
-        for (const line of currentLines) {
-          const remaining = remainingUndoCounts.get(line) ?? 0;
-          if (remaining > 0) remainingUndoCounts.set(line, remaining - 1);
-          else linesAddedByEdit++;
-        }
-        let linesRemovedByEdit = 0;
-        for (const remaining of remainingUndoCounts.values()) linesRemovedByEdit += remaining;
-        const undoDiffResult = genDiffFromLines({
-          oldContent: currentNormalized,
-          newContent: undo.content,
-          oldLines: currentLines,
-          newLines: restoredLines,
-          contextLines: 1,
-          newContentHashes: restoredHashes,
-          oldContentHashes: currentHashes,
+        const report = await restoreUndoMember({
+          io,
+          exec,
+          sandbox,
+          sandboxPolicy,
+          signal,
+          sessionKey,
+          member: { ...undo, absolutePath, displayPath: path, currentRaw },
+          finalizeInStore: (store) => store.deleteUndoPair(absolutePath, sessionKey),
         });
-        const undoDiff = undoDiffResult.diff;
-        const undoDenseRows: typeof undoDiffResult.servedRows = [];
-        for (let i = 0; i < restoredHashes.length; i++) {
-          undoDenseRows.push({ position: i, hash: restoredHashes[i]! });
-        }
-        const restoredRange = changedRange(currentNormalized, undo.content);
-        const { revivedByUndo, retiredByUndo } = undoAnchorDelta(
-          currentHashes,
-          restoredHashes,
-          retiredHashes,
-        );
-        const recorded = getEncodingState(absolutePath) ?? {
-          encoding: undo.bom ? "utf8bom" : "utf8",
-          hasBOM: undo.bom !== "",
-          lineEnding: undo.originalEnding,
-          version: undefined,
-        };
-        const prepared = prepareForSave(undo.content, recorded, {
-          migrationConsent: resolveEncodingMigrationConsent(undefined, loadConfig()),
-          displayPath: path,
-          lineEnding: effectiveEnding,
-        });
-
-        try {
-          await io.writeText(
-            absolutePath,
-            prepared.textToWrite,
-            signal,
-            exec,
-            sandboxPolicy,
-            undefined,
-            {
-              lineEnding: effectiveEnding,
-            },
-          );
-        } catch (error) {
-          throw sandbox.mapError(error, sandboxPolicy);
-        }
-
-        // SAFETY: loadHashStore returns the InternalHashStore
-        const store = (await loadHashStore()) as InternalHashStore;
-        try {
-          withStore(() => {
-            store.upsertSnapshot(
-              absolutePath,
-              contentChecksum(undo.content),
-              splitLines(undo.content).length,
-              restoredHashes,
-              undo.content,
-            );
-            retireAnchorsInStore(store, sessionKey, absolutePath, retiredByUndo);
-            unretireAnchorsInStore(store, sessionKey, absolutePath, revivedByUndo);
-            store.deleteUndoPair(absolutePath, sessionKey);
-          });
-        } catch (error) {
-          console.error("Failed to record the undo restore in the hash store:", error);
-          throw new DomainError("E_UNDO_NOT_RECORDED", { path });
-        }
 
         const parts: string[] = [`Undone last edit on ${path}.`];
-        if (linesAddedByEdit > 0 || linesRemovedByEdit > 0) {
+        if (report.linesAddedByEdit > 0 || report.linesRemovedByEdit > 0) {
           parts.push(
-            `Removed ${linesAddedByEdit} line(s) that were added and restored ${linesRemovedByEdit} line(s) that were removed.`,
+            `Removed ${report.linesAddedByEdit} line(s) that were added and restored ${report.linesRemovedByEdit} line(s) that were removed.`,
           );
         }
         if (undo.preImageMixed) {
@@ -715,32 +338,13 @@ export function buildUndoTool(io: FileIO, sandbox: FsSandboxController) {
               : `Restored as UTF-8; the pre-edit ${undo.migration.encoding} encoding is not restored.`,
           );
         }
-        let serveLanded = true;
-        if (undoDenseRows.length > 0) {
-          // Ref: docs/absorption-plan.md — mirror stays dense; leases take the restored diff rows (plus horizon refresh).
-          serveLanded = await recordServedTruncated(
-            sessionKey,
-            absolutePath,
-            undoDenseRows,
-            splitLines(undo.content).length,
-            restoredRange?.firstChangedLine ?? undoDiffResult.firstChangedLine ?? 0,
-            splitLines(undo.content).map((l) => canon(l)),
-            {
-              content: undo.content,
-              hashes: restoredHashes,
-              leaseRows: undoDiffResult.servedRows,
-              refreshRemaining: true,
-            },
-          );
-        }
-
         parts.push(
-          serveLanded
-            ? "File reverted to previous state. The post-edit diff rows carry the restored file\u2019s original anchors for follow-up edits."
-            : "File reverted to previous state. WARNING: the restored file\u2019s original anchors were NOT recorded as served — the diff rows below are NOT usable anchors and no edit can be based on them. Re-read the file before editing it.",
+          report.serveLanded
+            ? "File reverted to previous state. The post-edit diff rows carry the restored file’s original anchors for follow-up edits."
+            : "File reverted to previous state. WARNING: the restored file’s original anchors were NOT recorded as served — the diff rows below are NOT usable anchors and no edit can be based on them. Re-read the file before editing it.",
         );
 
-        const capped = capDiffBody(undoDiff);
+        const capped = capDiffBody(report.diff);
         const undoTail =
           capped.hint === undefined ? capped.content : `${capped.content}\n\n${capped.hint}`;
         return [parts.join("\n"), "", "Diff of the revert:", "", undoTail].join("\n");
