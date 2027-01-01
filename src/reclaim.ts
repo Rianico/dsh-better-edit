@@ -36,6 +36,25 @@ export function agentToolViewScopeKey<T>(agentCtx: unknown, agent: T): object | 
 }
 
 /**
+ * The one agent-view definition read: `toolsSvc.get(name, scopeKey)` at the
+ * agent's effective tool-view scope key. Throws propagate to the caller —
+ * each site keeps its own error semantics (swallow-and-false vs probe
+ * fallback). The preset generation key is a distinct read and never routes
+ * through here.
+ */
+export function readAgentToolView(
+  toolsSvc: unknown,
+  name: string,
+  agentCtx: unknown,
+  agent: unknown,
+): ScopedToolDefinition | undefined {
+  const view = toolsSvc as { get?: (name: string, scope?: unknown) => unknown } | undefined;
+  return view?.get?.(name, agentToolViewScopeKey(agentCtx, agent)) as
+    | ScopedToolDefinition
+    | undefined;
+}
+
+/**
  * Read the bound preset generation key: the enclosing scope of the agent's
  * scope key, bound by the host's preset mount. Absent for a preset-free scope.
  */
