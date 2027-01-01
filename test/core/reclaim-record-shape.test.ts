@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { captureConsoleWarnings, type ConsoleWarnings } from "../support/console-warnings.js";
 import {
   registeredDefinition,
+  agentToolViewScopeKey,
   registerWithReclaim,
   type ScopedToolLayer,
 } from "../../src/reclaim.js";
@@ -112,6 +113,26 @@ describe("registeredDefinition", () => {
   it("passes null and undefined through", () => {
     expect(registeredDefinition(null)).toBeUndefined();
     expect(registeredDefinition(undefined)).toBeUndefined();
+  });
+});
+
+describe("agentToolViewScopeKey", () => {
+  it("returns the context-tagged scope key when the host tagged one", () => {
+    const taggedKey = { id: "tagged" };
+    const agent = { id: "agent" };
+    const agentCtx: Record<symbol, unknown> = {};
+    agentCtx[Symbol("dsh.scope")] = taggedKey;
+    expect(agentToolViewScopeKey(agentCtx, agent)).toBe(taggedKey);
+  });
+
+  it("falls back to the raw agent when the context carries no usable tag", () => {
+    const agent = { id: "agent" };
+    expect(agentToolViewScopeKey({}, agent)).toBe(agent);
+    expect(agentToolViewScopeKey(null, agent)).toBe(agent);
+    expect(agentToolViewScopeKey(undefined, agent)).toBe(agent);
+    const agentCtx: Record<symbol, unknown> = {};
+    agentCtx[Symbol("dsh.scope")] = "not-an-object";
+    expect(agentToolViewScopeKey(agentCtx, agent)).toBe(agent);
   });
 });
 

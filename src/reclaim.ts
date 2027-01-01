@@ -26,6 +26,16 @@ export function agentScopeKey(agentCtx: unknown): object | undefined {
 }
 
 /**
+ * The agent's effective tool-view scope key: the context-tagged scope key
+ * when the host tagged one, otherwise the raw agent object. This is the one
+ * read behind `tools.get(name, scopeKey)` agent-view probes; the bound
+ * preset generation key ({@link agentPresetKey}) stays a distinct answer.
+ */
+export function agentToolViewScopeKey<T>(agentCtx: unknown, agent: T): object | T {
+  return agentScopeKey(agentCtx) ?? agent;
+}
+
+/**
  * Read the bound preset generation key: the enclosing scope of the agent's
  * scope key, bound by the host's preset mount. Absent for a preset-free scope.
  */
