@@ -51,3 +51,4 @@ Procedure, per-commit verdicts, and surface classes: [docs/agents/upstream-sync.
 - **Toolchain**: [docs/agents/toolchain.md](docs/agents/toolchain.md).
 - **Live E2E**: [docs/e2e-live-verification.md](docs/e2e-live-verification.md) + `scripts/e2e-live.sh` + [.agents/skills/verify-dsh-better-edit/SKILL.md](.agents/skills/verify-dsh-better-edit/SKILL.md) — run before any semantic-release dispatch.
 - **Changelog & hooks**: [CONTRIBUTING.md](CONTRIBUTING.md) and [ADR-0024](docs/adr/0024-changelog-prepush-guard-retired-gate-owns-boundaries.md).
+- **Contribution**: conventional commits & changelog — see [CONTRIBUTING.md](CONTRIBUTING.md); the changelog ledger is gated in CI (`changelog-check.yml`): every entry names the PR that landed it, and the release job retires the migration baseline.
