@@ -976,10 +976,14 @@ export function migrateLineageToPackedColumns(db: DatabaseSync): void {
             `corrupt legacy snapshot lineage (${snapshot.path}): ${rows.length} rows for line_count ${snapshot.line_count}`,
           );
         }
-        const anchors: string[] = new Array<string>(rows.length);
-        const lineIds: number[] = new Array<number>(rows.length);
-        const canonHashes: number[] = new Array<number>(rows.length);
-        const rawHashes: (number | null)[] = new Array<number | null>(rows.length);
+        const anchors: string[] = [];
+        anchors.length = rows.length;
+        const lineIds: number[] = [];
+        lineIds.length = rows.length;
+        const canonHashes: number[] = [];
+        canonHashes.length = rows.length;
+        const rawHashes: (number | null)[] = [];
+        rawHashes.length = rows.length;
         for (let index = 0; index < rows.length; index++) {
           const row = rows[index]!;
           if (row.line_number !== index + 1) {

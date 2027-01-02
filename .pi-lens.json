@@ -1,0 +1,81 @@
+{
+  "ignore": [".scratch/**", "benchmark/**", "**/changelog-gate.py"],
+  "rules": {
+    "strict-indexing": { "disable": ["no-non-null-assertion"] },
+    "directory-imports": { "disable": ["find-import-file-without-extension"] },
+    "high-complexity": { "threshold": 25 },
+    "high-fan-out": { "threshold": 30 },
+    "high-import-coupling": { "ignorePaths": ["test/**"] },
+    "typos": { "ignorePaths": [".lane/**", "assets/**", "test/**"] },
+    "typos:unknown": { "ignorePaths": [".lane/**", "assets/**", "test/**"] },
+    "jscpd:duplicate": {
+      "ignorePaths": [
+        ".lane/**",
+        "assets/**",
+        "scripts/**",
+        "test/**",
+        "src/snapshot-lineage.ts",
+        "src/hashline/hash-assign.ts"
+      ]
+    },
+    "unsafe-regex": {
+      "ignorePaths": [
+        "src/hashline/anchor-pipeline.ts",
+        "src/hashline/hash-assign.ts",
+        "src/hashline/served-guard.ts",
+        "src/hash-store.ts"
+      ]
+    },
+    "document-start": { "ignorePaths": [".github/workflows/**"] },
+    "truthy": { "ignorePaths": [".github/workflows/**"] },
+    "comments": { "ignorePaths": [".github/workflows/**"] },
+    "braces": { "ignorePaths": [".github/workflows/**"] },
+    "line-length": { "ignorePaths": [".github/workflows/**"] },
+    "style-notes": {
+      "disable": [
+        "deep-nesting",
+        "nested-ternary",
+        "ts-slice-copy",
+        "pass-through-wrappers",
+        "consistent-existence-index-check",
+        "ts-manual-array-contains",
+        "ts-while-index-length",
+        "no-conditional-empty-object-spread",
+        "no-shape-in-symbol-names",
+        "long-parameter-list",
+        "no-runtime-typeof",
+        "no-unknown-parameters",
+        "no-unsafe-dictionary-unknown",
+        "no-known-value-widening",
+        "prefer-at",
+        "no-await-expression-member",
+        "console-statement",
+        "no-console-except-error",
+        "mixed-async-styles",
+        "incomplete-string-escaping",
+        "no-array-constructor",
+        "async-noise"
+      ]
+    },
+    "repo-false-positives": {
+      "disable": [
+        "madge:circular",
+        "no-array-reverse-mutation",
+        "ts-delete-property",
+        "hardcoded-url-js",
+        "unchecked-throwing-call",
+        "missing-error-propagation",
+        "knip:export",
+        "knip:file",
+        "knip:devDependency",
+        "knip:dependency"
+      ]
+    }
+  },
+  "languages": {
+    "typescript": { "lint": { "tools": ["oxlint"], "mode": "all" } },
+    "typescriptreact": { "lint": { "tools": ["oxlint"], "mode": "all" } },
+    "javascript": { "lint": { "tools": ["oxlint"], "mode": "all" } },
+    "javascriptreact": { "lint": { "tools": ["oxlint"], "mode": "all" } }
+  }
+}

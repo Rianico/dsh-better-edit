@@ -199,7 +199,7 @@ export async function readAndServe(
     }
     promotionWarning = `Anchor space exhausted (retired ${retiredCount} + served ${servedCount} = ${reservedCount} of ${MAX_HASH_LINES}); promotion cleared retired — re-read recommended, stale-anchor checks degraded until next full read.`;
     retiredHashes = new Set<string>();
-    reservedHashes = new Set<string>([...servedForNorm.filter((h): h is string => h !== null)]);
+    reservedHashes = new Set<string>(servedForNorm.filter((h): h is string => h !== null));
     reservations = { reservedHashes, retiredHashes };
     if (previous) previous = { content: previous.content, hashes: previous.hashes };
     view = await readView(io, rawPath, cwd, {

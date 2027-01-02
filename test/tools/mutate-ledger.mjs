@@ -1252,6 +1252,7 @@ function parseVitest(output) {
   const summary = { testFiles: null, tests: null };
   const failing = [];
   for (const raw of output.split("\n")) {
+    // oxlint-disable-next-line no-control-regex -- strip ANSI SGR colour codes from vitest output
     const line = raw.replace(/\x1b\[[0-9;]*m/g, "");
     const files = line.match(/^\s*Test Files\s+(.*\S)\s*$/);
     if (files && summary.testFiles === null) summary.testFiles = files[1];

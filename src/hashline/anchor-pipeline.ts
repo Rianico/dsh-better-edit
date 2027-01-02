@@ -85,7 +85,7 @@ export function parseText(edit: string): string[] {
   }
   const normalized = edit.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   if (normalized === "") return [];
-  if (/^\n+$/.test(normalized)) return new Array(normalized.length).fill("");
+  if (/^\n+$/.test(normalized)) return Array.from({ length: normalized.length }, () => "");
   return normalized.split("\n");
 }
 

@@ -210,7 +210,7 @@ export async function decodeForOpen(
       return {
         text: decoded,
         encoding: hint,
-        hasBOM: !!bom,
+        hasBOM: Boolean(bom),
         lineEnding: detectEnding(decoded),
         candidates: [],
       };
@@ -225,7 +225,7 @@ export async function decodeForOpen(
     return {
       text: decoded,
       encoding: hint,
-      hasBOM: !!bom,
+      hasBOM: Boolean(bom),
       lineEnding: detectEnding(decoded),
       candidates: [],
     };

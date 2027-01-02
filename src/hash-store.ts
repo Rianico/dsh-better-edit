@@ -1849,10 +1849,8 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
         servedLeasesDeletePairStmt.run(...params);
       });
     },
-    servedSnapshotBinding: (...params) => {
-      const row = servedSnapshotBindingStmt.get(...params) as MirrorSnapshotBindingRow | undefined;
-      return row;
-    },
+    servedSnapshotBinding: (...params) =>
+      servedSnapshotBindingStmt.get(...params) as MirrorSnapshotBindingRow | undefined,
     servedMetaReportedUpsert: (...params) => {
       withBusyRetry(() => {
         servedMetaReportedUpsertStmt.run(...params);
@@ -2885,10 +2883,7 @@ export function __openingsCountForTests(): number {
 }
 
 /** Test-only: quarantine with a caller-chosen suffix base, so collisions are deterministic. */
-export async function __quarantineStoreForTests(
-  storePath: string,
-  baseSuffix: string,
-): Promise<void> {
+export function __quarantineStoreForTests(storePath: string, baseSuffix: string): Promise<void> {
   return quarantineStore(storePath, baseSuffix);
 }
 
@@ -2982,10 +2977,10 @@ async function loadHashStoreAtPath(storePath: string, budget?: BusyBudget): Prom
   if (existing && !waitingOnHold) return reopenIfDrained(existing, storePath, epoch, budget);
   const meta: OpeningMeta = { begun: false };
   let promise!: Promise<HashStore>;
-  promise = withStoreScope(storePath, async () => {
+  promise = withStoreScope(storePath, () => {
     meta.begun = true;
     const nowCached = stores.get(storePath);
-    if (nowCached?.db.isOpen) return nowCached.store;
+    if (nowCached?.db.isOpen) return Promise.resolve(nowCached.store);
     return openStore(storePath, budget);
   }).finally(() => {
     if (openings.get(storePath) === promise) openings.delete(storePath);

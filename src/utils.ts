@@ -131,7 +131,7 @@ export function attachValidatedLines<T extends object>(carrier: T, lines: readon
 }
 
 /** The validated lines attached to a range carrier, or undefined when none were recorded. */
-export function validatedLinesOf(carrier: object): readonly string[] | undefined {
+export function validatedLinesOf<T extends object>(carrier: T): readonly string[] | undefined {
   return validatedLineSlices.get(carrier);
 }
 

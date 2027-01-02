@@ -754,7 +754,8 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
             withBusyRetry(() => {
               upsertCounterStmt.run(input.path, fresh + freshCount);
             });
-            lineIds = new Array<number>(lines.length);
+            lineIds = [];
+            lineIds.length = lines.length;
             for (let index = 0; index < lines.length; index++) {
               let lineId = inherited[index];
               if (lineId === null || lineId === undefined) {
