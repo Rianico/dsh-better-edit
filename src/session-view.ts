@@ -306,6 +306,11 @@ export interface ServeSnapshot {
   leaseRows?: readonly ServedEntry[];
   /** Re-stamp active leases older than the refresh horizon after granting. */
   refreshRemaining?: boolean;
+  /**
+   * Anchors the edit freed, retired inside this same serve unit so the served rows and their
+   * retirement commit or roll back together. Absent means no edit retirement rides this serve.
+   */
+  retireHashes?: Iterable<string>;
 }
 
 /**
@@ -361,6 +366,38 @@ function grantServeLeases(
     ...(statKey === undefined ? {} : { statKey }),
     ...(lineIds === undefined ? {} : { lineIds }),
   });
+}
+
+/**
+ * Whether the serve must call `writeServedMirror`. A no-op unchanged serve skips the call when
+ * the mirror already carries the values: a dense mirror bound to the same snapshot, or any mirror
+ * whose value array cannot bind that snapshot (length differs from the file's line count).
+ */
+function mirrorWriteNeeded(
+  mirrorState: { mode: string | null; snapshotHash: string | null; invalidated: boolean },
+  changed: boolean,
+  valueCount: number,
+  snapshotHash: string | undefined,
+  lineCount: number | undefined,
+): boolean {
+  if (changed || mirrorState.invalidated) return true;
+  if (snapshotHash === undefined) return false;
+  if (mirrorState.mode === "dense" && mirrorState.snapshotHash === snapshotHash) return false;
+  if (mirrorState.mode !== "dense" && lineCount !== undefined && valueCount !== lineCount) {
+    return false;
+  }
+  return true;
+}
+
+function sameCanons(
+  current: readonly (string | null)[],
+  updated: readonly (string | null)[],
+): boolean {
+  if (current.length !== updated.length) return false;
+  for (let index = 0; index < current.length; index++) {
+    if ((current[index] ?? null) !== (updated[index] ?? null)) return false;
+  }
+  return true;
 }
 
 /** The stored fold record, or [] when missing or unparsable (the gate stays inert). */
@@ -430,7 +467,7 @@ export async function recordServed(
         lineCount === undefined ? undefined : { truncateTo: lineCount },
       );
       const changed = current.length !== updated.length || current.some((v, i) => v !== updated[i]);
-      if (changed || mirrorState.invalidated || snapshotHash !== undefined) {
+      if (mirrorWriteNeeded(mirrorState, changed, updated.length, snapshotHash, lineCount)) {
         store.writeServedMirror(sessionKey, path, {
           values: updated,
           ...(snapshotHash === undefined ? {} : { snapshotHash }),
@@ -439,7 +476,12 @@ export async function recordServed(
       if (isFullRead) {
         store.clearRetiredAnchors(sessionKey, path);
         store.clearCards(sessionKey, path);
-        if (full?.canons) store.upsertServedCanons(sessionKey, path, JSON.stringify(full.canons));
+        if (full?.canons) {
+          const canonsJson = JSON.stringify(full.canons);
+          if (!store.servedCanonsMatch(sessionKey, path, canonsJson)) {
+            store.upsertServedCanons(sessionKey, path, canonsJson);
+          }
+        }
       } else {
         if (full?.canons && full.hashes) {
           const canonByHash = new Map<string, string | null>();
@@ -450,7 +492,6 @@ export async function recordServed(
           }
           const currentCanons = store.getServedCanons(sessionKey, path);
           const updatedCanons = currentCanons.slice();
-          while (updatedCanons.length < (lineCount ?? 0)) updatedCanons.push(null);
           for (const row of rows) {
             while (updatedCanons.length <= row.position) updatedCanons.push(null);
             const canonVal = row.hash ? (canonByHash.get(row.hash) ?? null) : null;
@@ -458,7 +499,9 @@ export async function recordServed(
           }
           while (updatedCanons.length > 0 && updatedCanons[updatedCanons.length - 1] === null)
             updatedCanons.pop();
-          store.upsertServedCanons(sessionKey, path, JSON.stringify(updatedCanons));
+          if (!sameCanons(currentCanons, updatedCanons)) {
+            store.upsertServedCanons(sessionKey, path, JSON.stringify(updatedCanons));
+          }
         }
         sweepAndRetire(store, sessionKey, path, current, updated, rows);
       }
@@ -510,11 +553,15 @@ export async function recordServedTruncated(
     const snapshotHash =
       serveSnapshot?.content === undefined ? undefined : snapshotHashFor(serveSnapshot.content);
     withStore(() => {
+      const retireHashes = serveSnapshot?.retireHashes;
+      if (retireHashes !== undefined) {
+        retireAnchorsInStore(store, sessionKey, path, retireHashes);
+      }
       const mirrorState = store.getServedMirrorState(sessionKey, path);
       const current = mirrorState.values;
       const updated = _mergeServedRows(current, rows, { truncateTo: lineCount, clearFrom });
       const changed = current.length !== updated.length || current.some((v, i) => v !== updated[i]);
-      if (changed || mirrorState.invalidated || snapshotHash !== undefined) {
+      if (mirrorWriteNeeded(mirrorState, changed, updated.length, snapshotHash, lineCount)) {
         store.writeServedMirror(sessionKey, path, {
           values: updated,
           ...(snapshotHash === undefined ? {} : { snapshotHash }),
@@ -534,7 +581,9 @@ export async function recordServedTruncated(
                 : (currentCanons[i] ?? null),
           );
         }
-        store.upsertServedCanons(sessionKey, path, JSON.stringify(updatedCanons));
+        if (!sameCanons(currentCanons, updatedCanons)) {
+          store.upsertServedCanons(sessionKey, path, JSON.stringify(updatedCanons));
+        }
       }
       sweepAndRetire(store, sessionKey, path, current, updated, rows);
       grantServeLeases(
@@ -588,6 +637,7 @@ export async function markDriftReported(
 export async function clearDriftReported(sessionKey: string, path: string): Promise<void> {
   try {
     const store = await loadServedStore();
+    if (!store.hasServedReported(sessionKey, path)) return;
     withStore(() => {
       store.clearServedReported(sessionKey, path);
     });

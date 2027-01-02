@@ -5,7 +5,7 @@
  * bound to it commit as one unit inside the store's re-entrant transaction owner
  * (`snapshot-store/txn.ts`). Ref: docs/adr/0070-perf-absorption-schema-chain-and-digest-migration.md
  */
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import {
   canonDigestU32,
   contentChecksum,
@@ -169,6 +169,7 @@ export interface LineageStore {
     snapshotHash: string,
   ): { anchors: string[]; words: Set<number> } | undefined;
   leaseFor(sessionKey: string, path: string, anchor: string): LeaseRow | undefined;
+  leaseForMany(sessionKey: string, path: string, anchors: readonly string[]): Map<string, LeaseRow>;
   leaseHomes(sessionKey: string, excludePath: string, anchor: string): string[];
   snapshotIdFor(path: string, snapshotHash: string): number | undefined;
   deleteByPath(path: string): void;
@@ -445,21 +446,62 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
     "SELECT line_id, canon_hash, served_snapshot_hash, served_line_number, retired_at, updated_at " +
       "FROM served_leases WHERE session_id = ? AND file_path = ? AND anchor = ?",
   );
+  const leaseManyStmts = new Map<number, StatementSync>();
+  function getLeaseManyStmt(count: number): StatementSync {
+    let stmt = leaseManyStmts.get(count);
+    if (stmt === undefined) {
+      const marks = Array.from({ length: count }, () => "?").join(", ");
+      stmt = db.prepare(
+        "SELECT anchor, line_id, canon_hash, served_snapshot_hash, served_line_number, retired_at, updated_at " +
+          `FROM served_leases WHERE session_id = ? AND file_path = ? AND anchor IN (${marks})`,
+      );
+      leaseManyStmts.set(count, stmt);
+    }
+    return stmt;
+  }
   const getLeaseHomesStmt = db.prepare(
     "SELECT file_path, updated_at, retired_at FROM served_leases WHERE session_id = ? AND anchor = ? AND file_path != ?",
   );
   const activeLeaseRowsStmt = db.prepare(
     "SELECT rowid AS lease_rowid, line_id FROM served_leases WHERE file_path = ? AND retired_at IS NULL",
   );
+  let retireProbeStmt: StatementSync | undefined;
+  try {
+    retireProbeStmt = db.prepare(
+      "SELECT 1 AS absent FROM served_leases WHERE file_path = ? AND retired_at IS NULL " +
+        "AND (typeof(line_id) <> 'integer' OR line_id NOT IN (SELECT value FROM json_each(?))) LIMIT 1",
+    );
+  } catch {
+    retireProbeStmt = undefined;
+  }
   const retireLeaseRowStmt = db.prepare("UPDATE served_leases SET retired_at = ? WHERE rowid = ?");
   const refreshActiveLeasesStmt = db.prepare(
     "UPDATE served_leases SET served_snapshot_hash = ?, updated_at = ? " +
       "WHERE session_id = ? AND file_path = ? AND retired_at IS NULL AND updated_at < ?",
   );
+  const activeLeaseIdentitiesStmt = db.prepare(
+    "SELECT anchor, line_id, canon_hash, served_snapshot_hash, served_line_number, retired_at, updated_at " +
+      "FROM served_leases WHERE session_id = ? AND file_path = ? AND retired_at IS NULL LIMIT ?",
+  );
   const deleteSnapshotsByPathStmt = db.prepare("DELETE FROM file_snapshots WHERE path = ?");
   const deleteCountersByPathStmt = db.prepare("DELETE FROM line_id_counters WHERE path = ?");
   const deleteLeasesByPathStmt = db.prepare("DELETE FROM served_leases WHERE file_path = ?");
   const deleteSnapshotByIdStmt = db.prepare("DELETE FROM file_snapshots WHERE snapshot_id = ?");
+
+  function probeHasAbsentLease(path: string, lineIds: ReadonlySet<number>): boolean {
+    const probe = retireProbeStmt;
+    if (probe === undefined) return true;
+    const probed: number[] = [];
+    for (const lineId of lineIds) {
+      if (!Number.isSafeInteger(lineId)) return true;
+      probed.push(lineId);
+    }
+    try {
+      return probe.get(path, JSON.stringify(probed)) !== undefined;
+    } catch {
+      return true;
+    }
+  }
 
   function retireAbsentLeases(
     snapshotId: number,
@@ -467,6 +509,7 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
     now: number,
     lineIds: ReadonlySet<number>,
   ): void {
+    if (!probeHasAbsentLease(path, lineIds)) return;
     // SAFETY: the SELECT list names these two columns; node:sqlite rows are untyped.
     const rows = activeLeaseRowsStmt.all(path) as unknown as {
       lease_rowid: number;
@@ -488,7 +531,7 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
     anchors: readonly string[],
     lineIds: ArrayLike<number>,
     canonHashes: ArrayLike<number>,
-  ): void {
+  ): boolean {
     const byAnchor = new Map<string, { lineId: number; canonHash: string }>();
     for (let index = 0; index < anchors.length; index++) {
       const anchor = anchors[index]!;
@@ -498,6 +541,82 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
           canonHash: String(canonHashes[index]!),
         });
       }
+    }
+    const desired = new Map<string, { lineId: number; canonHash: string; lineNumber: number }>();
+    for (const row of leases.rows) {
+      if (row.hash === null) continue;
+      const hit = byAnchor.get(row.hash);
+      if (!hit) continue;
+      desired.set(row.hash, {
+        lineId: hit.lineId,
+        canonHash: hit.canonHash,
+        lineNumber: row.position + 1,
+      });
+    }
+    const refreshBefore = now - SERVED_LEASE_REFRESH_INTERVAL_MS;
+    let needsRefresh = false;
+    let matched = false;
+    try {
+      // SAFETY: the SELECT list names exactly these seven untyped node:sqlite columns.
+      const rawRows = activeLeaseIdentitiesStmt.all(
+        leases.sessionKey,
+        path,
+        desired.size + 1,
+      ) as unknown as Array<Record<string, unknown>>;
+      if (Array.isArray(rawRows) && rawRows.length === desired.size) {
+        const existing = new Map<string, Record<string, unknown>>();
+        let shapeOk = true;
+        for (const row of rawRows) {
+          if (
+            row === null ||
+            typeof row !== "object" ||
+            typeof row.anchor !== "string" ||
+            typeof row.line_id !== "number" ||
+            !Number.isSafeInteger(row.line_id) ||
+            typeof row.canon_hash !== "string" ||
+            typeof row.served_snapshot_hash !== "string" ||
+            typeof row.served_line_number !== "number" ||
+            !Number.isSafeInteger(row.served_line_number) ||
+            row.retired_at !== null ||
+            typeof row.updated_at !== "number" ||
+            !Number.isFinite(row.updated_at) ||
+            existing.has(row.anchor)
+          ) {
+            shapeOk = false;
+            break;
+          }
+          existing.set(row.anchor, row);
+        }
+        if (shapeOk) {
+          let allMatch = true;
+          for (const [anchor, grant] of desired) {
+            const row = existing.get(anchor);
+            if (
+              row === undefined ||
+              row.line_id !== grant.lineId ||
+              row.canon_hash !== grant.canonHash ||
+              row.served_snapshot_hash !== snapshotHash ||
+              row.served_line_number !== grant.lineNumber
+            ) {
+              allMatch = false;
+              break;
+            }
+            if ((row.updated_at as number) < refreshBefore) needsRefresh = true;
+            existing.delete(anchor);
+          }
+          if (allMatch && existing.size === 0) matched = true;
+        }
+      }
+    } catch {
+      matched = false;
+    }
+    if (matched) {
+      if (needsRefresh) {
+        withBusyRetry(() => {
+          refreshActiveLeasesStmt.run(snapshotHash, now, leases.sessionKey, path, refreshBefore);
+        });
+      }
+      return true;
     }
     for (const row of leases.rows) {
       if (row.hash === null) continue;
@@ -516,6 +635,7 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
         );
       });
     }
+    return false;
   }
 
   function refreshRemainingLeases(
@@ -674,11 +794,20 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
             inserted = true;
           }
           const lineIdSet = new Set(lineIds);
+          let leaseFastPath = false;
           if (input.leases !== undefined) {
-            grantLeases(snapshotHash, input.path, input.leases, now, anchors, lineIds, canonHashes);
+            leaseFastPath = grantLeases(
+              snapshotHash,
+              input.path,
+              input.leases,
+              now,
+              anchors,
+              lineIds,
+              canonHashes,
+            );
           }
           retireAbsentLeases(snapshotId, input.path, now, lineIdSet);
-          if (input.leases?.refreshRemaining === true) {
+          if (input.leases?.refreshRemaining === true && !leaseFastPath) {
             refreshRemainingLeases(snapshotHash, input.path, input.leases, now);
           }
           committed = { snapshotId, inserted };
@@ -766,7 +895,7 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
             }
           }
           const now = input.now ?? Date.now();
-          grantLeases(
+          const leaseFastPath = grantLeases(
             input.snapshotHash,
             input.path,
             input.leases,
@@ -775,7 +904,7 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
             lineIds,
             canonHashes,
           );
-          if (input.leases.refreshRemaining === true) {
+          if (input.leases.refreshRemaining === true && !leaseFastPath) {
             refreshRemainingLeases(input.snapshotHash, input.path, input.leases, now);
           }
           adopted = true;
@@ -861,6 +990,37 @@ export function createLineageStore(db: DatabaseSync): LineageStore {
         retiredAt: row.retired_at,
         updatedAt: row.updated_at,
       };
+    },
+    leaseForMany(sessionKey, path, anchors) {
+      const out = new Map<string, LeaseRow>();
+      if (anchors.length === 0) return out;
+      const unique = Array.from(new Set(anchors));
+      const LEASE_LOOKUP_CHUNK = 400;
+      for (let start = 0; start < unique.length; start += LEASE_LOOKUP_CHUNK) {
+        const chunk = unique.slice(start, start + LEASE_LOOKUP_CHUNK);
+        const stmt = getLeaseManyStmt(chunk.length);
+        // SAFETY: the SELECT lists these seven untyped columns in order.
+        const rows = stmt.all(sessionKey, path, ...chunk) as unknown as {
+          anchor: string;
+          line_id: number;
+          canon_hash: string;
+          served_snapshot_hash: string;
+          served_line_number: number;
+          retired_at: number | null;
+          updated_at: number;
+        }[];
+        for (const row of rows) {
+          out.set(row.anchor, {
+            lineId: row.line_id,
+            canonHash: row.canon_hash,
+            snapshotHash: row.served_snapshot_hash,
+            lineNumber: row.served_line_number,
+            retiredAt: row.retired_at,
+            updatedAt: row.updated_at,
+          });
+        }
+      }
+      return out;
     },
 
     leaseHomes(sessionKey, excludePath, anchor) {

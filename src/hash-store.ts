@@ -69,6 +69,7 @@ import { ensureSnapshotCommittedBytesCounter } from "./snapshot-store/committed-
 export { SNAPSHOT_COMMITTED_BYTES_TABLE } from "./snapshot-store/committed-bytes.js";
 import { ensureSnapshotChunkBytesCounter } from "./snapshot-store/chunk-bytes.js";
 import {
+  SNAPSHOT_LINEAGE_CHUNKED_MODE,
   clearValidatedLineageChunkCache,
   decodeSnapshotLineageAnchors,
   migrateLineageToChunked,
@@ -100,6 +101,66 @@ export function isValidCanonsList(value: unknown): value is (string | null)[] {
     if (typeof entry !== "string") return false;
   }
   return true;
+}
+
+/**
+ * Canonical canons-column encoding: dense JSON array when the list has no holes, otherwise the
+ * sparse spans payload `{"len":N,"at":{...}}` whenever it serializes smaller. One deterministic
+ * encoder keeps byte-equality meaningful for no-op write skips; legacy dense arrays stay readable
+ * through `decodeCanonsPayload` (no schema change).
+ */
+export function encodeCanonsPayload(canons: readonly (string | null)[]): string {
+  if (!isValidCanonsList(canons)) throw new TypeError("invalid canons list");
+  const dense = JSON.stringify(canons);
+  let hasHole = false;
+  for (const entry of canons) {
+    if (entry === null) {
+      hasHole = true;
+      break;
+    }
+  }
+  if (!hasHole) return dense;
+  const at: Record<string, string> = {};
+  for (let index = 0; index < canons.length; index++) {
+    const entry = canons[index];
+    if (entry !== null && entry !== undefined) at[String(index)] = entry;
+  }
+  const sparse = JSON.stringify({ len: canons.length, at });
+  return sparse.length < dense.length ? sparse : dense;
+}
+
+/** Decode a canons column payload (legacy dense array or sparse spans); undefined fails closed. */
+export function decodeCanonsPayload(raw: string): (string | null)[] | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
+    return undefined;
+  }
+  if (Array.isArray(parsed)) return isValidCanonsList(parsed) ? parsed : undefined;
+  if (typeof parsed !== "object" || parsed === null) return undefined;
+  const record = parsed as Record<string, unknown>;
+  const len = record["len"];
+  const at = record["at"];
+  if (typeof len !== "number" || !Number.isSafeInteger(len) || len < 0 || len > SERVED_MAX_LINES) {
+    return undefined;
+  }
+  if (typeof at !== "object" || at === null || Array.isArray(at)) return undefined;
+  const out: (string | null)[] = Array.from({ length: len }, () => null);
+  for (const [key, value] of Object.entries(at as Record<string, unknown>)) {
+    if (!/^(0|[1-9][0-9]*)$/.test(key)) return undefined;
+    const index = Number(key);
+    if (!Number.isSafeInteger(index) || index < 0 || index >= len) return undefined;
+    if (typeof value !== "string") return undefined;
+    out[index] = value;
+  }
+  return out;
+}
+
+function canonicalCanonsJson(raw: string): string | undefined {
+  const decoded = decodeCanonsPayload(raw);
+  if (decoded === undefined) return undefined;
+  return encodeCanonsPayload(decoded);
 }
 
 export function isValidServedList(value: unknown): value is (string | null)[] {
@@ -256,7 +317,12 @@ interface Prepared {
   fileUndoDeleteTransaction: (...params: SqlParams) => void;
   fileUndoDeleteTransactionRows: (...params: SqlParams) => void;
   fileUndoDeletePath: (...params: SqlParams) => void;
-  servedMetaGet: (...params: SqlParams) => Record<string, unknown> | undefined;
+  servedMetaMirrorGet: (...params: SqlParams) => Record<string, unknown> | undefined;
+  servedMetaReportedGet: (...params: SqlParams) => Record<string, unknown> | undefined;
+  servedMetaRetiredGet: (...params: SqlParams) => Record<string, unknown> | undefined;
+  servedMetaCanonsGet: (...params: SqlParams) => Record<string, unknown> | undefined;
+  servedMetaCardsGet: (...params: SqlParams) => Record<string, unknown> | undefined;
+  servedMetaOutlineFoldsGet: (...params: SqlParams) => Record<string, unknown> | undefined;
   servedMetaUpsert: (...params: SqlParams) => void;
   servedMetaMirrorUpsert: (...params: (string | number | null)[]) => void;
   servedMetaClearMirror: (...params: SqlParams) => void;
@@ -414,6 +480,7 @@ interface MirrorSnapshotBindingRow {
   line_count: number;
   lineage: Uint8Array | null;
   lineage_mode: string | null;
+  chunk_generation?: number | null;
 }
 
 export interface ServedPersistence {
@@ -427,6 +494,10 @@ export interface ServedPersistence {
     refreshBefore: number,
   ): void;
   getServedReported(sessionKey: string, path: string): Set<string>;
+  /** True when the row exists and its reported column is non-NULL (a clear would change state). */
+  hasServedReported(sessionKey: string, path: string): boolean;
+  /** True when the stored canons bytes equal the canonical encoding of `canonsJson`. */
+  servedCanonsMatch(sessionKey: string, path: string, canonsJson: string): boolean;
   getAnchorReservations(sessionKey: string, path: string): AnchorReservations;
   getRetiredAnchors(sessionKey: string, path: string): Set<string>;
   getRetiredEntries(sessionKey: string, path: string): RetiredEntry[];
@@ -533,10 +604,13 @@ function openDbWithBusyRetry(
 }
 
 /**
- * Bounded parsed-mirror cache (#411/#409): hits are validated against the exact stored raw
- * payload, or a dense row's binding key (`snapshotId` + `snapshotHash` + `updated_at`). The map
- * is keyed by `(session, path)` and cleared on every served-meta write, clear, delete, prune,
- * wipe, sweep or rebuild; external row changes fail validation on the next read.
+ * Bounded parsed-mirror cache (#411/#409, #434): hits are validated against the exact stored raw
+ * payload for spans/legacy rows, or a dense row's binding identity (`snapshotId` + `snapshotHash` +
+ * snapshot line count + lineage bytes fingerprint + chunk generation) — never an unrelated
+ * `updated_at`. The map is keyed by `(session, path)`; mirror-column writes forget only the
+ * affected key (path/session bulk deletes forget their own entries), unrelated meta-column writes
+ * leave every entry warm, and a full sweep/rebuild/migration clears it wholesale. External row or
+ * snapshot mutations fail validation on the next read.
  */
 const SERVED_MIRROR_CACHE_MAX_ENTRIES = 8;
 
@@ -557,6 +631,63 @@ function invalidateServedMirrorCache(db: DatabaseSync): void {
 
 function forgetServedMirror(db: DatabaseSync, sessionKey: string, path: string): void {
   servedMirrorCaches.get(db)?.delete(servedMirrorCacheKey(sessionKey, path));
+}
+
+function forgetServedMirrorPair(db: DatabaseSync, params: readonly unknown[]): void {
+  const sessionKey = params[0];
+  const path = params[1];
+  if (typeof sessionKey === "string" && typeof path === "string") {
+    forgetServedMirror(db, sessionKey, path);
+  }
+}
+
+function forgetServedMirrorMatching(
+  db: DatabaseSync,
+  matches: (sessionKey: string, path: string) => boolean,
+): void {
+  const cache = servedMirrorCaches.get(db);
+  if (cache === undefined) return;
+  for (const key of cache.keys()) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(key) as unknown;
+    } catch {
+      cache.delete(key);
+      continue;
+    }
+    if (!Array.isArray(parsed) || parsed.length !== 2) continue;
+    const [sessionKey, path] = parsed as [unknown, unknown];
+    if (typeof sessionKey === "string" && typeof path === "string" && matches(sessionKey, path)) {
+      cache.delete(key);
+    }
+  }
+}
+
+function forgetServedMirrorPath(db: DatabaseSync, path: string): void {
+  forgetServedMirrorMatching(db, (_sessionKey, candidate) => candidate === path);
+}
+
+function forgetServedMirrorSession(db: DatabaseSync, sessionKey: string): void {
+  forgetServedMirrorMatching(db, (candidate) => candidate === sessionKey);
+}
+
+function metaColumnPresent(row: Record<string, unknown> | undefined, column: string): boolean {
+  if (row === undefined) return false;
+  const value = row[column];
+  return value !== null && value !== undefined;
+}
+
+function lineageBlobFingerprint(blob: Uint8Array | ArrayBuffer | null | undefined): string {
+  if (blob === null || blob === undefined) return "none";
+  const bytes = blob instanceof Uint8Array ? blob : new Uint8Array(blob);
+  let first = 0x811c9dc5;
+  let second = 0x9e3779b9;
+  for (let index = 0; index < bytes.byteLength; index++) {
+    const byte = bytes[index]!;
+    first = Math.imul(first ^ byte, 0x01000193) >>> 0;
+    second = Math.imul(second ^ byte, 0x01000193 + 2) >>> 0;
+  }
+  return `${bytes.byteLength}:${first.toString(36)}:${second.toString(36)}`;
 }
 
 function cachedServedMirror(
@@ -1515,10 +1646,24 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
   );
   const cutIntentDelStmt = db.prepare("DELETE FROM cut_intent WHERE txn_id = ?");
   const fileUndoDelPathStmt = db.prepare("DELETE FROM file_undo WHERE path = ?");
-  const servedMetaGetStmt = db.prepare(
-    "SELECT hashes, mirror_mode, mirror_snapshot_id, mirror_snapshot_hash, reported, retired, " +
-      "canons, cards, outline_folds, updated_at FROM served_session_meta " +
-      "WHERE session_id = ? AND file_path = ?",
+  const servedMetaMirrorGetStmt = db.prepare(
+    "SELECT hashes, mirror_mode, mirror_snapshot_id, mirror_snapshot_hash, updated_at " +
+      "FROM served_session_meta WHERE session_id = ? AND file_path = ?",
+  );
+  const servedMetaReportedGetStmt = db.prepare(
+    "SELECT reported FROM served_session_meta WHERE session_id = ? AND file_path = ?",
+  );
+  const servedMetaRetiredGetStmt = db.prepare(
+    "SELECT retired FROM served_session_meta WHERE session_id = ? AND file_path = ?",
+  );
+  const servedMetaCanonsGetStmt = db.prepare(
+    "SELECT canons FROM served_session_meta WHERE session_id = ? AND file_path = ?",
+  );
+  const servedMetaCardsGetStmt = db.prepare(
+    "SELECT cards FROM served_session_meta WHERE session_id = ? AND file_path = ?",
+  );
+  const servedMetaOutlineFoldsGetStmt = db.prepare(
+    "SELECT outline_folds FROM served_session_meta WHERE session_id = ? AND file_path = ?",
   );
   const servedMetaUpsertStmt = db.prepare(
     "INSERT INTO served_session_meta (session_id, file_path, hashes, updated_at) VALUES (?, ?, ?, ?) " +
@@ -1546,7 +1691,9 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
     "DELETE FROM served_leases WHERE session_id = ? AND file_path = ?",
   );
   const servedSnapshotBindingStmt = db.prepare(
-    "SELECT snapshot_id, path, snapshot_hash, line_count, lineage, lineage_mode FROM file_snapshots " +
+    "SELECT snapshot_id, path, snapshot_hash, line_count, lineage, lineage_mode, " +
+      "(SELECT generation FROM snapshot_chunk_bytes WHERE id = 1) AS chunk_generation " +
+      "FROM file_snapshots " +
       "WHERE path = ? AND snapshot_hash = ? AND committed = 1 AND snapshot_hash LIKE ? LIMIT 1",
   );
   const servedMetaReportedUpsertStmt = db.prepare(
@@ -1554,35 +1701,40 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
       "ON CONFLICT(session_id, file_path) DO UPDATE SET reported = excluded.reported, updated_at = excluded.updated_at",
   );
   const servedMetaReportedClearStmt = db.prepare(
-    "UPDATE served_session_meta SET reported = NULL, updated_at = ? WHERE session_id = ? AND file_path = ?",
+    "UPDATE served_session_meta SET reported = NULL, updated_at = ? " +
+      "WHERE session_id = ? AND file_path = ? AND reported IS NOT NULL",
   );
   const servedMetaRetiredUpsertStmt = db.prepare(
     "INSERT INTO served_session_meta (session_id, file_path, hashes, retired, updated_at) VALUES (?, ?, '[]', ?, ?) " +
       "ON CONFLICT(session_id, file_path) DO UPDATE SET retired = excluded.retired, updated_at = excluded.updated_at",
   );
   const servedMetaRetiredClearStmt = db.prepare(
-    "UPDATE served_session_meta SET retired = NULL, updated_at = ? WHERE session_id = ? AND file_path = ?",
+    "UPDATE served_session_meta SET retired = NULL, updated_at = ? " +
+      "WHERE session_id = ? AND file_path = ? AND retired IS NOT NULL",
   );
   const servedMetaCanonsUpsertStmt = db.prepare(
     "INSERT INTO served_session_meta (session_id, file_path, hashes, canons, updated_at) VALUES (?, ?, '[]', ?, ?) " +
       "ON CONFLICT(session_id, file_path) DO UPDATE SET canons = excluded.canons, updated_at = excluded.updated_at",
   );
   const servedMetaCanonsClearStmt = db.prepare(
-    "UPDATE served_session_meta SET canons = NULL, updated_at = ? WHERE session_id = ? AND file_path = ?",
+    "UPDATE served_session_meta SET canons = NULL, updated_at = ? " +
+      "WHERE session_id = ? AND file_path = ? AND canons IS NOT NULL",
   );
   const servedMetaCardsUpsertStmt = db.prepare(
     "INSERT INTO served_session_meta (session_id, file_path, hashes, cards, updated_at) VALUES (?, ?, '[]', ?, ?) " +
       "ON CONFLICT(session_id, file_path) DO UPDATE SET cards = excluded.cards, updated_at = excluded.updated_at",
   );
   const servedMetaCardsClearStmt = db.prepare(
-    "UPDATE served_session_meta SET cards = NULL, updated_at = ? WHERE session_id = ? AND file_path = ?",
+    "UPDATE served_session_meta SET cards = NULL, updated_at = ? " +
+      "WHERE session_id = ? AND file_path = ? AND cards IS NOT NULL",
   );
   const servedMetaOutlineFoldsUpsertStmt = db.prepare(
     "INSERT INTO served_session_meta (session_id, file_path, hashes, outline_folds, updated_at) VALUES (?, ?, '[]', ?, ?) " +
       "ON CONFLICT(session_id, file_path) DO UPDATE SET outline_folds = excluded.outline_folds, updated_at = excluded.updated_at",
   );
   const servedMetaOutlineFoldsClearStmt = db.prepare(
-    "UPDATE served_session_meta SET outline_folds = NULL, updated_at = ? WHERE session_id = ? AND file_path = ?",
+    "UPDATE served_session_meta SET outline_folds = NULL, updated_at = ? " +
+      "WHERE session_id = ? AND file_path = ? AND outline_folds IS NOT NULL",
   );
   const servedMetaDeleteStmt = db.prepare(
     "DELETE FROM served_session_meta WHERE session_id = ? AND file_path = ?",
@@ -1648,15 +1800,25 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
         cutIntentDelStmt.run(...params);
       });
     },
-    servedMetaGet: (...params) =>
-      servedMetaGetStmt.get(...params) as Record<string, unknown> | undefined,
+    servedMetaMirrorGet: (...params) =>
+      servedMetaMirrorGetStmt.get(...params) as Record<string, unknown> | undefined,
+    servedMetaReportedGet: (...params) =>
+      servedMetaReportedGetStmt.get(...params) as Record<string, unknown> | undefined,
+    servedMetaRetiredGet: (...params) =>
+      servedMetaRetiredGetStmt.get(...params) as Record<string, unknown> | undefined,
+    servedMetaCanonsGet: (...params) =>
+      servedMetaCanonsGetStmt.get(...params) as Record<string, unknown> | undefined,
+    servedMetaCardsGet: (...params) =>
+      servedMetaCardsGetStmt.get(...params) as Record<string, unknown> | undefined,
+    servedMetaOutlineFoldsGet: (...params) =>
+      servedMetaOutlineFoldsGetStmt.get(...params) as Record<string, unknown> | undefined,
     servedMetaUpsert: (...params) => {
       try {
         withBusyRetry(() => {
           servedMetaUpsertStmt.run(...params);
         });
       } finally {
-        invalidateServedMirrorCache(db);
+        forgetServedMirrorPair(db, params);
       }
     },
     servedMetaMirrorUpsert: (...params) => {
@@ -1665,7 +1827,7 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
           servedMetaMirrorUpsertStmt.run(...params);
         });
       } finally {
-        invalidateServedMirrorCache(db);
+        forgetServedMirrorPair(db, params);
       }
     },
     servedMetaClearMirror: (...params) => {
@@ -1674,120 +1836,72 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
           servedMetaClearMirrorStmt.run(...params);
         });
       } finally {
-        invalidateServedMirrorCache(db);
+        forgetServedMirrorPair(db, params);
       }
     },
     servedMetaRefreshMirrorUpdatedAt: (...params) => {
-      try {
-        withBusyRetry(() => {
-          servedMetaRefreshMirrorUpdatedAtStmt.run(...params);
-        });
-      } finally {
-        invalidateServedMirrorCache(db);
-      }
+      withBusyRetry(() => {
+        servedMetaRefreshMirrorUpdatedAtStmt.run(...params);
+      });
     },
     servedLeasesDeletePair: (...params) => {
-      try {
-        withBusyRetry(() => {
-          servedLeasesDeletePairStmt.run(...params);
-        });
-      } finally {
-        invalidateServedMirrorCache(db);
-      }
+      withBusyRetry(() => {
+        servedLeasesDeletePairStmt.run(...params);
+      });
     },
     servedSnapshotBinding: (...params) => {
       const row = servedSnapshotBindingStmt.get(...params) as MirrorSnapshotBindingRow | undefined;
       return row;
     },
     servedMetaReportedUpsert: (...params) => {
-      try {
-        withBusyRetry(() => {
-          servedMetaReportedUpsertStmt.run(...params);
-        });
-      } finally {
-        invalidateServedMirrorCache(db);
-      }
+      withBusyRetry(() => {
+        servedMetaReportedUpsertStmt.run(...params);
+      });
     },
     servedMetaReportedClear: (...params) => {
-      try {
-        withBusyRetry(() => {
-          servedMetaReportedClearStmt.run(params[1], params[0], params[2]);
-        });
-      } finally {
-        invalidateServedMirrorCache(db);
-      }
+      withBusyRetry(() => {
+        servedMetaReportedClearStmt.run(params[1], params[0], params[2]);
+      });
     },
     servedMetaRetiredUpsert: (...params) => {
-      try {
-        withBusyRetry(() => {
-          servedMetaRetiredUpsertStmt.run(...params);
-        });
-      } finally {
-        invalidateServedMirrorCache(db);
-      }
+      withBusyRetry(() => {
+        servedMetaRetiredUpsertStmt.run(...params);
+      });
     },
     servedMetaRetiredClear: (...params) => {
-      try {
-        withBusyRetry(() => {
-          servedMetaRetiredClearStmt.run(params[1], params[0], params[2]);
-        });
-      } finally {
-        invalidateServedMirrorCache(db);
-      }
+      withBusyRetry(() => {
+        servedMetaRetiredClearStmt.run(params[1], params[0], params[2]);
+      });
     },
     servedMetaCanonsUpsert: (...params) => {
-      try {
-        withBusyRetry(() => {
-          servedMetaCanonsUpsertStmt.run(...params);
-        });
-      } finally {
-        invalidateServedMirrorCache(db);
-      }
+      withBusyRetry(() => {
+        servedMetaCanonsUpsertStmt.run(...params);
+      });
     },
     servedMetaCanonsClear: (...params) => {
-      try {
-        withBusyRetry(() => {
-          servedMetaCanonsClearStmt.run(params[1], params[0], params[2]);
-        });
-      } finally {
-        invalidateServedMirrorCache(db);
-      }
+      withBusyRetry(() => {
+        servedMetaCanonsClearStmt.run(params[1], params[0], params[2]);
+      });
     },
     servedMetaCardsUpsert: (...params) => {
-      try {
-        withBusyRetry(() => {
-          servedMetaCardsUpsertStmt.run(...params);
-        });
-      } finally {
-        invalidateServedMirrorCache(db);
-      }
+      withBusyRetry(() => {
+        servedMetaCardsUpsertStmt.run(...params);
+      });
     },
     servedMetaCardsClear: (...params) => {
-      try {
-        withBusyRetry(() => {
-          servedMetaCardsClearStmt.run(params[1], params[0], params[2]);
-        });
-      } finally {
-        invalidateServedMirrorCache(db);
-      }
+      withBusyRetry(() => {
+        servedMetaCardsClearStmt.run(params[1], params[0], params[2]);
+      });
     },
     servedMetaOutlineFoldsUpsert: (...params) => {
-      try {
-        withBusyRetry(() => {
-          servedMetaOutlineFoldsUpsertStmt.run(...params);
-        });
-      } finally {
-        invalidateServedMirrorCache(db);
-      }
+      withBusyRetry(() => {
+        servedMetaOutlineFoldsUpsertStmt.run(...params);
+      });
     },
     servedMetaOutlineFoldsClear: (...params) => {
-      try {
-        withBusyRetry(() => {
-          servedMetaOutlineFoldsClearStmt.run(params[1], params[0], params[2]);
-        });
-      } finally {
-        invalidateServedMirrorCache(db);
-      }
+      withBusyRetry(() => {
+        servedMetaOutlineFoldsClearStmt.run(params[1], params[0], params[2]);
+      });
     },
     servedMetaDelete: (...params) => {
       try {
@@ -1795,7 +1909,7 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
           servedMetaDeleteStmt.run(...params);
         });
       } finally {
-        invalidateServedMirrorCache(db);
+        forgetServedMirrorPair(db, params);
       }
     },
     servedMetaDeletePath: (...params) => {
@@ -1804,7 +1918,8 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
           servedMetaDeletePathStmt.run(...params);
         });
       } finally {
-        invalidateServedMirrorCache(db);
+        const path = params[0];
+        if (typeof path === "string") forgetServedMirrorPath(db, path);
       }
     },
     servedMetaWipe: (...params) => {
@@ -1813,7 +1928,8 @@ function buildStore(db: DatabaseSync, storePath: string): { db: DatabaseSync; st
           servedMetaWipeStmt.run(...params);
         });
       } finally {
-        invalidateServedMirrorCache(db);
+        const sessionKey = params[0];
+        if (typeof sessionKey === "string") forgetServedMirrorSession(db, sessionKey);
       }
     },
     servedMetaPruneOlderThan: (...params) => {
@@ -1974,7 +2090,7 @@ function makeDomainStore(
   }
 
   function readMirrorRow(sessionKey: string, path: string): ServedMirrorView {
-    const row = stmts.servedMetaGet(sessionKey, path);
+    const row = stmts.servedMetaMirrorGet(sessionKey, path);
     if (row === undefined) {
       forgetServedMirror(db, sessionKey, path);
       return emptyMirrorView(null);
@@ -2007,7 +2123,11 @@ function makeDomainStore(
       ) {
         return repairDetachedDenseMirror(sessionKey, path, updatedAt);
       }
-      const raw = `dense:${snapshotId}:${snapshotHash}:${updatedAt ?? 0}`;
+      const chunked = binding.lineage_mode === SNAPSHOT_LINEAGE_CHUNKED_MODE;
+      const generation = chunked
+        ? `:g${typeof binding.chunk_generation === "number" ? binding.chunk_generation : "?"}`
+        : "";
+      const raw = `dense:${snapshotId}:${snapshotHash}:${binding.line_count}:${binding.lineage_mode ?? ""}:${lineageBlobFingerprint(binding.lineage)}${generation}`;
       const cached = cachedServedMirror(db, sessionKey, path, raw);
       if (cached !== undefined && cached.length === binding.line_count) {
         return {
@@ -2194,8 +2314,7 @@ function makeDomainStore(
     getSnapshot(path, content) {
       const view = lineageStore.snapshotViewFor(path, snapshotHashFor(content));
       if (view === undefined || view.lineCount !== splitLines(content).length) return undefined;
-      const anchors = view.anchors();
-      return anchors.every((anchor) => HASH_RE.test(anchor)) ? anchors : undefined;
+      return view.anchors();
     },
     getSnapshotView(path, content) {
       return lineageStore.snapshotViewFor(path, snapshotHashFor(content));
@@ -2249,6 +2368,9 @@ function makeDomainStore(
     },
     leaseFor(sessionKey, path, anchor) {
       return lineageStore.leaseFor(sessionKey, path, anchor);
+    },
+    leaseForMany(sessionKey, path, anchors) {
+      return lineageStore.leaseForMany(sessionKey, path, anchors);
     },
     leaseHomes(sessionKey, excludePath, anchor) {
       return lineageStore.leaseHomes(sessionKey, excludePath, anchor);
@@ -2361,9 +2483,9 @@ function makeDomainStore(
       stmts.servedMetaRefreshMirrorUpdatedAt(updatedAt, sessionKey, path, refreshBefore);
     },
     getServedReported(sessionKey, path) {
-      const row = stmts.servedMetaGet(sessionKey, path);
+      const row = stmts.servedMetaReportedGet(sessionKey, path);
       if (!row) return new Set();
-      const raw = row.reported;
+      const raw = row["reported"];
       if (typeof raw !== "string" || raw.length === 0) return new Set();
       try {
         const parsed = JSON.parse(raw) as unknown;
@@ -2378,6 +2500,17 @@ function makeDomainStore(
         return new Set();
       }
     },
+    hasServedReported(sessionKey, path) {
+      return metaColumnPresent(stmts.servedMetaReportedGet(sessionKey, path), "reported");
+    },
+    servedCanonsMatch(sessionKey, path, canonsJson) {
+      const canonical = canonicalCanonsJson(canonsJson);
+      if (canonical === undefined) return false;
+      const row = stmts.servedMetaCanonsGet(sessionKey, path);
+      if (row === undefined) return false;
+      const raw = row["canons"];
+      return typeof raw === "string" && raw === canonical;
+    },
     getAnchorReservations(sessionKey, path) {
       const reservedHashes = new Set<string>();
       const retiredHashes = new Set<string>();
@@ -2385,7 +2518,7 @@ function makeDomainStore(
       for (const hash of view.values) {
         if (hash !== null) reservedHashes.add(hash);
       }
-      const row = stmts.servedMetaGet(sessionKey, path);
+      const row = stmts.servedMetaRetiredGet(sessionKey, path);
       if (!row) return { reservedHashes, retiredHashes };
       const retiredRaw = row["retired"];
       const retiredEntries = parseRetiredJson(typeof retiredRaw === "string" ? retiredRaw : null);
@@ -2396,12 +2529,12 @@ function makeDomainStore(
       return { reservedHashes, retiredHashes };
     },
     getRetiredAnchors(sessionKey, path) {
-      const row = stmts.servedMetaGet(sessionKey, path);
-      if (!row || row.retired === null || row.retired === undefined) {
+      const row = stmts.servedMetaRetiredGet(sessionKey, path);
+      if (!row || row["retired"] === null || row["retired"] === undefined) {
         return new Set();
       }
       try {
-        const entries = parseRetiredJson(row.retired as string);
+        const entries = parseRetiredJson(row["retired"] as string);
         return new Set(entries.map((e) => e.hash));
       } catch {
         stmts.servedMetaDelete(sessionKey, path);
@@ -2409,10 +2542,10 @@ function makeDomainStore(
       }
     },
     getRetiredEntries(sessionKey, path): RetiredEntry[] {
-      const row = stmts.servedMetaGet(sessionKey, path);
-      if (!row || row.retired === null || row.retired === undefined) return [];
+      const row = stmts.servedMetaRetiredGet(sessionKey, path);
+      if (!row || row["retired"] === null || row["retired"] === undefined) return [];
       try {
-        return parseRetiredJson(row.retired as string);
+        return parseRetiredJson(row["retired"] as string);
       } catch {
         stmts.servedMetaDelete(sessionKey, path);
         return [];
@@ -2425,37 +2558,43 @@ function makeDomainStore(
       stmts.servedMetaReportedUpsert(sessionKey, path, reportedJson, Date.now());
     },
     clearServedReported(sessionKey, path) {
+      if (!metaColumnPresent(stmts.servedMetaReportedGet(sessionKey, path), "reported")) return;
       stmts.servedMetaReportedClear(sessionKey, Date.now(), path);
     },
     upsertRetiredAnchors(sessionKey, path, hashesJson) {
       stmts.servedMetaRetiredUpsert(sessionKey, path, hashesJson, Date.now());
     },
     clearRetiredAnchors(sessionKey, path) {
+      if (!metaColumnPresent(stmts.servedMetaRetiredGet(sessionKey, path), "retired")) return;
       stmts.servedMetaRetiredClear(sessionKey, Date.now(), path);
     },
     getServedCanons(sessionKey, path) {
-      const row = stmts.servedMetaGet(sessionKey, path);
-      if (!row || row.canons === null || row.canons === undefined) return [];
-      try {
-        const parsed = JSON.parse(row.canons as string) as unknown;
-        if (!isValidCanonsList(parsed)) throw new TypeError("invalid canons");
-        return parsed;
-      } catch {
+      const row = stmts.servedMetaCanonsGet(sessionKey, path);
+      if (!row) return [];
+      const raw = row["canons"];
+      if (raw === null || raw === undefined) return [];
+      const parsed = typeof raw === "string" ? decodeCanonsPayload(raw) : undefined;
+      if (parsed === undefined) {
         stmts.servedMetaDelete(sessionKey, path);
         return [];
       }
+      return parsed;
     },
     upsertServedCanons(sessionKey, path, canonsJson) {
-      stmts.servedMetaCanonsUpsert(sessionKey, path, canonsJson, Date.now());
+      const canonical = canonicalCanonsJson(canonsJson);
+      stmts.servedMetaCanonsUpsert(sessionKey, path, canonical ?? canonsJson, Date.now());
     },
     clearServedCanons(sessionKey, path) {
+      if (!metaColumnPresent(stmts.servedMetaCanonsGet(sessionKey, path), "canons")) return;
       stmts.servedMetaCanonsClear(sessionKey, Date.now(), path);
     },
     getCards(sessionKey, path) {
-      const row = stmts.servedMetaGet(sessionKey, path);
-      if (!row || row.cards === null || row.cards === undefined) return new Set<number>();
+      const row = stmts.servedMetaCardsGet(sessionKey, path);
+      if (!row) return new Set<number>();
+      const raw = row["cards"];
+      if (raw === null || raw === undefined) return new Set<number>();
       try {
-        const parsed = JSON.parse(row.cards as string) as unknown;
+        const parsed = JSON.parse(raw as string) as unknown;
         if (!Array.isArray(parsed)) return new Set<number>();
         return new Set(
           parsed.filter((v): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0),
@@ -2468,13 +2607,16 @@ function makeDomainStore(
       stmts.servedMetaCardsUpsert(sessionKey, path, cardsJson, Date.now());
     },
     clearCards(sessionKey, path) {
+      if (!metaColumnPresent(stmts.servedMetaCardsGet(sessionKey, path), "cards")) return;
       stmts.servedMetaCardsClear(sessionKey, Date.now(), path);
     },
     getOutlineFolds(sessionKey, path) {
-      const row = stmts.servedMetaGet(sessionKey, path);
-      if (!row || row.outline_folds === null || row.outline_folds === undefined) return [];
+      const row = stmts.servedMetaOutlineFoldsGet(sessionKey, path);
+      if (!row) return [];
+      const raw = row["outline_folds"];
+      if (raw === null || raw === undefined) return [];
       try {
-        const parsed = JSON.parse(row.outline_folds as string) as unknown;
+        const parsed = JSON.parse(raw as string) as unknown;
         return Array.isArray(parsed) && parsed.every(isValidOutlineFoldRange) ? parsed : [];
       } catch {
         return [];
@@ -2484,6 +2626,9 @@ function makeDomainStore(
       stmts.servedMetaOutlineFoldsUpsert(sessionKey, path, foldsJson, Date.now());
     },
     clearOutlineFolds(sessionKey, path) {
+      if (!metaColumnPresent(stmts.servedMetaOutlineFoldsGet(sessionKey, path), "outline_folds")) {
+        return;
+      }
       stmts.servedMetaOutlineFoldsClear(sessionKey, Date.now(), path);
     },
     deleteServed(sessionKey, path) {

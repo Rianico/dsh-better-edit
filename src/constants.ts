@@ -6,6 +6,8 @@ export const MAX_BYTES = 100 * 1024 * 1024;
 export const MAX_READ_LINE_BYTES = 200 * 1024;
 export const MAX_CANONICAL_PATH_MEMO_ENTRIES = 1024;
 export const CANONICAL_PATH_MEMO_TTL_MS = 60_000;
+export const MAX_TENANCY_MEMO_ENTRIES = 1024;
+export const TENANCY_MEMO_TTL_MS = 60_000;
 
 export const HASH_STORE_BUSY_TIMEOUT = 1000;
 export const BUSY_MAX_ATTEMPTS = 4;

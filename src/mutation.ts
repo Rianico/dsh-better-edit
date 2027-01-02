@@ -465,6 +465,21 @@ export async function execute(opts: {
   const withServeNotice = (text: string, serveLanded: boolean): string =>
     serveLanded ? text : `${text}\n\n${serveNotRecordedNotice}`;
 
+  const retireFreedAnchors = async (result: FileEditResult): Promise<void> => {
+    if (result.newlyRetired.length === 0) return;
+    try {
+      await retireAnchors(sessionKey, result.absolutePath, result.newlyRetired);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      emitPluginNotice(format("Failed to retire freed anchors after the edit landed:", error));
+      result.warnings.push(
+        "WARNING: the edit applied and stands — nothing was rolled back — but the anchors it " +
+          `freed could not be retired for this session (${detail}). The next use of a freed anchor ` +
+          "will reject as stale; re-read the file to refresh.",
+      );
+    }
+  };
+
   const recordIfNeeded = async (
     result: FileEditResult,
     built: ReturnType<typeof buildBatchResult>,
@@ -487,30 +502,18 @@ export async function execute(opts: {
           hashes: result.resultHashes,
           leaseRows,
           refreshRemaining: true,
+          ...(result.appliedCount > 0 ? { retireHashes: result.newlyRetired } : {}),
         },
       );
+    }
+    if (result.appliedCount > 0 && result.newlyRetired.length > 0) {
+      await retireFreedAnchors(result);
     }
     return true;
   };
 
   const publishServe = async (built: ReturnType<typeof buildBatchResult>): Promise<boolean> =>
     dryRun ? true : recordIfNeeded(fileResult, built);
-  //
-  const retireFreedAnchors = async (result: FileEditResult): Promise<void> => {
-    if (result.newlyRetired.length === 0) return;
-    try {
-      await retireAnchors(sessionKey, result.absolutePath, result.newlyRetired);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      emitPluginNotice(format("Failed to retire freed anchors after the edit landed:", error));
-      result.warnings.push(
-        "WARNING: the edit applied and stands — nothing was rolled back — but the anchors it " +
-          `freed could not be retired for this session (${detail}). The next use of a freed anchor ` +
-          "will reject as stale; re-read the file to refresh.",
-      );
-    }
-  };
-
   const pushAppliedWriteNotices = (
     result: FileEditResult,
     migrations: AppliedMigration[],
@@ -543,7 +546,6 @@ export async function execute(opts: {
           ? {}
           : { allowEncodingMigration: opts.allowEncodingMigration }),
       });
-      for (const result of members) await retireFreedAnchors(result);
       for (const result of members) pushAppliedWriteNotices(result, appliedMigrations);
     }
     const cutBuilt = buildBatchResult(sections, dryRun);
@@ -584,7 +586,6 @@ export async function execute(opts: {
         undoUnavailableMessage: (displayPath) =>
           formatError("E_UNDO_UNAVAILABLE", { path: displayPath }),
       });
-      await retireFreedAnchors(fileResult);
       pushAppliedWriteNotices(fileResult, migrations);
     }
 
@@ -613,7 +614,6 @@ export async function execute(opts: {
         undoUnavailableMessage: (displayPath) =>
           formatError("E_UNDO_UNAVAILABLE", { path: displayPath, batch: true }),
       });
-      await retireFreedAnchors(fileResult);
       pushAppliedWriteNotices(fileResult, migrations);
     }
   }

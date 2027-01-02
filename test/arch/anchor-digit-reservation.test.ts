@@ -57,7 +57,7 @@ beforeAll(async () => {
 describe("anchor digit reservation", () => {
   it("every allocation path starts from the one reserved occupancy", () => {
     const assign = hashSource("hash-assign.ts");
-    expect(occurrences(assign, "const used = newOccupancy();")).toBe(3);
+    expect(occurrences(assign, "const used = newOccupancy(")).toBe(3);
     expect(occurrences(assign, "new Uint32Array")).toBe(0);
 
     const bitsetOwners = readdirSync(HASHLINE_DIR)
@@ -68,8 +68,8 @@ describe("anchor digit reservation", () => {
   });
 
   it("the structural counter counts what it claims", () => {
-    const seededSites = "const used = newOccupancy();\nconst used = newOccupancy();\n";
-    expect(occurrences(seededSites, "const used = newOccupancy();")).toBe(2);
+    const seededSites = "const used = newOccupancy(3);\nconst used = newOccupancy();\n";
+    expect(occurrences(seededSites, "const used = newOccupancy(")).toBe(2);
     expect(occurrences("const bits = new Uint32Array(4);", "new Uint32Array")).toBe(1);
     expect(occurrences("const bits = new Uint8Array(4);", "new Uint32Array")).toBe(0);
   });

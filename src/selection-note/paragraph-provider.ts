@@ -1,6 +1,6 @@
 /** Plain-text paragraph provider with an explicit data-file refusal list. */
 import { readFile } from "node:fs/promises";
-import type { SpanProvider } from "./provider-contract.js";
+import type { ResolvedTextContext, SpanProvider } from "./provider-contract.js";
 import { findParagraph } from "./paragraph-section.js";
 
 export interface ParagraphSpanProviderOptions {
@@ -37,9 +37,9 @@ export function createParagraphSpanProvider(
 ): SpanProvider {
   const readText = options.readTextFile ?? defaultReadText;
   return {
-    async enclosingChain(file, window) {
+    async enclosingChain(file, window, context: ResolvedTextContext | undefined) {
       if (!isPlainTextPath(file)) return { refusal: "no_provider" };
-      const text = await readText(file);
+      const text = context?.resolvedText ?? (await readText(file));
       if (text === undefined) return { refusal: "provider_declined" };
       const paragraph = findParagraph(text, window.offset, window.offset + window.limit - 1);
       if (paragraph === null) return { refusal: "boundary_crossing" };

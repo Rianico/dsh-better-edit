@@ -11,7 +11,7 @@
 import { abortIf } from "./utils.js";
 import { readView } from "./file-view.js";
 import { canon } from "./hashline/hash-assign.js";
-import { sliceVisLines, splitLines } from "./utils.js";
+import { sliceVisLines, splitLines, validatedLinesOf } from "./utils.js";
 import { getAutoGuessFooter } from "./fs-bridge.js";
 import { MAX_HASH_LINES, isPromotableAnchorSpaceExhaustion } from "./hashline/hash-assign.js";
 import { formatReadWarning } from "./domain-errors.js";
@@ -147,26 +147,18 @@ export async function readAndServe(
     ? new Set<string>()
     : await loadRetiredAnchors(sessionKey, absolutePath);
   const servedForNorm = verbatim ? [] : await loadServed(sessionKey, absolutePath);
-  const servedCanons = verbatim ? [] : await loadServedCanons(sessionKey, absolutePath);
   let previous: { content: string; hashes: string[]; removedHashes?: Set<string> } | undefined;
-  if (servedForNorm.every((h) => h !== null)) {
-    const filteredHashes: string[] = [];
+  if (servedForNorm.length > 0 && servedForNorm.every((h) => h !== null)) {
+    const filteredHashes = servedForNorm as string[];
+    const servedCanons = await loadServedCanons(sessionKey, absolutePath);
     const filteredCanons: string[] = [];
-    for (let i = 0; i < servedForNorm.length; i++) {
-      const h = servedForNorm[i];
-      if (h !== null) {
-        filteredHashes.push(h);
-        filteredCanons.push(servedCanons[i] ?? "");
-      }
-    }
-    if (filteredHashes.length > 0) {
-      const prevContent = filteredCanons.join("\n");
-      previous = {
-        content: prevContent,
-        hashes: filteredHashes,
-        removedHashes: new Set(retiredHashes),
-      };
-    }
+    for (let i = 0; i < filteredHashes.length; i++) filteredCanons.push(servedCanons[i] ?? "");
+    const prevContent = filteredCanons.join("\n");
+    previous = {
+      content: prevContent,
+      hashes: filteredHashes,
+      removedHashes: new Set(retiredHashes),
+    };
   }
   let reservedHashes = new Set<string>([
     ...retiredHashes,
@@ -232,7 +224,9 @@ export async function readAndServe(
     const fullCanons: (string | null)[] = [];
     if (view.statWindow !== undefined) {
       for (const range of view.statWindow.ranges) {
-        const lines = sliceVisLines(view.normalized, range.startLine - 1, range.endLine);
+        const lines =
+          validatedLinesOf(range) ??
+          sliceVisLines(view.normalized, range.startLine - 1, range.endLine);
         for (const line of lines) fullCanons.push(canon(line));
       }
     } else {

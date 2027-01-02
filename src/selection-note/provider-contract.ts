@@ -31,9 +31,18 @@ export interface OffsetWindow {
   limit: number;
 }
 
+/** Text the read path already resolved, so a provider can skip re-reading the file. */
+export interface ResolvedTextContext {
+  readonly resolvedText?: string;
+}
+
 /** The boundary provider seam. */
 export interface SpanProvider {
-  enclosingChain(file: string, window: OffsetWindow): ChainAnswer | Promise<ChainAnswer>;
+  enclosingChain(
+    file: string,
+    window: OffsetWindow,
+    context?: ResolvedTextContext,
+  ): ChainAnswer | Promise<ChainAnswer>;
 }
 
 /** One 1-indexed inclusive line range. */

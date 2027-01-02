@@ -17,6 +17,7 @@ import {
   type EnclosingChain,
   type OffsetWindow,
   type RefusalReason,
+  type ResolvedTextContext,
   type SpanProvider,
   type SpanSource,
 } from "./provider-contract.js";
@@ -66,6 +67,8 @@ export interface SelectionRangeNoteInput {
   readonly windows: readonly OffsetWindow[] | undefined;
   /** Total visible lines the read addresses. */
   readonly totalLines: number;
+  /** Normalized text the read path already holds; providers may reuse it instead of re-reading. */
+  readonly resolvedText?: string;
   readonly provider: SpanProvider | undefined;
   /** The reader's setting; `false` silences the note without any provider work. */
   readonly enabled: boolean;
@@ -204,11 +207,12 @@ async function lookup(
   input: SelectionRangeNoteInput,
   source: SpanSource,
   window: OffsetWindow,
+  context: ResolvedTextContext | undefined,
 ): Promise<Lookup> {
   let answer: ChainAnswer | typeof TIMED_OUT;
   try {
     answer = await withTimeout(
-      Promise.resolve(input.provider!.enclosingChain(input.file, window)),
+      Promise.resolve(input.provider!.enclosingChain(input.file, window, context)),
       input.timeoutMs ?? NOTE_LOOKUP_TIMEOUT_MS,
     );
   } catch {
@@ -259,10 +263,13 @@ export async function selectionRangeNote(
   const source = providerSourceFor(input.file);
   if (source === undefined) return { clauses };
 
+  const context: ResolvedTextContext | undefined =
+    input.resolvedText === undefined ? undefined : { resolvedText: input.resolvedText };
+
   const seen = new Set<string>();
   let failure: SelectionNoteFailure | undefined;
   for (const candidate of candidates) {
-    const result = await lookup(input, source, candidate.window);
+    const result = await lookup(input, source, candidate.window, context);
     if (result.failure !== undefined) {
       failure ??= result.failure;
       continue;

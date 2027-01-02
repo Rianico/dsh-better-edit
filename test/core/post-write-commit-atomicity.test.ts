@@ -87,7 +87,7 @@ describe("edit commit ordering (#98, upstream CAND-3)", () => {
     });
   });
 
-  it("a retire fault after the landed write warns and continues instead of throwing", async () => {
+  it("a retire fault rolls back the serve unit and warns instead of throwing", async () => {
     await withTempFile("cand3_retire_fault.txt", ORIGINAL, async ({ cwd, path }) => {
       const harness = setupIntegrationTest(cwd);
       const read = await harness.readTool.execute("r1", { path: "cand3_retire_fault.txt" });
@@ -98,7 +98,7 @@ describe("edit commit ordering (#98, upstream CAND-3)", () => {
       store.upsertRetiredAnchors = (): void => {
         throw new Error("induced retire fault");
       };
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
 
       try {
         const result = await harness.editTool.execute("e1", {
@@ -110,14 +110,18 @@ describe("edit commit ordering (#98, upstream CAND-3)", () => {
 
         expect(await readFile(path, "utf8")).toBe(EDITED);
         const text = getText(result);
-        expect(text).toContain("could not be retired for this session");
-        expect(text).toContain("induced retire fault");
-        expect(warn).toHaveBeenCalled();
+        expect(text).toContain("were NOT recorded as served");
+        expect(text).toContain("NOT usable anchors");
+        expect(
+          errorLog.mock.calls.some((call) =>
+            call.some((value) => String(value).includes("induced retire fault")),
+          ),
+        ).toBe(true);
         const after = await withWorkspace(cwd, () => loadAnchorReservations("test-session", path));
         expect(after.retiredHashes.has(bravo)).toBe(false);
       } finally {
         store.upsertRetiredAnchors = originalUpsert;
-        warn.mockRestore();
+        errorLog.mockRestore();
       }
     });
   });
