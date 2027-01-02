@@ -42,5 +42,5 @@ Keep its contract headings; delete `Root Cause` for non-`fix` titles. Include `L
   gate's `--stamp` writer is retired). Landing by hand instead? Append `(#N)` yourself once the
   PR exists, then commit and push. A hidden-type title (`chore`/`docs`/`test`/`build`/`ci`/`refactor`/`style`, no `!`)
   owes no entry.
-- The squash subject must carry `(#N)`; GitHub's default (`<PR title> (#N)`) satisfies it.
+- The squash subject must carry `(#N)`; GitHub's default (`<PR title> (#N)`) satisfies it. The PR title must not already end with `(#N)`: `pr-land` appends the landing number, so an existing suffix lands as `(#A) (#B)`. Move upstream or issue references to the PR body.
 - `docs/divergence-from-upstream.md` is excluded from `oxfmt`; add rows in place, do not format the file.
