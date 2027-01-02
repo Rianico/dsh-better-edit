@@ -246,15 +246,7 @@ function collapseSpanToText(span: string[]): string {
   return span.join("\n");
 }
 
-/**
- * Resolve a same-file `text_ref` copy against the live batch buffer, through the same
- * verification the `text` path uses: the probe is a full `applyEdit` pass whose mutation is
- * discarded, so stale or retired references refuse with rows exactly like a stale target
- * anchor. A span covering the whole file probes as a whole-file delete (`E_EMPTY_RANGE`)
- * yet copies as the whole file, so that code returns the buffer's lines rejoined through
- * `collapseSpanToText` (the `parseText` inverse) instead of refusing.
- */
-function resolveSameFileCopy(args: {
+interface CopyProbeArgs {
   ref: NonNullable<PreparedItem["textRef"]>;
   content: string;
   hashes: string[];
@@ -268,7 +260,17 @@ function resolveSameFileCopy(args: {
   leaseSource: LeaseSpanSource | undefined;
   spanMode: SpanMode;
   outlineFolds?: readonly OutlineFoldRange[];
-}): string {
+}
+
+/**
+ * Resolve a same-file `text_ref` copy against the live batch buffer, through the same
+ * verification the `text` path uses: the probe is a full `applyEdit` pass whose mutation is
+ * discarded, so stale or retired references refuse with rows exactly like a stale target
+ * anchor. A span covering the whole file probes as a whole-file delete (`E_EMPTY_RANGE`)
+ * yet copies as the whole file, so that code returns the buffer's lines rejoined through
+ * `collapseSpanToText` (the `parseText` inverse) instead of refusing.
+ */
+function probeCopySpan(args: CopyProbeArgs): string {
   const probe = resEdit({
     anchor_from: args.ref.anchor_from,
     anchor_to: args.ref.anchor_to,
@@ -366,39 +368,21 @@ async function resolveForeignCopy(args: {
     leaseStore === undefined
       ? undefined
       : makeLeaseSource(leaseStore, args.sessionKey, args.sourceAbsolutePath, normalized);
-  const probe = resEdit({
-    anchor_from: args.ref.anchor_from,
-    anchor_to: args.ref.anchor_to,
-    replace_with: "",
+  return probeCopySpan({
+    ref: args.ref,
+    content: normalized,
+    hashes: fileHashes,
+    displayPath: args.sourceDisplayPath,
+    ...(args.signal === undefined ? {} : { signal: args.signal }),
+    warnings: args.warnings,
+    served,
+    servedCanons,
+    retired: perSessionRetired,
+    mode: args.mode,
+    leaseSource,
+    spanMode: args.spanMode,
+    outlineFolds,
   });
-  try {
-    const probed = applyEdit(
-      normalized,
-      probe,
-      args.signal,
-      fileHashes,
-      args.sourceDisplayPath,
-      served,
-      servedCanons,
-      perSessionRetired,
-      args.mode,
-      leaseSource,
-      args.spanMode,
-      outlineFolds,
-    );
-    const literalBypass = formatWarning("W_LITERAL_BYPASS", {});
-    for (const warning of probed.warnings ?? []) {
-      if (warning === literalBypass || args.warnings.includes(warning)) continue;
-      args.warnings.push(warning);
-    }
-    return collapseSpanToText(
-      splitLines(normalized).slice(probed.range.startLine - 1, probed.range.endLine),
-    );
-  } catch (error) {
-    if (error instanceof DomainError && error.code === "E_EMPTY_RANGE")
-      return collapseSpanToText(splitLines(normalized));
-    throw error;
-  }
 }
 export interface ApplyOneInput {
   content: string;
@@ -722,6 +706,23 @@ function namedReadSentence(currentLines: number[], complete: boolean): string {
     : "None of these rows exist in the current file.";
 }
 
+type HeadlineRejectionCode = "E_STALE_RANGE" | "E_STALE_ANCHOR" | "E_UNSERVED_RANGE";
+
+function rowlessHeadlineError<K extends HeadlineRejectionCode>(
+  code: K,
+  payload: ErrorPayloadMap[K],
+  headline: string,
+  firstCurrent: number | undefined,
+): DomainError {
+  return new DomainError(code, {
+    ...payload,
+    headline,
+    servedRows: [],
+    servedBlock: "",
+    ...(firstCurrent !== undefined ? { firstOffendingLine: firstCurrent } : {}),
+  });
+}
+
 /**
  * A rejection raised inside a batch buffer that earlier items already changed, made served-or-absent
  * (upstream `pi-better-edit@5412d3f` `shiftedBufferRejection`): its rows come from a buffer this call
@@ -762,38 +763,23 @@ function shiftedBufferProjection(
     `none are shown, none grant leases and none were recorded as served. ${read}`;
   switch (error.code) {
     case "E_STALE_RANGE": {
-      // SAFETY: switch (error.code) selects the payload shape this cast asserts.
       const p = error.payload as ErrorPayloadMap["E_STALE_RANGE"];
-      const rowless = new DomainError("E_STALE_RANGE", {
-        ...p,
-        headline: relabel(p.headline),
-        servedRows: [],
-        servedBlock: "",
-        ...(firstCurrent !== undefined ? { firstOffendingLine: firstCurrent } : {}),
-      });
+      const rowless = rowlessHeadlineError("E_STALE_RANGE", p, relabel(p.headline), firstCurrent);
       return { error: rowless, inner: `${rowless.message}${note}` };
     }
     case "E_STALE_ANCHOR": {
-      // SAFETY: switch (error.code) selects the payload shape this cast asserts.
       const p = error.payload as ErrorPayloadMap["E_STALE_ANCHOR"];
-      const rowless = new DomainError("E_STALE_ANCHOR", {
-        ...p,
-        headline: relabel(p.headline),
-        servedRows: [],
-        servedBlock: "",
-      });
+      const rowless = rowlessHeadlineError("E_STALE_ANCHOR", p, relabel(p.headline), undefined);
       return { error: rowless, inner: `${rowless.message}${note}` };
     }
     case "E_UNSERVED_RANGE": {
-      // SAFETY: switch (error.code) selects the payload shape this cast asserts.
       const p = error.payload as ErrorPayloadMap["E_UNSERVED_RANGE"];
-      const rowless = new DomainError("E_UNSERVED_RANGE", {
-        ...p,
-        headline: relabel(p.headline),
-        servedRows: [],
-        servedBlock: "",
-        ...(firstCurrent !== undefined ? { firstOffendingLine: firstCurrent } : {}),
-      });
+      const rowless = rowlessHeadlineError(
+        "E_UNSERVED_RANGE",
+        p,
+        relabel(p.headline),
+        firstCurrent,
+      );
       return { error: rowless, inner: `${rowless.message}${note}` };
     }
     case "E_UNVERIFIED_RANGE": {
@@ -998,6 +984,50 @@ export async function runFileEdits(
     hashes: originalHashes,
   };
   const failures: BatchFailure[] = [];
+  const throwFailures = (list: BatchFailure[], path: string): Promise<never> =>
+    throwBatchRejection({
+      failures: list,
+      total: items.length,
+      path,
+      record: rejectionRecord,
+    });
+  const rejectAnchor = (
+    item: PreparedItem,
+    error: unknown,
+    framesForItem: BufferFrames | undefined,
+  ): Promise<never> => {
+    if (error instanceof AnchorMismatchError || error instanceof ServedRejectionError) {
+      return throwFailures(
+        [
+          collectFailure(
+            item.index,
+            error,
+            currentContent !== originalNormalized ? framesForItem : undefined,
+          ),
+        ],
+        item.file,
+      );
+    }
+    throw error;
+  };
+  const rejectItem = (
+    item: PreparedItem,
+    error: unknown,
+    framesForItem: BufferFrames | undefined,
+  ): Promise<never> => {
+    if (error instanceof AnchorMismatchError || error instanceof ServedRejectionError) {
+      return rejectAnchor(item, error, framesForItem);
+    }
+    return throwFailures(
+      [
+        {
+          index: item.index,
+          error: error instanceof Error ? error : new Error(String(error)),
+        },
+      ],
+      item.file,
+    );
+  };
   for (const item of items) {
     const ref = item.textRef;
     if (ref === undefined) continue;
@@ -1034,14 +1064,7 @@ export async function runFileEdits(
       }
     }
   }
-  if (failures.length > 0) {
-    return throwBatchRejection({
-      failures,
-      total: items.length,
-      path: first.file,
-      record: rejectionRecord,
-    });
-  }
+  if (failures.length > 0) return throwFailures(failures, first.file);
   for (const item of items) {
     abortIf(opts.signal);
 
@@ -1074,14 +1097,7 @@ export async function runFileEdits(
       failures.push(collectFailure(item.index, error));
     }
   }
-  if (failures.length > 0) {
-    return throwBatchRejection({
-      failures,
-      total: items.length,
-      path: first.file,
-      record: rejectionRecord,
-    });
-  }
+  if (failures.length > 0) return throwFailures(failures, first.file);
 
   for (const item of items) {
     abortIf(opts.signal);
@@ -1109,7 +1125,7 @@ export async function runFileEdits(
               mode: item.mode,
               spanMode,
             })
-          : resolveSameFileCopy({
+          : probeCopySpan({
               ref: item.textRef,
               content: currentContent,
               hashes: currentHashes,
@@ -1125,21 +1141,7 @@ export async function runFileEdits(
               outlineFolds,
             });
       } catch (error) {
-        if (error instanceof AnchorMismatchError || error instanceof ServedRejectionError) {
-          return throwBatchRejection({
-            failures: [
-              collectFailure(
-                item.index,
-                error,
-                currentContent !== originalNormalized ? frames : undefined,
-              ),
-            ],
-            total: items.length,
-            path: item.file,
-            record: rejectionRecord,
-          });
-        }
-        throw error;
+        return rejectAnchor(item, error, frames);
       }
     }
 
@@ -1174,32 +1176,8 @@ export async function runFileEdits(
         spanMode,
         outlineFolds,
       },
-      async (error) => {
-        if (error instanceof AnchorMismatchError || error instanceof ServedRejectionError) {
-          return throwBatchRejection({
-            failures: [
-              collectFailure(
-                item.index,
-                error,
-                currentContent !== originalNormalized ? frames : undefined,
-              ),
-            ],
-            total: items.length,
-            path: item.file,
-            record: rejectionRecord,
-          });
-        }
-        return throwBatchRejection({
-          failures: [
-            {
-              index: item.index,
-              error: error instanceof Error ? error : new Error(String(error)),
-            },
-          ],
-          total: items.length,
-          path: item.file,
-          record: rejectionRecord,
-        });
+      (error) => {
+        return rejectItem(item, error, frames);
       },
     );
 
@@ -1230,12 +1208,7 @@ export async function runFileEdits(
           range: { startLine: applied.range.startLine, endLine: applied.range.endLine },
         });
         if (decision?.action === "reject") {
-          return throwBatchRejection({
-            failures: [{ index: item.index, error: decision.error }],
-            total: items.length,
-            path: item.file,
-            record: rejectionRecord,
-          });
+          return throwFailures([{ index: item.index, error: decision.error }], item.file);
         }
         if (decision?.action === "warn") warnings.push(decision.notice);
       }
