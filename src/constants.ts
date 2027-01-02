@@ -16,8 +16,6 @@ export const BUSY_BACKOFF_CAP_MS = 100;
 export const BUSY_BACKOFF_JITTER_MS = 0;
 export const HASH_STORE_VERSION = 16;
 export const EDITS_MAX_ITEMS = 32;
-/** @deprecated batch_edit seam removed (ADR-0003) — use EDITS_MAX_ITEMS */
-export const BATCH_EDIT_MAX_ITEMS = EDITS_MAX_ITEMS;
 /** Raw lease TTLs, owned here as the zero-dependency leaf; `lease-expiry.ts` owns the cutoff/predicate semantics built on them. */
 export const LEASE_ACTIVE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const LEASE_RETIRED_GRACE_MS = 60 * 60 * 1000;

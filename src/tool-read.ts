@@ -7,7 +7,7 @@
  */
 
 import { defineTool } from "@deepseek-ai/dsh-tools";
-import { normalizeRequest as normReq, assertReadRequest, pathSchema } from "./contract.js";
+import { normalizeRequest, assertReadRequest, pathSchema } from "./contract.js";
 import { foldReadRootAliases, wrapToolWithRootAliasFold } from "./root-alias-fold.js";
 
 import { readAndServe } from "./read-and-serve.js";
@@ -168,7 +168,7 @@ export function buildReadTool(io: FileIO, options: ReadToolOptions = {}) {
               message: `Unknown encoding: ${String(encoding)}. Supported: ${SUPPORTED_ENCODINGS_LABEL}`,
             });
         }
-        const canonical = normReq(args);
+        const canonical = normalizeRequest(args);
         assertReadRequest(canonical);
         const rawPath = canonical.path;
 

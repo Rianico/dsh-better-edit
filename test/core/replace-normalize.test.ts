@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { normalizeRequest as normReq } from "../../src/contract.js";
+import { normalizeRequest } from "../../src/contract.js";
 
-describe("normReq", () => {
+describe("normalizeRequest", () => {
   it("returns non-record input as-is", () => {
-    expect(normReq("string")).toBe("string");
-    expect(normReq(null)).toBe(null);
-    expect(normReq(42)).toBe(42);
-    expect(normReq(undefined)).toBe(undefined);
+    expect(normalizeRequest("string")).toBe("string");
+    expect(normalizeRequest(null)).toBe(null);
+    expect(normalizeRequest(42)).toBe(42);
+    expect(normalizeRequest(undefined)).toBe(undefined);
   });
 
   it("returns object input unchanged when no normalization needed", () => {
@@ -16,7 +16,7 @@ describe("normReq", () => {
       anchor_to: "aB3",
       text: "new",
     };
-    const result = normReq(input);
+    const result = normalizeRequest(input);
     expect(result).toEqual(input);
   });
 
@@ -27,7 +27,7 @@ describe("normReq", () => {
       anchor_to: "BBB",
       text: "new",
     };
-    const result = normReq(input) as Record<string, unknown>;
+    const result = normalizeRequest(input) as Record<string, unknown>;
     expect(result.path).toBe("test.txt");
     expect(result.file_path).toBeUndefined();
   });
@@ -40,7 +40,7 @@ describe("normReq", () => {
       anchor_to: "BBB",
       text: "new",
     };
-    const result = normReq(input) as Record<string, unknown>;
+    const result = normalizeRequest(input) as Record<string, unknown>;
     expect(result.path).toBe("original.txt");
   });
 
@@ -49,7 +49,7 @@ describe("normReq", () => {
       path: "src/main.ts",
       file_path: "other.ts",
     };
-    const result = normReq(input) as Record<string, unknown>;
+    const result = normalizeRequest(input) as Record<string, unknown>;
     expect(result.path).toBe("src/main.ts");
     expect(result.file_path).toBe("other.ts");
   });
@@ -62,7 +62,7 @@ describe("normReq", () => {
       text: "new",
       custom: "value",
     };
-    const result = normReq(input) as Record<string, unknown>;
+    const result = normalizeRequest(input) as Record<string, unknown>;
     expect(result.custom).toBe("value");
   });
 
@@ -75,13 +75,13 @@ describe("normReq", () => {
     };
     const originalFilePath = input.file_path;
     const originalNewContent = input.text;
-    normReq(input);
+    normalizeRequest(input);
     expect(input.file_path).toBe(originalFilePath);
     expect(input.text).toBe(originalNewContent);
   });
 });
 
-describe("normReq — top-level shape", () => {
+describe("normalizeRequest — top-level shape", () => {
   it("keeps anchor_from/anchor_to and text at top level", () => {
     const input = {
       path: "test.txt",
@@ -89,7 +89,7 @@ describe("normReq — top-level shape", () => {
       anchor_to: "BBB",
       text: "new line",
     };
-    const result = normReq(input) as Record<string, unknown>;
+    const result = normalizeRequest(input) as Record<string, unknown>;
     expect(result.anchor_from).toEqual("AAA");
     expect(result.anchor_to).toEqual("BBB");
     expect(result.text).toEqual("new line");
@@ -102,7 +102,7 @@ describe("normReq — top-level shape", () => {
       anchor_to: "BBB",
       text: "new",
     };
-    const result = normReq(input) as Record<string, unknown>;
+    const result = normalizeRequest(input) as Record<string, unknown>;
     expect(result.path).toBe("src/main.ts");
     expect(result.anchor_from).toEqual("AAA");
     expect(result.anchor_to).toEqual("BBB");
@@ -118,7 +118,7 @@ describe("normReq — top-level shape", () => {
     const origFrom = input.anchor_from;
     const origTo = input.anchor_to;
     const origNc = input.text;
-    normReq(input);
+    normalizeRequest(input);
     expect(input.anchor_from).toBe(origFrom);
     expect(input.anchor_to).toBe(origTo);
     expect(input.text).toBe(origNc);

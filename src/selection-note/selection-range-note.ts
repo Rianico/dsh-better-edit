@@ -23,18 +23,13 @@ import {
 } from "./provider-contract.js";
 import { providerSourceFor } from "./read-provider.js";
 import { isSpanKind, spanKindLabel, type SpanKind } from "./span-kind.js";
+import { HEADER_CHAIN_MAX_LEVELS, sanitizeHeaderName } from "./header-name.js";
 
 /** A lookup this slow is treated as failed: the note is chrome and must never stall a read. */
 const NOTE_LOOKUP_TIMEOUT_MS = 500;
 
-/** How much of a span name the one-line clause may carry. */
-const NOTE_NAME_MAX = 60;
-
 /** The leading marker. An anchor row is four alphanumerics plus `│`, so the two never collide. */
 export const NOTE_MARKER = "◤";
-
-/** How many chain levels one clause may name, innermost kept. */
-const NOTE_MAX_LEVELS = 3;
 
 /**
  * Refusals that are faults rather than ordinary silence (ADR-0065 decision 3): only a thrown lookup
@@ -106,14 +101,6 @@ function withTimeout<T>(task: Promise<T>, timeoutMs: number): Promise<T | typeof
 }
 
 /** Collapse a provider-supplied name to what one line can carry safely. */
-function sanitizeName(value: string): string {
-  const collapsed = value.replace(/[[\]]/g, "").replace(/\s+/g, " ").trim();
-  let printable = "";
-  for (const character of collapsed) {
-    if (character.codePointAt(0)! > 0x1f) printable += character;
-  }
-  return printable.slice(0, NOTE_NAME_MAX).trim();
-}
 
 /** The label one clause carries: kind plus name, or kind alone where the source has no name. */
 function spanLabel(kind: SpanKind, name: string, source: SpanSource): string {
@@ -199,10 +186,12 @@ function admittedChain(
  */
 function renderClause(chain: readonly AdmittedSpan[], lastLine: number): string {
   const innermost = chain[0]!;
-  const kept = chain.slice(0, NOTE_MAX_LEVELS);
+  const kept = chain.slice(0, HEADER_CHAIN_MAX_LEVELS);
   const labels: string[] = [];
   for (let index = kept.length - 1; index >= 0; index--)
-    labels.push(spanLabel(kept[index]!.kind, sanitizeName(kept[index]!.name), kept[index]!.source));
+    labels.push(
+      spanLabel(kept[index]!.kind, sanitizeHeaderName(kept[index]!.name), kept[index]!.source),
+    );
   const breadcrumb = labels.join(" > ");
   const preposition = lastLine <= innermost.end ? "in" : "starts in";
   return `${NOTE_MARKER} ${preposition} ${breadcrumb} · span ${innermost.start}-${innermost.end}`;

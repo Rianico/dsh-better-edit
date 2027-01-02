@@ -10,81 +10,8 @@
  * @module dsh-better-edit/selection-note/span-kind
  */
 
-export const LSP_SYMBOL_KINDS = [
-  "File",
-  "Module",
-  "Namespace",
-  "Package",
-  "Class",
-  "Method",
-  "Property",
-  "Field",
-  "Constructor",
-  "Enum",
-  "Interface",
-  "Function",
-  "Variable",
-  "Constant",
-  "String",
-  "Number",
-  "Boolean",
-  "Array",
-  "Object",
-  "Key",
-  "Null",
-  "EnumMember",
-  "Struct",
-  "Event",
-  "Operator",
-  "TypeParameter",
-] as const;
-
-export type LspSymbolKind = (typeof LSP_SYMBOL_KINDS)[number];
-
-/** Concepts LSP 3.17 cannot express without lying; deliberately not mapped to a protocol kind. */
-export const EXTENSION_SPAN_KINDS = [
-  "arrow",
-  "impl",
-  "trait",
-  "section",
-  "paragraph",
-  "typeAlias",
-] as const;
-
-type ExtensionSpanKind = (typeof EXTENSION_SPAN_KINDS)[number];
-
-/** One label a note may carry: the 26 lowercase LSP kinds plus the six documented extensions. */
-export type SpanKind =
-  | "file"
-  | "module"
-  | "namespace"
-  | "package"
-  | "class"
-  | "method"
-  | "property"
-  | "field"
-  | "constructor"
-  | "enum"
-  | "interface"
-  | "function"
-  | "variable"
-  | "constant"
-  | "string"
-  | "number"
-  | "boolean"
-  | "array"
-  | "object"
-  | "key"
-  | "null"
-  | "enumMember"
-  | "struct"
-  | "event"
-  | "operator"
-  | "typeParameter"
-  | ExtensionSpanKind;
-
-/** Every member, in union order; the pin test compares this list with the union. */
-export const SPAN_KINDS = [
+/** The 26 lowercase LSP 3.17 `SymbolKind` spellings, in protocol order. */
+const LSP_SPAN_KINDS = [
   "file",
   "module",
   "namespace",
@@ -111,49 +38,25 @@ export const SPAN_KINDS = [
   "event",
   "operator",
   "typeParameter",
+] as const;
+
+/** Concepts LSP 3.17 cannot express without lying; deliberately not mapped to a protocol kind. */
+export const EXTENSION_SPAN_KINDS = [
   "arrow",
   "impl",
   "trait",
   "section",
   "paragraph",
   "typeAlias",
-] as const satisfies readonly SpanKind[];
+] as const;
 
-/** The documented union-member to LSP `SymbolKind` mapping; null marks one of the six extensions. */
-export const SPAN_KIND_TO_LSP: Readonly<Record<SpanKind, LspSymbolKind | null>> = {
-  file: "File",
-  module: "Module",
-  namespace: "Namespace",
-  package: "Package",
-  class: "Class",
-  method: "Method",
-  property: "Property",
-  field: "Field",
-  constructor: "Constructor",
-  enum: "Enum",
-  interface: "Interface",
-  function: "Function",
-  variable: "Variable",
-  constant: "Constant",
-  string: "String",
-  number: "Number",
-  boolean: "Boolean",
-  array: "Array",
-  object: "Object",
-  key: "Key",
-  null: "Null",
-  enumMember: "EnumMember",
-  struct: "Struct",
-  event: "Event",
-  operator: "Operator",
-  typeParameter: "TypeParameter",
-  arrow: null,
-  impl: null,
-  trait: null,
-  section: null,
-  paragraph: null,
-  typeAlias: null,
-};
+/**
+ * Every member, in union order. `SpanKind` derives from this one list, so
+ * the runtime guard can never silently reject a valid kind.
+ */
+export const SPAN_KINDS = [...LSP_SPAN_KINDS, ...EXTENSION_SPAN_KINDS] as const;
+
+export type SpanKind = (typeof SPAN_KINDS)[number];
 
 /** Runtime guard for the seam: a provider cannot smuggle a raw node type into a note. */
 export function isSpanKind(value: unknown): value is SpanKind {

@@ -229,19 +229,12 @@ describe("paragraph provider resolved-text reuse (#433 item 5)", () => {
       expect(await composed.enclosingChain(file, { offset: 1, limit: 1 }, context), file).toEqual({
         refusal: "no_provider",
       });
-      expect(
-        await paragraph.enclosingChain(file, { around_anchor: "AAAA", radius: 1 }, context),
-        file,
-      ).toEqual({ refusal: "provider_declined" });
     }
 
     const plain = createParagraphSpanProvider({ readTextFile: async () => undefined });
     expect(await plain.enclosingChain("note.txt", { offset: 1, limit: 1 })).toEqual({
       refusal: "provider_declined",
     });
-    expect(
-      await plain.enclosingChain("note.txt", { around_anchor: "AAAA", radius: 1 }, context),
-    ).toEqual({ refusal: "provider_declined" });
     expect(await plain.enclosingChain("note.text", { offset: 1, limit: 1 }, context)).toEqual(
       paragraphSpan(1, 1),
     );

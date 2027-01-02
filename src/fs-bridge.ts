@@ -26,7 +26,7 @@ import {
   invalidateIfStale,
   prepareForSave,
 } from "./file-encoding-state.js";
-import type { FileEncodingState } from "./file-encoding-state.js";
+import type { DecodeForOpenResult } from "./file-encoding-state.js";
 import { codeOf, errCode } from "./utils.js";
 import { SUPPORTED_ENCODINGS_LABEL } from "./encoding.js";
 import { DomainError } from "./domain-errors.js";
@@ -284,6 +284,49 @@ function writeTextWithOptions(
   );
 }
 
+/**
+ * The shared record-after-decode tail: record the open state for a decoded
+ * read and surface its auto-guess footer when one was produced. The version
+ * each backend stamps (host stat version vs local snapshot id) stays with
+ * the caller.
+ */
+function recordDecodedOpenState(
+  absolutePath: string,
+  decoded: DecodeForOpenResult,
+  version: string | undefined,
+): void {
+  recordOpenState(absolutePath, decoded.text, decoded.encoding, decoded.hasBOM, version);
+  if (decoded.footer) recordFooter(absolutePath, decoded.footer);
+}
+
+type PreparedText = ReturnType<typeof prepareForSave>;
+
+/**
+ * The shared prepare/set-state tail for one text write: resolve the
+ * migration consent, prepare the save, run the backend write, then stamp
+ * the encoding state with the version the write returned. The write itself
+ * (host contract probe vs atomic local write, observed emission, version
+ * source) stays backend-specific inside the callback.
+ */
+async function writePreparedText(
+  absolutePath: string,
+  content: string,
+  options: WriteTextOptions | undefined,
+  write: (prep: PreparedText) => Promise<string | undefined>,
+): Promise<void> {
+  const cfg = loadConfig();
+  const consent = options?.migrationConsent ?? resolveEncodingMigrationConsent(undefined, cfg);
+  const prep = prepareForSave(content, _getEncodingState(absolutePath), {
+    migrationConsent: consent,
+    displayPath: absolutePath,
+    lineEnding: options?.lineEnding,
+  });
+  const version = await write(prep);
+  if (prep.newState) {
+    _setEncodingState(absolutePath, { ...prep.newState, version });
+  }
+}
+
 export function ctxFsIO(fs: FileSystem, ctx: Context): FileIO {
   let writeContract: WriteContract | undefined;
   return {
@@ -311,14 +354,7 @@ export function ctxFsIO(fs: FileSystem, ctx: Context): FileIO {
             encodingHint,
             displayPath: absolutePath,
           });
-          recordOpenState(
-            absolutePath,
-            decoded.text,
-            decoded.encoding,
-            decoded.hasBOM,
-            info?.version as string | undefined,
-          );
-          if (decoded.footer) recordFooter(absolutePath, decoded.footer);
+          recordDecodedOpenState(absolutePath, decoded, info?.version as string | undefined);
           return decoded.text;
         } catch (error) {
           return mapFsError(error, absolutePath, await probePathKind(fs, target, signal));
@@ -346,14 +382,7 @@ export function ctxFsIO(fs: FileSystem, ctx: Context): FileIO {
           if (info && info.size !== undefined && info.size > maxBytes) throw error;
           const bytes = await fs.readBytes(target, signal, maxBytes);
           const decoded = await decodeForOpen(bytes, cfg, { displayPath: absolutePath });
-          recordOpenState(
-            absolutePath,
-            decoded.text,
-            decoded.encoding,
-            decoded.hasBOM,
-            info?.version as string | undefined,
-          );
-          if (decoded.footer) recordFooter(absolutePath, decoded.footer);
+          recordDecodedOpenState(absolutePath, decoded, info?.version as string | undefined);
           return decoded.text;
         }
         const pathKind =
@@ -372,59 +401,45 @@ export function ctxFsIO(fs: FileSystem, ctx: Context): FileIO {
         const version = info?.version as string | undefined;
         invalidateIfStale(absolutePath, version);
 
-        const cfgW = loadConfig();
-        const existing = _getEncodingState(absolutePath);
-        const consent =
-          options?.migrationConsent ?? resolveEncodingMigrationConsent(undefined, cfgW);
-        const prep = prepareForSave(content, existing, {
-          migrationConsent: consent,
-          displayPath: absolutePath,
-          lineEnding: options?.lineEnding,
-        });
-
-        const intent = await ctx.waterfall("fs/write-intent", target, exec, () =>
-          guard?.createIfAbsent === true ? { kind: "createIfAbsent" as const } : undefined,
-        );
-        const effectiveIntent =
-          guard?.createIfAbsent === true ? ({ kind: "createIfAbsent" } as const) : intent;
-        const optionsForWrite: FsWriteOptionsArg =
-          effectiveIntent === undefined
-            ? { createMode: TEXT_CREATE_MODE }
-            : { createMode: TEXT_CREATE_MODE, expected: effectiveIntent };
-        const writeLegacy = () =>
-          fs.writeText(target, prep.textToWrite, effectiveIntent, signal, sandboxPolicy);
-        const writeWithOptions = () =>
-          writeTextWithOptions(
-            fs,
-            target,
-            prep.textToWrite,
-            optionsForWrite,
-            signal,
-            sandboxPolicy,
+        await writePreparedText(absolutePath, content, options, async (prep) => {
+          const intent = await ctx.waterfall("fs/write-intent", target, exec, () =>
+            guard?.createIfAbsent === true ? { kind: "createIfAbsent" as const } : undefined,
           );
-        let outcome: FsWriteOutcome;
-        if (writeContract === "options") {
-          outcome = await writeWithOptions();
-        } else if (writeContract === "legacy") {
-          outcome = await writeLegacy();
-        } else {
-          try {
-            outcome = await writeLegacy();
-            writeContract = "legacy";
-          } catch (error) {
-            if (!isWriteOptionsContractError(error)) throw error;
-            writeContract = "options";
+          const effectiveIntent =
+            guard?.createIfAbsent === true ? ({ kind: "createIfAbsent" } as const) : intent;
+          const optionsForWrite: FsWriteOptionsArg =
+            effectiveIntent === undefined
+              ? { createMode: TEXT_CREATE_MODE }
+              : { createMode: TEXT_CREATE_MODE, expected: effectiveIntent };
+          const writeLegacy = () =>
+            fs.writeText(target, prep.textToWrite, effectiveIntent, signal, sandboxPolicy);
+          const writeWithOptions = () =>
+            writeTextWithOptions(
+              fs,
+              target,
+              prep.textToWrite,
+              optionsForWrite,
+              signal,
+              sandboxPolicy,
+            );
+          let outcome: FsWriteOutcome;
+          if (writeContract === "options") {
             outcome = await writeWithOptions();
+          } else if (writeContract === "legacy") {
+            outcome = await writeLegacy();
+          } else {
+            try {
+              outcome = await writeLegacy();
+              writeContract = "legacy";
+            } catch (error) {
+              if (!isWriteOptionsContractError(error)) throw error;
+              writeContract = "options";
+              outcome = await writeWithOptions();
+            }
           }
-        }
-        ctx.emit("fs/observed", target, { kind: "present", version: outcome.version }, exec);
-        if (prep.newState) {
-          const written: FileEncodingState = {
-            ...prep.newState,
-            version: outcome.version as string | undefined,
-          };
-          _setEncodingState(absolutePath, written);
-        }
+          ctx.emit("fs/observed", target, { kind: "present", version: outcome.version }, exec);
+          return outcome.version as string | undefined;
+        });
       } catch (error) {
         if (guard?.createIfAbsent === true && errCode(error) === "FS_NOT_OBSERVED") {
           throw new DomainError("E_FILE_EXISTS", { path: absolutePath });
@@ -478,14 +493,7 @@ export function localIO(): FileIO {
             displayPath: absolutePath,
           });
           const info = await fileSnap(absolutePath).catch(() => undefined);
-          recordOpenState(
-            absolutePath,
-            decoded.text,
-            decoded.encoding,
-            decoded.hasBOM,
-            info?.snapshotId,
-          );
-          if (decoded.footer) recordFooter(absolutePath, decoded.footer);
+          recordDecodedOpenState(absolutePath, decoded, info?.snapshotId);
           return decoded.text;
         } catch (error) {
           if (errCode(error) === "EISDIR") {
@@ -499,14 +507,7 @@ export function localIO(): FileIO {
         const cfgL = loadConfig();
         const decoded = await decodeForOpen(bytes, cfgL, { displayPath: absolutePath });
         const info = await fileSnap(absolutePath).catch(() => undefined);
-        recordOpenState(
-          absolutePath,
-          decoded.text,
-          decoded.encoding,
-          decoded.hasBOM,
-          info?.snapshotId,
-        );
-        if (decoded.footer) recordFooter(absolutePath, decoded.footer);
+        recordDecodedOpenState(absolutePath, decoded, info?.snapshotId);
         return decoded.text;
       } catch (error) {
         if (codeOf(error) === "E_UNSUPPORTED_FILE") {
@@ -522,22 +523,16 @@ export function localIO(): FileIO {
       signal?.throwIfAborted();
       const info = await fileSnap(absolutePath).catch(() => undefined);
       invalidateIfStale(absolutePath, info?.snapshotId);
-      const cfgL = loadConfig();
-      const consent = options?.migrationConsent ?? resolveEncodingMigrationConsent(undefined, cfgL);
-      const prep = prepareForSave(content, _getEncodingState(absolutePath), {
-        migrationConsent: consent,
-        displayPath: absolutePath,
-        lineEnding: options?.lineEnding,
-      });
-      await writeAtomic(
-        absolutePath,
-        prep.textToWrite,
-        guard?.createIfAbsent === true ? { exclusive: true } : undefined,
-      );
-      if (prep.newState) {
+      await writePreparedText(absolutePath, content, options, async (prep) => {
+        await writeAtomic(
+          absolutePath,
+          prep.textToWrite,
+          guard?.createIfAbsent === true ? { exclusive: true } : undefined,
+        );
+        if (!prep.newState) return undefined;
         const after = await fileSnap(absolutePath).catch(() => undefined);
-        _setEncodingState(absolutePath, { ...prep.newState, version: after?.snapshotId });
-      }
+        return after?.snapshotId;
+      });
     },
     async emitObserved() {},
     async statVersion(absolutePath) {

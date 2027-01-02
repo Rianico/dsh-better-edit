@@ -31,15 +31,6 @@ export interface OffsetWindow {
   limit: number;
 }
 
-/** An admitted anchor window. `read` resolves it through admission before widening. */
-interface AnchorWindow {
-  around_anchor: string;
-  radius: number;
-}
-
-/** The window shape the seam accepts; `read` delegates anchor resolution to admission. */
-export type SpanWindow = OffsetWindow | AnchorWindow;
-
 /** Text the read path already resolved, so a provider can skip re-reading the file. */
 export interface ResolvedTextContext {
   readonly resolvedText?: string;
@@ -49,7 +40,7 @@ export interface ResolvedTextContext {
 export interface SpanProvider {
   enclosingChain(
     file: string,
-    window: SpanWindow,
+    window: OffsetWindow,
     context?: ResolvedTextContext,
   ): ChainAnswer | Promise<ChainAnswer>;
 }

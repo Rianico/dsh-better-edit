@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { editRequestFrom, prepareEditArguments } from "../../src/contract.js";
+import { assertEditRequest, editRequestFrom, normalizeRequest } from "../../src/contract.js";
 import { initHasher } from "../../src/hashline/hash-assign.js";
 import { getText, setupIntegrationTest, withTempFile } from "../support/fixtures.js";
 
@@ -73,7 +73,7 @@ describe("flat item contract — wire", () => {
       edits: [{ anchor_from: "h1", anchor_to: "h2", replace_with: "x" }],
     };
     expect(editRequestFrom(request)).toBeUndefined();
-    expect(() => prepareEditArguments(request)).toThrow(shape);
+    expect(() => assertEditRequest(normalizeRequest(request))).toThrow(shape);
   });
 
   it("refuses an at value outside the three placements", () => {

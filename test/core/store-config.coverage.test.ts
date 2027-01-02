@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   loadConfig,
+  DEFAULT_CONFIG_YAML,
   _resetConfigCache,
   ensureDefaultConfig,
   expand,
@@ -183,5 +184,41 @@ describe("store-config — complement, env, aliases, cache", () => {
     expect(cfg.storeDir).toBe("central");
     expect(spy).toHaveBeenCalled();
     spy.mockRestore();
+  });
+
+  it("env cache fingerprint detects changes across table-backed keys", async () => {
+    const cfgDir = join(tmpHome, ".dsh", "plugins", "dsh-better-edit");
+    await mkdir(cfgDir, { recursive: true });
+    await writeFile(join(cfgDir, "config.yaml"), "storeDir: central\n", "utf-8");
+    const envKeys2 = [
+      "DSH_BETTER_EDIT_SPAN_MODE",
+      "DSH_BETTER_EDIT_STORE_JANITOR_BATCH_SIZE",
+      "DSH_BETTER_EDIT_ALLOW_ENCODING_MIGRATION",
+    ];
+    try {
+      process.env.DSH_BETTER_EDIT_SPAN_MODE = "strict";
+      process.env.DSH_BETTER_EDIT_STORE_JANITOR_BATCH_SIZE = "7";
+      process.env.DSH_BETTER_EDIT_ALLOW_ENCODING_MIGRATION = "utf8";
+      _resetConfigCache();
+      const first = loadConfig();
+      expect(first.spanMode).toBe("strict");
+      expect(first.janitorBatchSize).toBe(7);
+      expect(first.allowEncodingMigration).toBe("utf8");
+      process.env.DSH_BETTER_EDIT_SPAN_MODE = "hint";
+      process.env.DSH_BETTER_EDIT_STORE_JANITOR_BATCH_SIZE = "9";
+      process.env.DSH_BETTER_EDIT_ALLOW_ENCODING_MIGRATION = "refuse";
+      const second = loadConfig();
+      expect(second).not.toBe(first);
+      expect(second.spanMode).toBe("hint");
+      expect(second.janitorBatchSize).toBe(9);
+      expect(second.allowEncodingMigration).toBe("refuse");
+    } finally {
+      for (const k of envKeys2) delete process.env[k];
+    }
+    expect(DEFAULT_CONFIG_YAML).toContain("eol: AUTO");
+    expect(DEFAULT_CONFIG_YAML).toContain("undo_ttl_s: 604800");
+    expect(DEFAULT_CONFIG_YAML).toContain("storeMaxAgeS: 2592000");
+    expect(DEFAULT_CONFIG_YAML).toContain("# allowEncodingMigration: refuse");
+    expect(DEFAULT_CONFIG_YAML).not.toContain("\nallowEncodingMigration:");
   });
 });

@@ -38,7 +38,6 @@ export function createParagraphSpanProvider(
   const readText = options.readTextFile ?? defaultReadText;
   return {
     async enclosingChain(file, window, context: ResolvedTextContext | undefined) {
-      if (!("offset" in window) || !("limit" in window)) return { refusal: "provider_declined" };
       if (!isPlainTextPath(file)) return { refusal: "no_provider" };
       const text = context?.resolvedText ?? (await readText(file));
       if (text === undefined) return { refusal: "provider_declined" };

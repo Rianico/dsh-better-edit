@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { captureConsoleWarnings, type ConsoleWarnings } from "../support/console-warnings.js";
 import {
   registeredDefinition,
+  agentToolViewScopeKey,
+  readAgentToolView,
   registerWithReclaim,
   type ScopedToolLayer,
 } from "../../src/reclaim.js";
@@ -112,6 +114,54 @@ describe("registeredDefinition", () => {
   it("passes null and undefined through", () => {
     expect(registeredDefinition(null)).toBeUndefined();
     expect(registeredDefinition(undefined)).toBeUndefined();
+  });
+});
+
+describe("agentToolViewScopeKey", () => {
+  it("returns the context-tagged scope key when the host tagged one", () => {
+    const taggedKey = { id: "tagged" };
+    const agent = { id: "agent" };
+    const agentCtx: Record<symbol, unknown> = {};
+    agentCtx[Symbol("dsh.scope")] = taggedKey;
+    expect(agentToolViewScopeKey(agentCtx, agent)).toBe(taggedKey);
+  });
+
+  it("falls back to the raw agent when the context carries no usable tag", () => {
+    const agent = { id: "agent" };
+    expect(agentToolViewScopeKey({}, agent)).toBe(agent);
+    expect(agentToolViewScopeKey(null, agent)).toBe(agent);
+    expect(agentToolViewScopeKey(undefined, agent)).toBe(agent);
+    const agentCtx: Record<symbol, unknown> = {};
+    agentCtx[Symbol("dsh.scope")] = "not-an-object";
+    expect(agentToolViewScopeKey(agentCtx, agent)).toBe(agent);
+  });
+});
+
+describe("readAgentToolView", () => {
+  it("reads through the effective scope key and propagates throws", () => {
+    const agent = { id: "agent" };
+    const taggedKey = { id: "tagged" };
+    const taggedCtx: Record<symbol, unknown> = {};
+    taggedCtx[Symbol("dsh.scope")] = taggedKey;
+    const def = { name: "read" };
+    const seen: Array<[string, unknown]> = [];
+    const svc = {
+      get(name: string, scope?: unknown) {
+        seen.push([name, scope]);
+        return def;
+      },
+    };
+    expect(readAgentToolView(svc, "read", taggedCtx, agent)).toBe(def);
+    expect(seen[0]).toEqual(["read", taggedKey]);
+    expect(readAgentToolView(svc, "read", {}, agent)).toBe(def);
+    expect(seen[1]).toEqual(["read", agent]);
+    const throwing = {
+      get() {
+        throw new Error("registry exploded");
+      },
+    };
+    expect(() => readAgentToolView(throwing, "read", {}, agent)).toThrow("registry exploded");
+    expect(readAgentToolView(undefined, "read", {}, agent)).toBeUndefined();
   });
 });
 
