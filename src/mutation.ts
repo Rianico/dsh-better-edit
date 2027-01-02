@@ -24,7 +24,7 @@ import { recordServedTruncated, retireAnchors } from "./session-view.js";
 import { abortIf, splitLines, visLines } from "./utils.js";
 import { runFileEdits, isForeignTextRef } from "./mutation/engine.js";
 import type { FileEditResult, PreparedItem } from "./mutation/engine.js";
-import { saveUndo } from "./undo-edit.js";
+import { saveUndo, type UndoEntry } from "./undo-edit.js";
 import { restoreEndings } from "./edit-diff.js";
 import { buildBatchResult } from "./edit-response.js";
 import type { BatchSection } from "./edit-response.js";
@@ -89,72 +89,109 @@ export interface AppliedMigration {
   migration: EncodingMigration;
 }
 
-export async function persistUndoAndWrite(opts: PersistWriteOptions): Promise<AppliedMigration[]> {
-  const { io, files } = opts;
-  const consent = resolveEncodingMigrationConsent(opts.allowEncodingMigration, loadConfig());
-  const prepared: Array<{
-    file: UndoWriteFile;
-    textToWrite: string;
-    migration?: EncodingMigration;
-  }> = files.map((file) => {
-    const recorded = getEncodingState(file.absolutePath);
-    const state: FileEncodingState = recorded ?? {
-      encoding: file.bom ? "utf8bom" : "utf8",
-      hasBOM: file.bom !== "",
-      lineEnding: file.originalEnding,
-      version: undefined,
-    };
-    const prep = prepareForSave(file.result, state, {
-      migrationConsent: consent,
-      displayPath: file.displayPath,
-      lineEnding: file.effectiveEnding,
-    });
-    return {
-      file,
-      textToWrite: prep.textToWrite,
-      ...(prep.migration === undefined ? {} : { migration: prep.migration }),
-    };
-  });
+interface PreparedUndoWrite {
+  file: UndoWriteFile;
+  textToWrite: string;
+  migration?: EncodingMigration;
+}
 
+function prepareUndoWrite(
+  file: UndoWriteFile,
+  consent: EncodingMigrationConsent,
+): PreparedUndoWrite {
+  const recorded = getEncodingState(file.absolutePath);
+  const state: FileEncodingState = recorded ?? {
+    encoding: file.bom ? "utf8bom" : "utf8",
+    hasBOM: file.bom !== "",
+    lineEnding: file.originalEnding,
+    version: undefined,
+  };
+  const prep = prepareForSave(file.result, state, {
+    migrationConsent: consent,
+    displayPath: file.displayPath,
+    lineEnding: file.effectiveEnding,
+  });
+  return {
+    file,
+    textToWrite: prep.textToWrite,
+    ...(prep.migration === undefined ? {} : { migration: prep.migration }),
+  };
+}
+
+function appliedMigrationsOf(prepared: readonly PreparedUndoWrite[]): AppliedMigration[] {
   const appliedMigrations: AppliedMigration[] = [];
   for (const { file, migration } of prepared) {
     if (migration !== undefined) {
       appliedMigrations.push({ displayPath: file.displayPath, migration });
     }
   }
+  return appliedMigrations;
+}
 
-  const undos: Array<{
-    file: UndoWriteFile;
-    textToWrite: string;
-    restore: () => Promise<void>;
-  }> = [];
-  for (const { file, textToWrite, migration } of prepared) {
+function undoEntryPayload(
+  file: UndoWriteFile,
+  migration: EncodingMigration | undefined,
+  transactionId?: string,
+): UndoEntry {
+  return {
+    content: file.originalNormalized,
+    bom: file.bom,
+    originalEnding: file.originalEnding,
+    hashes: file.originalHashes,
+    resultContent: file.result,
+    effectiveEnding: file.effectiveEnding,
+    preImageMixed: file.preImageMixed,
+    ...(migration === undefined ? {} : { migration }),
+    ...(transactionId === undefined ? {} : { transactionId }),
+  };
+}
+
+async function restoreUndoEntries(
+  restores: readonly (() => Promise<void>)[],
+  message: string,
+): Promise<void> {
+  for (const restore of restores) {
+    try {
+      await restore();
+    } catch (error) {
+      console.error(message, error);
+    }
+  }
+}
+
+async function persistUndoRows(
+  prepared: readonly PreparedUndoWrite[],
+  sessionKey: string,
+  undoUnavailableMessage: (displayPath: string) => string,
+  transactionId?: string,
+): Promise<Array<() => Promise<void>>> {
+  const restores: Array<() => Promise<void>> = [];
+  for (const { file, migration } of prepared) {
     const undo = await saveUndo(
       file.absolutePath,
-      {
-        content: file.originalNormalized,
-        bom: file.bom,
-        originalEnding: file.originalEnding,
-        hashes: file.originalHashes,
-        resultContent: file.result,
-        effectiveEnding: file.effectiveEnding,
-        preImageMixed: file.preImageMixed,
-        ...(migration === undefined ? {} : { migration }),
-      },
-      opts.sessionKey,
+      undoEntryPayload(file, migration, transactionId),
+      sessionKey,
     );
     if (!undo.persisted) {
-      for (const u of undos) {
-        try {
-          await u.restore();
-        } catch (e) {
-          console.error("Failed to restore undo entry after abort:", e);
-        }
-      }
-      throw new Error(opts.undoUnavailableMessage(file.displayPath));
+      await restoreUndoEntries(restores, "Failed to restore undo entry after abort:");
+      throw new Error(undoUnavailableMessage(file.displayPath));
     }
-    undos.push({ file, textToWrite, restore: undo.restore });
+    restores.push(undo.restore);
   }
+  return restores;
+}
+
+export async function persistUndoAndWrite(opts: PersistWriteOptions): Promise<AppliedMigration[]> {
+  const { io, files } = opts;
+  const consent = resolveEncodingMigrationConsent(opts.allowEncodingMigration, loadConfig());
+  const prepared = files.map((file) => prepareUndoWrite(file, consent));
+  const appliedMigrations = appliedMigrationsOf(prepared);
+  const restores = await persistUndoRows(prepared, opts.sessionKey, opts.undoUnavailableMessage);
+  const undos = prepared.map(({ file, textToWrite }, index) => ({
+    file,
+    textToWrite,
+    restore: restores[index]!,
+  }));
 
   const written: typeof undos = [];
   try {
@@ -265,77 +302,19 @@ export async function commitCutTransaction(opts: {
   }
   const txnId = opts.transactionId ?? randomUUID();
   const consent = resolveEncodingMigrationConsent(opts.allowEncodingMigration, loadConfig());
-  const prepared: Array<{
-    file: UndoWriteFile;
-    textToWrite: string;
-    migration?: EncodingMigration;
-  }> = files.map((file) => {
-    const recorded = getEncodingState(file.absolutePath);
-    const state: FileEncodingState = recorded ?? {
-      encoding: file.bom ? "utf8bom" : "utf8",
-      hasBOM: file.bom !== "",
-      lineEnding: file.originalEnding,
-      version: undefined,
-    };
-    const prep = prepareForSave(file.result, state, {
-      migrationConsent: consent,
-      displayPath: file.displayPath,
-      lineEnding: file.effectiveEnding,
-    });
-    return {
-      file,
-      textToWrite: prep.textToWrite,
-      ...(prep.migration === undefined ? {} : { migration: prep.migration }),
-    };
-  });
-
-  const appliedMigrations: AppliedMigration[] = [];
-  for (const { file, migration } of prepared) {
-    if (migration !== undefined) {
-      appliedMigrations.push({ displayPath: file.displayPath, migration });
-    }
-  }
-
-  const restores: Array<() => Promise<void>> = [];
-  for (const { file, migration } of prepared) {
-    const undo = await saveUndo(
-      file.absolutePath,
-      {
-        content: file.originalNormalized,
-        bom: file.bom,
-        originalEnding: file.originalEnding,
-        hashes: file.originalHashes,
-        resultContent: file.result,
-        effectiveEnding: file.effectiveEnding,
-        preImageMixed: file.preImageMixed,
-        ...(migration === undefined ? {} : { migration }),
-        transactionId: txnId,
-      },
-      opts.sessionKey,
-    );
-    if (!undo.persisted) {
-      for (const restore of restores) {
-        try {
-          await restore();
-        } catch (error) {
-          console.error("Failed to restore undo entry after abort:", error);
-        }
-      }
-      throw new Error(opts.undoUnavailableMessage(file.displayPath));
-    }
-    restores.push(undo.restore);
-  }
+  const prepared = files.map((file) => prepareUndoWrite(file, consent));
+  const appliedMigrations = appliedMigrationsOf(prepared);
+  const restores = await persistUndoRows(
+    prepared,
+    opts.sessionKey,
+    opts.undoUnavailableMessage,
+    txnId,
+  );
   try {
     const store = await loadHashStore();
     store.writeCutIntent(txnId, opts.intentTargetPath, null);
   } catch (error) {
-    for (const restore of restores) {
-      try {
-        await restore();
-      } catch (restoreError) {
-        console.error("Failed to restore undo entry after abort:", restoreError);
-      }
-    }
+    await restoreUndoEntries(restores, "Failed to restore undo entry after abort:");
     throw error;
   }
 
@@ -416,7 +395,7 @@ export async function execute(opts: {
     else cutGroups.set(sourcePath, [item]);
   }
   const sourceResults: FileEditResult[] = [];
-  for (const sourcePath of [...cutGroups.keys()].sort()) {
+  for (const sourcePath of [...cutGroups.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
     const cuts = cutGroups.get(sourcePath)!;
     const sourceDisplay = cuts[0]!.textRef!.file ?? cuts[0]!.file;
     sourceResults.push(
@@ -527,6 +506,37 @@ export async function execute(opts: {
       );
     }
   };
+  const persistAndNotice = async (batch: boolean): Promise<void> => {
+    if (dryRun) return;
+    const migrations = await persistUndoAndWrite({
+      io,
+      files: [commitFileFor(fileResult)],
+      exec,
+      sandbox,
+      sandboxPolicy,
+      signal,
+      sessionKey,
+      ...(opts.allowEncodingMigration === undefined
+        ? {}
+        : { allowEncodingMigration: opts.allowEncodingMigration }),
+      undoUnavailableMessage: (displayPath) =>
+        formatError("E_UNDO_UNAVAILABLE", {
+          path: displayPath,
+          ...(batch ? { batch: true } : {}),
+        }),
+    });
+    pushAppliedWriteNotices(fileResult, migrations);
+  };
+
+  const publishSection = async (): Promise<EditExecutionResult> => {
+    const built = buildBatchResult([toSection()], dryRun);
+    const serveLanded = await publishServe(built);
+    return {
+      text: withServeNotice(built.content[0]!.text, serveLanded),
+      presentation: built.details.presentation,
+    };
+  };
+
   if (sourceResults.length > 0) {
     const members = [fileResult, ...sourceResults];
     const sections = members.map((result) => toSectionFor(result));
@@ -564,64 +574,15 @@ export async function execute(opts: {
 
   if (isSingleCall) {
     if (fileResult.appliedCount === 0) {
-      const built = buildBatchResult([toSection()], dryRun);
-      const serveLanded = await publishServe(built);
-      return {
-        text: withServeNotice(built.content[0]!.text, serveLanded),
-        presentation: built.details.presentation,
-      };
+      return publishSection();
     }
-    if (!dryRun) {
-      const migrations = await persistUndoAndWrite({
-        io,
-        files: [commitFileFor(fileResult)],
-        exec,
-        sandbox,
-        sandboxPolicy,
-        signal,
-        sessionKey,
-        ...(opts.allowEncodingMigration === undefined
-          ? {}
-          : { allowEncodingMigration: opts.allowEncodingMigration }),
-        undoUnavailableMessage: (displayPath) =>
-          formatError("E_UNDO_UNAVAILABLE", { path: displayPath }),
-      });
-      pushAppliedWriteNotices(fileResult, migrations);
-    }
-
-    const built = buildBatchResult([toSection()], dryRun);
-    const serveLanded = await publishServe(built);
-    return {
-      text: withServeNotice(built.content[0]!.text, serveLanded),
-      presentation: built.details.presentation,
-    };
+    await persistAndNotice(false);
+    return publishSection();
   }
 
-  if (fileResult.appliedCount === 0 && fileResult.noopCount > 0) {
-  } else if (fileResult.appliedCount > 0) {
-    if (!dryRun) {
-      const migrations = await persistUndoAndWrite({
-        io,
-        files: [commitFileFor(fileResult)],
-        exec,
-        sandbox,
-        sandboxPolicy,
-        signal,
-        sessionKey,
-        ...(opts.allowEncodingMigration === undefined
-          ? {}
-          : { allowEncodingMigration: opts.allowEncodingMigration }),
-        undoUnavailableMessage: (displayPath) =>
-          formatError("E_UNDO_UNAVAILABLE", { path: displayPath, batch: true }),
-      });
-      pushAppliedWriteNotices(fileResult, migrations);
-    }
+  if (fileResult.appliedCount > 0) {
+    await persistAndNotice(true);
   }
 
-  const built = buildBatchResult([toSection()], dryRun);
-  const serveLanded = await publishServe(built);
-  return {
-    text: withServeNotice(built.content[0]!.text, serveLanded),
-    presentation: built.details.presentation,
-  };
+  return publishSection();
 }
