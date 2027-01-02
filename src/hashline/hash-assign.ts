@@ -224,7 +224,8 @@ function newOccupancy(expectedCount?: number): Occupancy {
 function buildDigitReservedIndices(): number[] {
   const digitCount = ALPH.length - DIGIT_ALPHABET_BASE;
   const total = digitCount ** HASH_LEN;
-  const out: number[] = new Array<number>(total);
+  const out: number[] = [];
+  out.length = total;
   for (let n = 0; n < total; n++) {
     let idx = 0;
     let rest = n;
@@ -456,7 +457,8 @@ export function lineHashesPure(
   seed?: number,
 ): string[] {
   const lines = splitLines(content);
-  const hashes = new Array<string>(lines.length);
+  const hashes: string[] = [];
+  hashes.length = lines.length;
   const used = newOccupancy(lines.length + reservedHashes.size);
   for (const hash of reservedHashes) markHashUsed(used, hash);
   const probeCursors = new Map<number, number>();
@@ -499,7 +501,8 @@ export function lineHashesAligned(
   seed?: number,
 ): string[] {
   const lines = splitLines(content);
-  const hashes = new Array<string>(lines.length);
+  const hashes: string[] = [];
+  hashes.length = lines.length;
   const used = newOccupancy(lines.length + blocked.size + carried.size);
   for (const hash of blocked) markHashUsed(used, hash);
   for (const anchor of carried.values()) markHashUsed(used, anchor);
@@ -577,7 +580,8 @@ export function mapStableHashes(
 ): string[] {
   const oldLines = splitLines(oldContent);
   const newLines = splitLines(newContent);
-  const newHashes = new Array<string>(newLines.length);
+  const newHashes: string[] = [];
+  newHashes.length = newLines.length;
   const used = newOccupancy(
     newLines.length + oldHashes.length + (removedHashes?.size ?? 0) + reservedHashes.size,
   );

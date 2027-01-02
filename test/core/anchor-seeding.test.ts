@@ -59,7 +59,7 @@ describe("file-scoped seeding", () => {
   });
 
   it("keeps the pathless fallback seed-free and stable", async () => {
-    await withTempDir("anchor-seed-pathless-", async (dir) => {
+    await withTempDir("anchor-seed-pathless-", async () => {
       const other = join(
         await mkdtemp(join(await getWritableTempRoot(), "anchor-seed-x-")),
         "x.txt",

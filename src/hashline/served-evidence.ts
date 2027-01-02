@@ -265,7 +265,9 @@ function throwUnknownOrForeign(args: {
 }): never {
   const path = args.filePath ?? "this file";
   const refused = [...new Set(args.refused)];
-  const homes = [...new Set(refused.flatMap((anchor) => args.source.anchorHomes(anchor)))].sort();
+  const homes = [...new Set(refused.flatMap((anchor) => args.source.anchorHomes(anchor)))].sort(
+    (a, b) => (a < b ? -1 : a > b ? 1 : 0),
+  );
   if (homes.length > 0) {
     throw new DomainError("E_FOREIGN_ANCHOR", { path, anchors: refused, homes });
   }

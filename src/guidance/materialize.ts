@@ -168,7 +168,7 @@ async function readManifest(homeDir: string): Promise<SeedManifest> {
 /** Write the ledger once per run, key-sorted so concurrent boots agree. */
 async function writeManifest(homeDir: string, manifest: SeedManifest): Promise<void> {
   const files: Record<string, string> = {};
-  for (const key of Object.keys(manifest.files).sort()) {
+  for (const key of Object.keys(manifest.files).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
     files[key] = manifest.files[key] as string;
   }
   const body = `${JSON.stringify({ version: SEED_VERSION, files }, null, 2)}\n`;
@@ -364,7 +364,7 @@ export async function ensurePresetGuidance(
 
   if (run.preserved.length > 0 && warn !== undefined) {
     try {
-      warn(preservationWarning([...run.preserved].sort()));
+      warn(preservationWarning([...run.preserved].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))));
     } catch {
       // HACK: a logger callback must never break boot
     }

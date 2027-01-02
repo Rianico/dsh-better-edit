@@ -339,9 +339,7 @@ export function ctxFsIO(fs: FileSystem, ctx: Context): FileIO {
     },
     async readText(absolutePath, signal, encodingHint?: string) {
       const target = await fs
-        .resolve(absolutePath, {
-          ...(signal === undefined ? {} : { signal }),
-        })
+        .resolve(absolutePath, signal === undefined ? {} : { signal })
         .catch((error: unknown) => mapFsError(error, absolutePath));
 
       if (encodingHint) {
@@ -394,9 +392,7 @@ export function ctxFsIO(fs: FileSystem, ctx: Context): FileIO {
     },
     async writeText(absolutePath, content, signal, exec, sandboxPolicy, guard, options) {
       try {
-        const target = await fs.resolve(absolutePath, {
-          ...(signal === undefined ? {} : { signal }),
-        });
+        const target = await fs.resolve(absolutePath, signal === undefined ? {} : { signal });
         const info = await fs.stat(target, signal).catch(() => undefined);
         const version = info?.version as string | undefined;
         invalidateIfStale(absolutePath, version);
@@ -449,9 +445,7 @@ export function ctxFsIO(fs: FileSystem, ctx: Context): FileIO {
     },
     async emitObserved(absolutePath, exec, signal) {
       try {
-        const target = await fs.resolve(absolutePath, {
-          ...(signal === undefined ? {} : { signal }),
-        });
+        const target = await fs.resolve(absolutePath, signal === undefined ? {} : { signal });
         const info = await fs.stat(target, signal);
         if (info !== undefined) {
           ctx.emit("fs/observed", target, { kind: "present", version: info.version }, exec);
@@ -464,9 +458,7 @@ export function ctxFsIO(fs: FileSystem, ctx: Context): FileIO {
     },
     async statVersion(absolutePath, signal) {
       try {
-        const target = await fs.resolve(absolutePath, {
-          ...(signal === undefined ? {} : { signal }),
-        });
+        const target = await fs.resolve(absolutePath, signal === undefined ? {} : { signal });
         const info = await fs.stat(target, signal);
         return info?.version ?? undefined;
       } catch {

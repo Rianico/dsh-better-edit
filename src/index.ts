@@ -287,7 +287,7 @@ function installAgentTools(rootCtx: Context, agent: Agent, policy: ToolPolicy): 
       boundKey: probe?.boundKey ?? false,
       policy,
       probe: probe?.answers ?? null,
-      tools: [...installed.keys()].sort(),
+      tools: [...installed.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
       fallback: probe?.fallback ?? null,
       read: readInstalled,
     });

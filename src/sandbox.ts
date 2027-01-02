@@ -104,9 +104,7 @@ export class FsSandboxController {
     exec: ToolExecution,
   ): Promise<SandboxExecutionPolicy | undefined> {
     validateEscalationArgs(args.sandbox_permissions, args.justification);
-    const standingPolicy = this.policy?.resolve({
-      ...(exec.agent ? { session: exec.agent.session } : {}),
-    });
+    const standingPolicy = this.policy?.resolve(exec.agent ? { session: exec.agent.session } : {});
     if (args.sandbox_permissions === undefined || args.justification === undefined) {
       return standingPolicy;
     }
